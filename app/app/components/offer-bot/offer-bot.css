@@ -1,0 +1,96 @@
+/* Offer Bot (app/clozr/screens/OfferBot.tsx and this folder).
+   Tokens from app/clozr/tokens.css; DESIGN.md rules: one primary action in
+   CLOZR green (Send), radius by role, tabular figures, no motion beyond the
+   shared button press. */
+
+.ob { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--surface, #fff); color: var(--ink, #18181b); }
+.ob :is(button, a, input, select, textarea, [tabindex]):focus-visible { outline: 2px solid var(--c-link, #0A8560); outline-offset: 2px; }
+.ob ::selection { background: color-mix(in srgb, #0A8560 20%, transparent); }
+.ob-body { flex: 1; min-height: 0; overflow: auto; }
+.ob-pane { padding: 16px 20px; max-width: 960px; }
+
+/* tabs sit on the header's border (ScreenHeader [data-tabs]) */
+.ob-tabs { display: flex; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+.ob-tab { height: 36px; padding: 0 11px; border: 0; border-bottom: 2px solid transparent; background: none; cursor: pointer; font: 500 13px/1 var(--font-sans); color: var(--muted, #52525b); white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; }
+.ob-tab[aria-selected="true"] { border-bottom-color: var(--c-action, #0A8560); color: var(--ink, #18181b); }
+.ob-tab-n { font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+
+/* the send bar: what goes out, and how much of today's cap is left */
+.ob-bar { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; padding: 12px 20px; border-bottom: 1px solid var(--divider, #e4e4e7); }
+.ob-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.ob-field > span, .ob-label { font: 500 11.5px/1.2 var(--font-sans); color: var(--muted, #52525b); }
+.ob-help { font: 500 11.5px/1.4 var(--font-sans); color: var(--muted, #52525b); margin: 0; }
+.ob-err { font: 500 11.5px/1.4 var(--font-sans); color: var(--tx-red, #b91c1c); margin: 0; }
+.ob-input, .ob-select, .ob-area { height: 32px; padding: 0 9px; border-radius: var(--r-control, 8px); border: 1px solid var(--line, #d4d4d8); background: var(--surface, #fff); color: var(--ink, #18181b); font: 500 13px/1 var(--font-sans); min-width: 0; }
+.ob-select { max-width: 240px; padding-right: 4px; }
+.ob-area { height: auto; padding: 8px 9px; line-height: 1.45; resize: vertical; width: 100%; font-variant-numeric: tabular-nums; }
+.ob-input::placeholder, .ob-area::placeholder { color: var(--subtle, #a1a1aa); }
+.ob-grow { flex: 1; }
+.ob-cap { font: 500 12px/1.3 var(--font-sans); color: var(--muted, #52525b); font-variant-numeric: tabular-nums; padding-bottom: 8px; }
+.ob-cap b { color: var(--ink-2, #27272a); font-weight: 600; }
+.ob-note { margin: 12px 20px 0; padding: 9px 12px; border-radius: var(--r-control, 8px); border: 1px solid var(--divider, #e4e4e7); background: var(--surface-2, #f4f4f5); font: 500 12.5px/1.45 var(--font-sans); color: var(--ink-3, #3f3f46); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ob-note[data-tone="danger"] { border-color: color-mix(in srgb, #b91c1c 30%, transparent); background: color-mix(in srgb, #b91c1c 6%, var(--surface, #fff)); color: var(--tx-red, #b91c1c); }
+
+/* tables */
+.ob-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.ob-table th { text-align: left; font: 500 11.5px/1 var(--font-sans); color: var(--muted, #52525b); padding: 10px 12px; border-bottom: 1px solid var(--divider, #e4e4e7); white-space: nowrap; position: sticky; top: 0; background: var(--surface, #fff); z-index: 1; }
+.ob-table td { padding: 7px 12px; border-bottom: 1px solid var(--divider-2, #f0f0f1); color: var(--ink-2, #27272a); font: 500 12.5px/1.35 var(--font-sans); vertical-align: middle; }
+.ob-table th:first-child, .ob-table td:first-child { padding-left: 20px; }
+.ob-table th:last-child, .ob-table td:last-child { padding-right: 20px; }
+.ob-num { text-align: right !important; white-space: nowrap; }
+.ob-name { font-weight: 650; font-size: 13px; color: var(--ink, #18181b); }
+.ob-sub { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted, #52525b); }
+.ob-missing { color: var(--tx-amber, #b45309); }
+.ob-clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ob-price { width: 112px; text-align: right; }
+.ob-acts { white-space: nowrap; text-align: right; }
+.ob-acts > * { vertical-align: middle; }
+.ob-acts > * + * { margin-left: 4px; }
+.ob-link { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; font-weight: 600; color: var(--c-link, #0A8560); }
+@media (hover: hover) and (pointer: fine) { .ob-table tbody tr:hover td { background: var(--surface-1, #fcfcfd); } .ob-link:hover { text-decoration: underline; } }
+
+/* forms: signing profile, add listings */
+.ob-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 16px; }
+.ob-form .ob-wide { grid-column: 1 / -1; }
+.ob-form .ob-input { width: 100%; }
+.ob-h2 { margin: 0 0 4px; font: 650 13.5px/1.3 var(--font-sans); color: var(--ink, #18181b); }
+.ob-hands { display: flex; gap: 8px; flex-wrap: wrap; border: 0; padding: 0; margin: 0; }
+.ob-hand { position: relative; display: inline-flex; align-items: center; height: 44px; padding: 0 14px; border-radius: var(--r-control, 8px); border: 1px solid var(--line, #d4d4d8); background: var(--surface, #fff); cursor: pointer; font-size: 24px; line-height: 1; color: #1d2a6b; }
+.ob-hand:has(input:checked) { border-color: var(--ink, #18181b); box-shadow: 0 0 0 1px var(--ink, #18181b); }
+.ob-hand:has(input:focus-visible) { outline: 2px solid var(--c-link, #0A8560); outline-offset: 2px; }
+.ob-hand input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.ob-sigs { display: flex; gap: 12px; flex-wrap: wrap; }
+.ob-sig { flex: 1 1 220px; min-height: 96px; border: 1px solid var(--divider, #e4e4e7); border-radius: var(--r-card, 12px); padding: 10px 14px; display: flex; flex-direction: column; gap: 6px; background: #fff; }
+.ob-sig-ink { flex: 1; display: flex; align-items: center; font-size: 40px; line-height: 1.2; color: #1d2a6b; overflow: hidden; white-space: nowrap; border-bottom: 1px solid #d4d4d8; }
+.ob-sig .ob-label { color: #52525b; }
+.ob-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.ob-seg { display: inline-flex; padding: 2px; border-radius: var(--r-control, 8px); background: var(--surface-2, #f4f4f5); gap: 2px; }
+.ob-seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: none; cursor: pointer; font: 500 12.5px/1 var(--font-sans); color: var(--muted, #52525b); }
+.ob-seg button[aria-pressed="true"] { background: var(--surface, #fff); color: var(--ink, #18181b); box-shadow: var(--shadow-ring, 0 0 0 1px rgba(0,0,0,.08)); }
+
+/* previews */
+.ob-pdf { width: 100%; height: 72vh; border: 1px solid var(--divider, #e4e4e7); border-radius: var(--r-control, 8px); background: #fff; }
+.ob-mail { background: var(--surface, #fff); border: 1px solid var(--divider, #e4e4e7); border-radius: var(--r-card, 12px); overflow: hidden; }
+.ob-mail dl { margin: 0; padding: 12px 16px; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 6px 10px; border-bottom: 1px solid var(--divider-2, #f0f0f1); font: 500 12.5px/1.4 var(--font-sans); }
+.ob-mail dt { color: var(--muted, #52525b); }
+.ob-mail dd { margin: 0; color: var(--ink, #18181b); overflow-wrap: anywhere; }
+.ob-mail iframe { width: 100%; height: 46vh; border: 0; background: #fff; display: block; }
+
+/* a phone: each row becomes a block, its cells labelled */
+@media (max-width: 760px) {
+  .ob-bar { padding: 12px 16px; }
+  .ob-bar .ob-field { flex: 1 1 100%; }
+  .ob-bar .ob-select { width: 100%; max-width: none; }
+  .ob-pane { padding: 16px; }
+  .ob-note { margin: 12px 16px 0; }
+  .ob-form { grid-template-columns: minmax(0, 1fr); }
+  .ob-input, .ob-select, .ob-area { font-size: 16px; }
+  .ob-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ob-table, .ob-table tbody, .ob-table tr, .ob-table td { display: block; }
+  .ob-table tr { padding: 10px 16px; border-bottom: 1px solid var(--divider, #e4e4e7); }
+  .ob-table td, .ob-table td:first-child, .ob-table td:last-child { padding: 3px 0; border: 0; text-align: left !important; }
+  .ob-table td[data-label] { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .ob-table td[data-label]::before { content: attr(data-label); font: 500 11.5px/1.2 var(--font-sans); color: var(--muted, #52525b); flex: none; }
+  .ob-clip { max-width: none; white-space: normal; }
+  .ob-acts { padding-top: 8px !important; }
+}

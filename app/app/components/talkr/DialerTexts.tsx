@@ -22,7 +22,7 @@
  * on the record, and a send, attachments included, stays in the browser.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { api, type MessageDto } from '@/lib/talkr-web/api';
 import { type TalkrEvent, eventFacts, messageFromEvent, onTalkrEvent, useTalkrEvents } from '@/lib/talkr-events';
@@ -31,6 +31,7 @@ import { fieldsFor, renderMerge, textOne } from '@/lib/sms';
 import { type AttachmentKind, MMS_ACCEPT, kindFromUrl } from '@/lib/mms';
 import { type Audience, type MessageTemplate, saveTemplate } from '@/lib/message-templates';
 import { formatPhone, toE164 } from '@/lib/talkr-web/time';
+import { requestInboxSms } from '@/app/clozr/screens/inboxHandoff';
 import { useSession } from '@/lib/session';
 import { type Role, isAdmin } from '@/lib/team';
 import { SmsFromPicker } from '@/components/SmsFromPicker';
@@ -51,7 +52,7 @@ import { smsReceipt, smsShownStatus } from '@/lib/sms-receipt';
 
 type Media = { url: string; kind: AttachmentKind; name?: string };
 type Line = { id: string; dir: 'in' | 'out'; body: string; time: string; status?: string; readAt?: string | null; media?: Media[] };
-type Mode = 'text' | 'email';
+type Mode = 'text' | 'email' | 'calls';
 
 const clock = (iso: string) => {
   const d = new Date(iso);
@@ -72,12 +73,15 @@ const toLine = (m: MessageDto): Line => ({
 let lastMode: Mode = 'text';
 
 /** `fill`: take the height left in a bounded column; the thread scrolls inside it and the composer stays put. */
-export function DialerTexts({ V, phone, fill = false }: { V: ClozrView; phone: string; fill?: boolean }) {
+/** `textOnly`: the texts alone, no Email switch (the seller record has its own Email tab). */
+/** `calls`: a third tab beside Text and Email, the Dialer console's calls and recordings with this number. */
+export function DialerTexts({ V, phone, fill = false, textOnly = false, calls }: { V: ClozrView; phone: string; fill?: boolean; textOnly?: boolean; calls?: ReactNode }) {
   const e164 = toE164(phone);
   const onRecord = V.dialerTextsFor(e164);
   const name = onRecord.name || V.dialerRecordFor(e164)?.name || formatPhone(e164);
-  const [mode, setModeState] = useState<Mode>(lastMode);
-  const [emailSeen, setEmailSeen] = useState(lastMode === 'email');
+  const [modeState, setModeState] = useState<Mode>(lastMode);
+  const mode: Mode = textOnly || (modeState === 'calls' && !calls) ? 'text' : modeState;
+  const [emailSeen, setEmailSeen] = useState(!textOnly && lastMode === 'email');
   const setMode = (m: Mode) => { lastMode = m; setModeState(m); if (m === 'email') setEmailSeen(true); };
 
   // The Templates manager, opened from either tab's picker.
@@ -99,16 +103,16 @@ export function DialerTexts({ V, phone, fill = false }: { V: ClozrView; phone: s
   return (
     <Card className={`dial-texts flex flex-col ${fill ? 'min-h-[260px] flex-1 overflow-hidden' : ''}`} padded={false}>
       <div className="dial-texts-head">
-        <Icon name={mode === 'text' ? 'msg' : 'mail'} size={17} className="dial-texts-icon" />
+        <Icon name={mode === 'text' ? 'msg' : mode === 'email' ? 'mail' : 'phone'} size={17} className="dial-texts-icon" />
         <h2 className="dial-texts-title" title={name}>{name}</h2>
-        <IosSegmented
+        {textOnly ? <span style={{ flex: 1 }} /> : <IosSegmented
           idBase={idBase}
           ariaLabel={`Message ${name} by`}
           value={mode}
           onChange={setMode}
-          options={[{ value: 'text', label: 'Text' }, { value: 'email', label: 'Email' }]}
-        />
-        <button type="button" className="dial-link" onClick={() => V.goInbox()} title={`Open ${mode === 'text' ? 'texts' : 'email'} in the inbox`}>
+          options={[{ value: 'text', label: calls ? 'Texts' : 'Text' }, { value: 'email', label: 'Email' }, ...(calls ? [{ value: 'calls' as const, label: 'Calls' }] : [])]}
+        />}
+        <button type="button" className="dial-link" onClick={() => { if (mode === 'text' && e164) requestInboxSms(e164); V.goInbox(); }} title={`Open ${mode === 'text' ? `this text thread` : mode === 'email' ? 'email' : 'calls'} in the inbox`}>
           Open in inbox
         </button>
       </div>
@@ -117,12 +121,17 @@ export function DialerTexts({ V, phone, fill = false }: { V: ClozrView; phone: s
       <div id={`${idBase}-panel-text`} role="tabpanel" aria-labelledby={`${idBase}-tab-text`} hidden={mode !== 'text'} className={`min-w-0 flex-col ${fill ? 'min-h-0 flex-1' : ''}`} style={{ display: mode === 'text' ? 'flex' : 'none' }}>
         {/* The Inbox app's thread. Without Talkr (and off the demo), the record's texts. */}
         {authed || demo
-          ? <DialerThread V={V} e164={e164} demo={!authed && demo} fill={fill} templates={templates} onManage={() => manage('sms')} />
+          ? <DialerThread V={V} e164={e164} demo={!authed && demo} fill={fill} oneLine={!!calls} templates={templates} onManage={() => manage('sms')} />
           : <TextPane key={e164} V={V} e164={e164} name={name} onRecord={onRecord} templates={templates} onManage={() => manage('sms')} fill={fill} />}
       </div>
       <div id={`${idBase}-panel-email`} role="tabpanel" aria-labelledby={`${idBase}-tab-email`} hidden={mode !== 'email'} className={`min-w-0 flex-col ${fill ? 'min-h-0 flex-1 overflow-auto' : ''}`} style={{ display: mode === 'email' ? 'flex' : 'none' }}>
         {(mode === 'email' || emailSeen) && <DialerEmail key={e164} V={V} phone={e164} name={name} onManage={() => manage('email')} />}
       </div>
+      {calls && (
+        <div id={`${idBase}-panel-calls`} role="tabpanel" aria-labelledby={`${idBase}-tab-calls`} hidden={mode !== 'calls'} className={`min-w-0 flex-col ${fill ? 'min-h-0 flex-1 overflow-auto' : ''}`} style={{ display: mode === 'calls' ? 'flex' : 'none' }}>
+          {mode === 'calls' && calls}
+        </div>
+      )}
       {manager && ws !== null && (
         <TemplatesManager
           data={templates} userId={session.user?.id ?? null} isAdmin={isAdmin(session.workspace?.role as Role | undefined)} talkrAuthed={authed}
@@ -396,7 +405,7 @@ function TextPane({ V, e164, name, onRecord, templates, onManage, fill }: {
           >
             <Icon name="plus" size={14} /> Save as template
           </button>
-          <span className="dial-tools-from"><SmsFromPicker compact /></span>
+          <span className="dial-tools-from"><SmsFromPicker compact to={e164} /></span>
         </div>
       </div>
     </>

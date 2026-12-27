@@ -518,3 +518,13 @@
 /* The house mint on mint-soft is 4.2:1; this list's primary and its deal tag go one step darker for AA. */
 .talkr-inbox .email-tab .em-nc .em-record:not(.em-record--ghost),
 .talkr-inbox .email-tab .em-nc .em-nc-deal { color: #076b4c; }
+
+/* Phone: the deal picker shares the search row (one select beside it; a
+   second, Whose mail, wraps both under the search), so the list keeps height. */
+@media (max-width: 820px) {
+  .talkr-inbox .email-tab .em-find { flex-wrap: wrap; padding: 10px 12px 8px; }
+  .talkr-inbox .email-tab .em-find .search-pill { flex: 1 1 0; }
+  .talkr-inbox .email-tab .em-find .em-narrow-pickers { padding: 0; flex: 0 1 132px; min-width: 0; order: 1; }
+  .talkr-inbox .email-tab .em-find .em-only-narrow { order: 2; }
+  .talkr-inbox .email-tab .em-find .em-narrow-pickers:has(.em-select + .em-select) { flex: 1 1 100%; order: 3; }
+}

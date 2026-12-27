@@ -6,6 +6,7 @@
 
 import { renderNotaryStamp, stampGaps } from '../supabase/functions/_shared/notary-stamp';
 import { supabase } from './supabase';
+import { sharedRead } from './shared-read';
 import { PODIO_NEW_SUBMISSIONS, PODIO_TOTAL_SUBMISSIONS } from './stages';
 
 export type Role = 'owner' | 'admin' | 'acquisitions' | 'dispositions' | 'tc' | 'member' | 'notary' | 'partnerships' | 'sdr';
@@ -28,7 +29,7 @@ export const ASSIGNABLE_ROLES: Role[] = ['admin', 'acquisitions', 'dispositions'
 /**
  * Which screens a role may open. The key is the shell's screen id.
  *
- * Acquisitions runs leads through contract and never sees dispo, Genius, or
+ * Acquisitions runs leads through contract and never sees dispo or
  * any buyers surface (nav, lists, match UI, buyer PII on deals). Dispositions
  * see everything — including TC and notary flows — so they can work a deal
  * end to end. TC sees the closing file, the Inbox and the dialer. Owner and admin see
@@ -48,8 +49,10 @@ const SCREENS: Record<Role, ReadonlySet<string> | 'all'> = {
     'coaching',
     // Purchase agreements go out from acquisitions.
     'contracts',
-    // Deal Machine is where their raw leads come from.
-    'dealMachine',
+    // Property Search: the off-market map they pull lists from.
+    'propertySearch',
+    // Offer Bot: priced offers to listing agents.
+    'offerBot',
     // Bulk texts to the lists they work.
     'campaigns',
   ]),
@@ -104,7 +107,7 @@ export function canSee(role: Role | null | undefined, screen: string): boolean {
   return allowed === 'all' || allowed.has(screen);
 }
 
-/** Buyer list, buyer records, Genius match UI, and buyer PII on deals. */
+/** Buyer list, buyer records, match UI, and buyer PII on deals. */
 export const canSeeBuyers = (role: Role | null | undefined) => canSee(role, 'buyers');
 
 /** The seller smart lists and the Sellers, Agents and Buyers lists on People. Partnerships sees only submissions and vendors. */
@@ -113,10 +116,10 @@ export const seesSellerLists = (role: Role | null | undefined) => role !== 'part
 /** The People lists Partnerships works: the Podio submission views and the vendor lists. */
 const PARTNER_LISTS = new Set<string>([
   'New Submissions', 'Total Submissions', ...PODIO_NEW_SUBMISSIONS, ...PODIO_TOTAL_SUBMISSIONS,
-  'Vendors', 'Lenders', 'Title Companies', 'Photographers / Notaries', 'Wholesalers', 'Partners', 'Last import',
+  'Vendors', 'Lenders', 'Title Companies', 'Photographers / Notaries', 'Wholesalers', 'Realtors', 'Partners', 'Last import',
 ]);
 /** Where Partnerships opens People. */
-export const PARTNER_START_LIST = 'New Submissions';
+export const PARTNER_START_LIST = 'New Submission';
 /** True when this role may sit on this People list (a saved list is always theirs to open). */
 export const peopleListOk = (role: Role | null | undefined, list: string, saved = false) => seesSellerLists(role) || saved || PARTNER_LISTS.has(list);
 
@@ -152,12 +155,17 @@ export type Teammate = {
 
 export async function listTeam(workspaceId: number): Promise<Teammate[]> {
   if (!supabase) return [];
-  const { data } = await supabase
-    .from('workspace_roster')
-    .select('user_id, role, full_name, title, email, avatar_url, joined_at')
-    .eq('workspace_id', workspaceId)
-    .order('joined_at');
-  return (data as Teammate[]) ?? [];
+  const sb = supabase;
+  // Several screens ask for the roster as the app opens: one read (lib/shared-read), each caller its own list.
+  const rows = await sharedRead('roster:' + workspaceId, async () => {
+    const { data } = await sb
+      .from('workspace_roster')
+      .select('user_id, role, full_name, title, email, avatar_url, joined_at')
+      .eq('workspace_id', workspaceId)
+      .order('joined_at');
+    return (data as Teammate[]) ?? [];
+  });
+  return [...rows];
 }
 
 export type AddResult =

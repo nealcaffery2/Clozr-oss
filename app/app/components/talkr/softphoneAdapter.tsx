@@ -93,6 +93,10 @@ export interface AudioDevice {
 export interface IncomingCallInfo {
   from: string;
   talkrCallId: string | null;
+  /** Rang while on another call: answering ends that call. */
+  waiting?: boolean;
+  /** A teammate transferring this caller here. */
+  transferFrom?: string | null;
 }
 
 export interface SoftphoneValue {
@@ -467,7 +471,7 @@ export function TalkrSoftphoneProvider({ V, children }: { V: ClozrView; children
     incoming: !V.incoming
       ? null
       : sp.incoming
-        ? { from: sp.incoming.from, talkrCallId: sp.incoming.talkrCallId }
+        ? { from: sp.incoming.from, talkrCallId: sp.incoming.talkrCallId, waiting: sp.incoming.waiting, transferFrom: sp.incoming.transferFrom }
         : !live
           ? { from: V.incoming.e164, talkrCallId: null }
           : null,

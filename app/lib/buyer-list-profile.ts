@@ -5,7 +5,7 @@
 // the realtor corpus, with the buy-box columns. `compr` is the Compr
 // workspace, where the same table holds Compr customers and prospects: every
 // view shows name, phone, email, market, last activity, type and status, and
-// the rail is seven buckets (owner call 2026-10-27), each contact on exactly
+// the rail is seven buckets, each contact on exactly
 // one: Not contacted, In an action plan, Contacted, Interested, Not
 // interested, Free trial, Paid users, plus All contacts. The stage
 // (buyers.status, migration 417 keeps it current) and the compr-in-plan,
@@ -23,6 +23,10 @@ export const COMPR_IN_PLAN_LIST = 'compr-in-plan';
 export const COMPR_CONTACTED_LIST = 'compr-contacted';
 export const COMPR_INTERESTED_LIST = 'compr-interested';
 export const COMPR_NOT_INTERESTED_LIST = 'compr-not-interested';
+/** Migration 476: no good number or email left; off every plan until a good one is added. */
+export const COMPR_DUTCHMAN_LIST = 'compr-flying-dutchman';
+/** The same bucket on the real-estate desk's Buyers. */
+export const DUTCHMAN_LIST = 'flying-dutchman';
 export const COMPR_TRIAL_LIST = 'compr-trial';
 export const COMPR_TRIAL_LABEL = 'Free trial';
 export const COMPR_PAID_LIST = 'compr-paid';
@@ -40,6 +44,7 @@ const COMPR_LISTS: [id: string, label: string][] = [
   [COMPR_CONTACTED_LIST, 'Contacted'],
   [COMPR_INTERESTED_LIST, 'Interested'],
   [COMPR_NOT_INTERESTED_LIST, 'Not interested'],
+  [COMPR_DUTCHMAN_LIST, 'Flying Dutchman'],
   [COMPR_TRIAL_LIST, COMPR_TRIAL_LABEL],
   [COMPR_PAID_LIST, COMPR_PAID_LABEL],
   [COMPR_ALL_LIST, 'All contacts'],
@@ -55,11 +60,12 @@ export function buyerListProfileOf(value: unknown): BuyerListProfile {
 
 /** The system lists on the rail, in order. The first is where the screen opens. */
 export function buyerListIds(profile: BuyerListProfile): string[] {
-  return profile === 'compr' ? COMPR_LISTS.map(([id]) => id) : ['buyers', ...PROSPECT_LISTS.map((l) => l.id)];
+  return profile === 'compr' ? COMPR_LISTS.map(([id]) => id) : ['buyers', ...PROSPECT_LISTS.map((l) => l.id), DUTCHMAN_LIST];
 }
 
 export function buyerListLabelOf(id: string, profile: BuyerListProfile): string | null {
   if (profile === 'compr') return COMPR_LISTS.find(([x]) => x === id)?.[1] ?? null;
+  if (id === DUTCHMAN_LIST) return 'Flying Dutchman';
   return id === 'buyers' ? 'Buyers' : PROSPECT_LISTS.find((l) => l.id === id)?.label ?? null;
 }
 
@@ -71,6 +77,7 @@ export function comprBucketOf(row: ListRow): string {
   if (row.comprPaid || stage === 'Paid') return COMPR_PAID_LIST;
   if (row.comprTrial || stage === 'Free trial') return COMPR_TRIAL_LIST;
   if (stage === 'Not interested') return COMPR_NOT_INTERESTED_LIST;
+  if (stage === 'Flying Dutchman') return COMPR_DUTCHMAN_LIST;
   if (stage === 'Interested') return COMPR_INTERESTED_LIST;
   if (row.comprInPlan) return COMPR_IN_PLAN_LIST;
   if (stage === 'Contacted') return COMPR_CONTACTED_LIST;
@@ -84,6 +91,8 @@ export function comprBucketOf(row: ListRow): string {
  */
 export function inBuyerList(list: string, row: ListRow, profile: BuyerListProfile): boolean {
   if (profile === 'compr') return list === COMPR_ALL_LIST || comprBucketOf(row) === list;
+  // Flying Dutchman (migration 476) cuts across: a buyer or a prospect whose every contact went bad.
+  if (list === DUTCHMAN_LIST) return row.stage === 'Flying Dutchman';
   return list === 'buyers' ? !row.prospectList : row.prospectList === list;
 }
 

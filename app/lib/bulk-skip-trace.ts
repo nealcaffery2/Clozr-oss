@@ -1,5 +1,5 @@
-// Bulk skip trace for People (sellers) and Buyers. The trace itself is Genius
-// Mode's: genius-discover's `skiptrace` action (individuals on RealEstateAPI,
+// Bulk skip trace for People (sellers) and Buyers. The trace itself is the
+// skip-trace function's `skiptrace` action (individuals on RealEstateAPI,
 // LLCs on BatchData), 90-day cache,
 // the workspace's monthly credit cap. This file picks the address to trace each
 // record at, says what it will cost, and writes what comes back onto the row:

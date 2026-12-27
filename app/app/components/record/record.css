@@ -300,6 +300,9 @@
 .rec-email-box p { margin: 0 0 8px; }
 .rec-email-box pre { margin: 0 0 8px; padding: 8px 10px; border-radius: 6px; background: var(--surface-2, #f4f4f5); font: 12px/1.5 var(--mono, ui-monospace, monospace); white-space: pre-wrap; }
 .rec-email-box a { color: var(--c-link, #0a8560); }
+/* The Gmail signature as Gmail shows it: Arial, and its badges side by side (the app's reset makes every img a block). */
+.rec-email-box [data-signature] { font-family: Arial, Helvetica, sans-serif; }
+.rec-email-box [data-signature] img { display: inline; vertical-align: middle; max-width: none; }
 .rec-text-box { width: 100%; margin-top: 4px; padding: 10px 12px; border: 1px solid var(--divider, #e4e4e7); border-radius: 9px; resize: none; font: 13px/1.5 var(--font-sans); color: var(--ink, #18181b); background: var(--surface, #fff); outline: 0; }
 .rec-seg { font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rec-split-btn { display: inline-flex; flex: none; }
@@ -639,58 +642,6 @@
 .rec2-block > :first-child { margin-top: 0 !important; }
 .rec2-block > :first-child > :first-child { margin-top: 0 !important; }
 .rec2-block:empty { display: none; }
-
-/* The house at the top of the centre column (PropertyHero): photo left, facts and numbers right. */
-.rec-hero { display: grid; grid-template-columns: 232px minmax(0, 1fr); grid-template-rows: auto auto 1fr auto; align-items: start; border: 1px solid var(--divider, #e4e4e7); border-radius: 12px; background: var(--surface, #fff); overflow: hidden; min-width: 0; }
-.rec-hero-head { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 12px 14px 10px; border-bottom: 1px solid var(--divider-2, #f0f0f1); }
-.rec-hero-h1 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; color: var(--ink, #18181b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rec-hero-sub { margin-top: 3px; font-size: 12.5px; color: var(--muted, #52525b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.rec-hero-src { margin-left: 8px; padding: 1px 7px; border-radius: 6px; background: var(--surface-2, #f4f4f5); color: var(--ink-3, #3f3f46); font-size: 11.5px; font-weight: 500; }
-.rec-hero-head-acts { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; }
-.rec-hero-nums-title { grid-column: 1 / -1; font-size: 13.5px; font-weight: 650; color: var(--ink, #18181b); }
-.rec-hero-n { font-size: 18px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.2; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rec-hero-meta { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 10px; align-items: baseline; font-size: 12.5px; color: var(--ink, #18181b); }
-.rec-hero-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rec-hero-photos { position: relative; display: flex; flex-direction: column; min-width: 0; outline: 0; align-self: start; }
-.rec-hero-photos:focus-visible { box-shadow: inset 0 0 0 2px var(--c-accent, #0a8560); }
-.rec-hero-main { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; min-height: 0; padding: 0; border: 0; background: var(--divider, #e4e4e7); cursor: pointer; text-align: left; overflow: hidden; }
-.rec-hero-main img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.rec-hero-count { position: absolute; right: 10px; top: 10px; background: rgba(12,14,18,.72); color: #fff; font-size: 11px; font-weight: 600; border-radius: 6px; padding: 2px 7px; font-variant-numeric: tabular-nums; }
-.rec-hero-frame { position: relative; }
-.rec-hero-arrow { position: absolute; top: 50%; margin-top: -15px; width: 30px; height: 30px; border: 0; border-radius: 999px; background: rgba(255,255,255,.92); color: var(--ink, #18181b); display: grid; place-items: center; cursor: pointer; box-shadow: var(--shadow-ring); padding: 0; }
-.rec-hero-prev { left: 8px; } .rec-hero-next { right: 8px; }
-.rec-hero-arrow:focus-visible { outline: 2px solid var(--c-accent, #0a8560); outline-offset: 2px; }
-.rec-hero-strip { display: flex; gap: 4px; padding: 6px; overflow-x: auto; scrollbar-width: none; height: 52px; }
-.rec-hero-thumb { flex: none; width: 52px; height: 40px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; background: var(--divider, #e4e4e7); cursor: pointer; opacity: .75; }
-.rec-hero-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.rec-hero-thumb[aria-current='true'] { border-color: var(--c-accent, #0a8560); opacity: 1; }
-.rec-hero-thumb:focus-visible { outline: 2px solid var(--c-accent, #0a8560); outline-offset: 1px; }
-.rec-hero-body { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; min-width: 0; }
-.rec-hero-triage { font-size: 12px; font-weight: 600; }
-.rec-hero-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(64px, max-content)); gap: 6px 20px; align-items: start; }
-.rec-hero-fact { font-size: 13.5px; font-weight: 600; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.rec-hero-links { display: flex; flex-wrap: wrap; gap: 2px 6px; }
-.rec-hero-nums { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 16px; align-items: start; padding: 10px 14px 12px; border-bottom: 1px solid var(--divider-2, #f0f0f1); }
-.rec-hero-n, .rec-hero-nums input { font-size: 16px !important; font-weight: 700; letter-spacing: -0.02em; }
-.rec-hero-sub { white-space: normal; }
-.rec-hero-mao-n { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; margin-top: 2px; white-space: nowrap; }
-.rec-hero-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.rec-hero-apn { font-variant-numeric: tabular-nums; }
-.rec-hero-foot { grid-column: 1 / -1; padding: 10px 14px 12px; border-top: 1px solid var(--divider-2, #f0f0f1); }
-.rec-hero-history { padding-top: 8px; border-top: 1px solid var(--divider-2, #f0f0f1); margin-top: auto; }
-@media (max-width: 1100px) {
-  .rec-hero-nums { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .rec-hero-head { flex-wrap: wrap; }
-}
-@media (max-width: 767px) {
-  .rec-hero { grid-template-columns: 1fr; grid-template-rows: auto; }
-  .rec-hero-main { aspect-ratio: 16 / 10; min-height: 0; }
-  .rec-hero-body { padding: 10px 12px 12px; }
-  .rec-hero-nums { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 10px 12px; }
-  .rec-hero-h1 { white-space: normal; font-size: 18px; }
-  .rec-hero-sub { white-space: normal; }
-  .rec-hero-head-acts { margin-left: 0; width: 100%; }
-}
 
 /* Scheduled texts and emails on the record (PendingSends), above the stream until they go. */
 .rec-pending { display: grid; gap: 6px; margin: 0 0 12px; }
@@ -1059,9 +1010,9 @@ aside.rec3-col { padding-bottom: 80px; }
   border: 1px solid var(--rec3-line);
   border-radius: 8px;
 }
-.rec3-vals > div { padding: 0 12px; min-width: 0; }
+.rec3-vals > div { padding: 0 8px; min-width: 0; }
 .rec3-vals > div + div { border-left: 1px solid var(--rec3-line); }
-.rec3-val { margin-top: 6px; font-size: 19px; font-weight: 700; color: var(--ink, #18181b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec3-val { margin-top: 6px; font-size: 16px; font-weight: 700; color: var(--ink, #18181b); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rec3-hint { margin: 0; font-size: 13px; line-height: 1.45; color: var(--meta, #71717a); }
 
 @media (hover: hover) and (pointer: fine) {
@@ -1071,7 +1022,7 @@ aside.rec3-col { padding-bottom: 80px; }
   .rec3-tab:hover:not([aria-selected='true']) { color: var(--ink, #18181b); }
   .rec3-ink:hover { opacity: 0.88; }
 }
-:is(.rec3-btn, .rec3-link, .rec3-icon-btn, .rec3-ink, .rec3-ink-alt, .rec3-thumb, .rec3-cover, .rec3-thumb-sm):focus-visible { outline: 2px solid #0A8560; outline-offset: 2px; }
+:is(.rec3-btn, .rec3-link, .rec3-portal, .rec3-icon-btn, .rec3-ink, .rec3-ink-alt, .rec3-thumb, .rec3-cover, .rec3-thumb-sm):focus-visible { outline: 2px solid #0A8560; outline-offset: 2px; }
 @media (max-width: 1360px) {
   .rec3-hero { flex-wrap: wrap; }
   .rec3-actions { width: 100%; flex-wrap: wrap; }
@@ -1081,3 +1032,28 @@ aside.rec3-col { padding-bottom: 80px; }
 @media (max-width: 1180px) {
   .rec3-grid, .rec3-pair { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* ── Deal page centre card (RecordCenter): Email · SMS · Activity · Notes · Tasks · Files · Contracts ── */
+/* The SMS tab is the inbox's thread: bounded, so the thread scrolls and the composer stays on screen. */
+.rec3-center-sms { display: flex; flex-direction: column; height: min(680px, calc(100dvh - 160px)); min-height: 420px; }
+.rec3-center-sms > .dial-texts { flex: 1; border: 0; border-radius: 0; box-shadow: none; }
+/* The deal team sits where Files & Documents was; it carries its own title. */
+.rec3-team > div:first-child { margin-top: 0 !important; }
+/* Room under the right column so the floating Talkr button (DialerFab) never sits on Archive or Blacklist.
+   On the column, not the scroller: padding on the scroller lifted the sticky send box off the bottom edge. */
+.rec3-grid > aside { padding-bottom: 72px; }
+
+/* Back to the list, with Previous and Next beside it. */
+.rec3-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.rec3-nav-step { display: inline-flex; gap: 6px; flex: none; }
+.rec3-nav-step .rec3-btn { gap: 4px; }
+.rec3-nav-step .rec3-btn:disabled { opacity: .45; cursor: default; }
+/* Under the address: the seller, their phone and email (each with a copy button), and the partner portal. */
+.rec3-hero-contact { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 13.5px; color: var(--ink-2, #27272a); min-width: 0; }
+.rec3-contact-name { font-weight: 650; color: var(--ink, #18181b); }
+.rec3-contact-chip { display: inline-flex; align-items: center; gap: 2px; min-width: 0; }
+.rec3-contact-link { border: 0; background: none; padding: 0; font: inherit; font-variant-numeric: tabular-nums; color: var(--rec3-link); cursor: pointer; }
+.rec3-contact-text { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rec3-portal { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--c-action-line, #a7dcc5); background: var(--mint-dim, #e7f8f1); color: var(--tx-mint-deep, #08694c); font-size: 12.5px; font-weight: 650; text-decoration: none; white-space: nowrap; }
+.rec3-portal-mobile:empty { display: none; }
+.rec3-portal-mobile :is(.rec3-portal, .rec3-link) { min-height: 44px; }

@@ -10,14 +10,14 @@
 import { DataHistory } from '@/components/DataHistory';
 import { useConfirm } from '@/components/ds/Confirm';
 import React, { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { ChevronDown } from 'lucide-react';
-import { COMPR, DEAL_MACHINE, TALKR } from '@/app/clozr/brand';
+import { ChevronDown } from '@/lib/icons';
+import { COMPR, TALKR } from '@/app/clozr/brand';
+import { PersonalApiKeys } from './PersonalApiKeys';
 import { INGEST_SOURCES, type IngestKey, type MintedKey, ingestUrl, issueKey, listKeys, setKeyActive, setSigningSecret, talkrWebhookUrl } from '@/lib/ingest';
 import { displayName, useSession } from '@/lib/session';
 import { useViewAs } from '@/lib/view-as';
 import { ASSIGNABLE_ROLES, ROLE_LABEL, type Role, type Teammate, addTeammate, isAdmin, listTeam, removeTeammate, resendTeammateInvite, setRole } from '@/lib/team';
 import { STATES } from '@/lib/us-states';
-import { pandadocWebhookUrl } from '@/lib/contracts';
 import { ContractSettings } from '@/components/ContractSettings';
 import { PodioCard } from '@/components/PodioImport';
 import { ZapierWebhooks } from '@/components/ZapierWebhooks';
@@ -44,6 +44,8 @@ import { CompanyFacts } from '@/app/components/phone/CompanyFacts';
 import { VoiceAgentSettings } from '@/app/components/voice-agent/VoiceAgentSettings';
 import { AutopilotPanel } from '@/app/components/ai-agent/AutopilotPanel';
 import { ArchiveSettings } from '@/components/ArchiveSettings';
+import { DuplicateSettings } from '@/components/DuplicateSettings';
+import { UnderwriteDeclineSettings } from './UnderwriteDeclineSettings';
 import { ScreenHeader } from '@/components/ds/Screen';
 
 const DISPLAY: [keyof Prefs, string, string][] = [
@@ -84,7 +86,7 @@ function useShownRole(): Role | null {
   return viewAs && isAdmin(realRole) && viewAs.userId !== s.user?.id ? viewAs.role : realRole;
 }
 
-export function Settings({ isMobile, section: sectionPath, onSection, blacklist, openPerson, openBuyer, openVendor, onImported, onViewAs, onToast, talkrAuthed, newDesign = false, onNewDesign, recording }: {
+export function Settings({ isMobile, section: sectionPath, onSection, blacklist, openPerson, openBuyer, openVendor, onImported, onViewAs, onToast, talkrAuthed, recording }: {
   isMobile: boolean;
   /** The section on view, `<group>/<section>`: the address's (lib/settings-sections.ts). */
   section: string;
@@ -94,9 +96,6 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
   blacklist?: { rows: SecretListRow[]; restore: (id: string) => void };
   /** Record call and AI transcription, from the view model: Phone, Calling. */
   recording?: RecordingSwitches;
-  /** Try new design, from the view model (prefs.ts), so a flip applies everywhere at once. */
-  newDesign?: boolean;
-  onNewDesign?: (on: boolean) => void;
   openPerson?: (id: string) => void;
   openBuyer?: (id: string) => void;
   openVendor?: (id: string) => void;
@@ -199,6 +198,7 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
         <ZapierWebhooks workspaceId={s.workspace?.id ?? null} admin={admin} demo={s.demo} />
         <InvestorBaseCard workspaceId={s.workspace?.id ?? null} admin={admin} demo={s.demo} />
         <IvueitCard workspaceId={s.workspace?.id ?? null} admin={admin} demo={s.demo} />
+        {!s.demo && canWrite && s.user?.id && <PersonalApiKeys key={s.user.id} userId={s.user.id} card={card} />}
         <IngestKeys workspaceId={s.workspace?.id ?? null} demo={s.demo} isMobile={isMobile} />
       </>
     );
@@ -213,8 +213,20 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
         onOpen={(kind, id) => (kind === 'buyer' ? openBuyer?.('b' + id) : kind === 'vendor' ? openVendor?.('v' + id) : openPerson?.('s' + id))}
       />
     );
+  } else if (tab === 'duplicates') {
+    pane = (
+      <DuplicateSettings
+        workspaceId={s.workspace?.id ?? null}
+        canWrite={admin}
+        demo={s.demo}
+        onMerged={onImported}
+        onOpen={(id) => openPerson?.('s' + id)}
+      />
+    );
   } else if (tab === 'history') {
     pane = <DataHistory workspaceId={s.workspace?.id ?? null} isMobile={isMobile} />;
+  } else if (tab === 'decline') {
+    pane = <UnderwriteDeclineSettings workspaceId={s.workspace?.id ?? null} admin={admin} demo={s.demo} />;
   } else {
     pane = (
       <>
@@ -288,9 +300,8 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
           <Connection dot={COMPR} name="COMPR" detail="Underwriting · ARV, rehab and MAO on the property record" />
           <Connection dot="#0A8560" name="Outbound OS" detail={<>Campaign email, sending domain, Gmail 1:1 and suppressions — <button type="button" onClick={() => open('email/deliverability')} style={link}>Email settings</button></>} />
           <Connection dot={TALKR} mark={<TalkrMark size={14} />} name="Talkr" detail={<>The phone: calls, texts, recordings and the live coach — <button type="button" onClick={() => open('dialer/connection')} style={link}>Dialer settings</button></>} />
-          <Connection dot="#16a34a" name="Contracts" detail={<>Acme Homes PandaDoc templates · webhook (no API) · TC proofs and sends — <button type="button" onClick={() => open('workspace/integrations')} style={link}>Integrations</button></>} />
+          <Connection dot="#16a34a" name="Contracts" detail={<>Your templates and uploaded documents, filled from the record and signed in CLOZR. <button type="button" onClick={() => open('workspace/integrations')} style={link}>Integrations</button></>} />
           <Connection dot="#0A8560" name="Skip trace" detail="Phones and emails for sellers and buyers from RealEstateAPI (billed per hit, only on click) · People, Buyers or a record → Skip trace" />
-          <Connection dot={DEAL_MACHINE} name="Deal Machine" detail="The scraper extension: InvestorLift, Facebook groups and RealEstateBees, posted in through its ingest key · find it on the Deal Machine button in the top bar, or ⌘K" />
           <Connection dot="#db2777" name="Lane" detail="TC assistant · live on Claude with the TC playbook · open it with the Lane button on Deals, a deal, the TC file, the top bar, ⌘K or the L key" last />
         </div>
       </>
@@ -342,7 +353,6 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
         <div data-settings-pane style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: 'var(--gutter) var(--gutter) 40px', background: 'var(--canvas, #fafafa)' }}>
           {/* Forms stop at the one form width (DESIGN.md §4) instead of running 1,164px wide. */}
           <div style={{ width: '100%', maxWidth: 'var(--form-width)' }}>
-            {onNewDesign ? <NewDesignSwitch on={newDesign} onChange={onNewDesign} compact={isMobile} /> : null}
             <div style={{ marginBottom: '12px' }}>
               <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 700, letterSpacing: '-0.01em' }}>{section.label}</h2>
               <p className="cz-info ds-prose" style={{ margin: '8px 0 0' }}>{section.hint}</p>
@@ -353,37 +363,6 @@ export function Settings({ isMobile, section: sectionPath, onSection, blacklist,
         </div>
       </div>
     </section>
-  );
-}
-
-/**
- * Try new design: the top of every Settings section, so it is found without
- * hunting. Off by default; on swaps the People record and the desk Dialer for
- * their new layouts, at once and for this user only (prefs.ts).
- */
-function NewDesignSwitch({ on, onChange, compact }: { on: boolean; onChange: (on: boolean) => void; compact?: boolean }) {
-  // On a phone it is one line, so it does not push every section's controls down a screen.
-  return (
-    <div data-testid="new-design" style={{ ...card, display: 'flex', alignItems: 'center', gap: '16px', padding: compact ? '8px 12px 8px 14px' : '12px 16px', marginBottom: compact ? '12px' : '16px' }}>
-      <div style={{ minWidth: 0, flex: 1 }}>
-        <label htmlFor="new-design-switch" id="new-design-label" style={{ display: 'block', fontSize: '13.5px', fontWeight: 650, color: 'var(--ink, #18181b)', cursor: 'pointer' }}>Try new design</label>
-        <p id="new-design-help" style={compact ? { position: 'absolute', width: 1, height: 1, margin: -1, padding: 0, overflow: 'hidden', clip: 'rect(0 0 0 0)', whiteSpace: 'nowrap', border: 0 } : { margin: '2px 0 0', fontSize: '12.5px', color: 'var(--meta, #71717a)', lineHeight: 1.4 }}>
-          The new seller record layout (deal page). Turn off to go back.
-        </p>
-      </div>
-      <button
-        id="new-design-switch"
-        type="button"
-        role="switch"
-        aria-checked={on}
-        aria-labelledby="new-design-label"
-        aria-describedby="new-design-help"
-        className="cz-switch"
-        onClick={() => onChange(!on)}
-      >
-        <span aria-hidden className="cz-switch-thumb" />
-      </button>
-    </div>
   );
 }
 
@@ -571,7 +550,7 @@ function Team({ workspaceId, myId, myRole, demo, demoName, demoEmail, isMobile, 
           <div style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 500, marginBottom: '8px' }}>Add a teammate</div>
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1.3fr 1fr auto', gap: '8px' }}>
             <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Full name" autoComplete="off" style={field} />
-            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="taylor@yourcompany.com" type="email" required autoComplete="off" style={field} />
+            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="dana@yourcompany.com" type="email" required autoComplete="off" style={field} />
             <select value={role} onChange={(e) => setRoleField(e.target.value as Role)} style={field}>
               {ASSIGNABLE_ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
             </select>
@@ -605,11 +584,9 @@ function Team({ workspaceId, myId, myRole, demo, demoName, demoEmail, isMobile, 
 /**
  * The vendor keys that live on the server. They are Supabase project secrets
  * (Dashboard → Edge Functions → Secrets), never entered or shown here; this
- * card only says which names the functions read and where PandaDoc posts.
+ * card only says which names the functions read.
  */
 function ServerSecrets({ isMobile }: { isMobile: boolean }) {
-  const hook = pandadocWebhookUrl();
-  const [copied, setCopied] = useState(false);
   // Two columns need ~420px. On a phone the second one fell to 124px and the
   // explanations stacked eight lines tall, so the phone puts them one above
   // the other.
@@ -624,11 +601,8 @@ function ServerSecrets({ isMobile }: { isMobile: boolean }) {
     <div style={card}>
       <h2 className="t-title" style={{ margin: '0 0 4px' }}>Server keys (optional)</h2>
       <p style={{ margin: '0 0 10px', fontSize: '12.5px', color: 'var(--meta, #71717a)', lineHeight: 1.5 }}>
-        Project secrets on the Supabase project (Edge Functions → Secrets), read only by the server. Offers and contracts use Acme Homes PandaDoc templates through the webhook — the API key is optional and unused if you only have webhooks.
-        The webhook URL below is what PandaDoc posts to so status and signing links land on the record. Resend, Gmail and the blast domain live under Settings → Outbound OS.
+        Project secrets on the Supabase project (Edge Functions → Secrets), read only by the server. Resend, Gmail and the blast domain live under Settings → Outbound OS.
       </p>
-      <div style={row}><span style={code}>PANDADOC_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>Optional. Only if PandaDoc later gives you a REST key. Not needed for Casey to send from the PandaDoc UI.</span></div>
-      <div style={row}><span style={code}>PANDADOC_WEBHOOK_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>The shared key on the PandaDoc webhook. Required. Verifies each delivery before a signed document moves a stage.</span></div>
       <div style={row}><span style={code}>COMPANY_NAME</span><span style={{ color: 'var(--muted, #52525b)' }}>Optional. Fills the [Company.Name] token on templates (defaults to Acme Homes).</span></div>
       <div style={row}><span style={code}>REAL_ESTATE_API_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>RealEstateAPI · skip tracing owners ($0.05 a hit, only on click).</span></div>
       <div style={row}><span style={code}>BATCHDATA_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>BatchData · skip tracing LLCs and other entity owners in People and Buyers, and individuals too whenever RealEstateAPI is out of credits (billed per match, only on click).</span></div>
@@ -638,16 +612,6 @@ function ServerSecrets({ isMobile }: { isMobile: boolean }) {
       <div style={row}><span style={code}>AGENTMAIL_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>Reads the Free Caller Registry verification email from the AgentMail inbox set under Company &amp; 10DLC.</span></div>
       <div style={row}><span style={code}>FIRECRAWL_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>Optional. Submits new numbers on the Free Caller Registry form (falls back to the Vault secret firecrawl_api_key).</span></div>
       <div style={row}><span style={code}>DISPOGENIUS_API_KEY</span><span style={{ color: 'var(--muted, #52525b)' }}>Dispo Genius · importing deals and the buyers working them. Location-scoped, so one key per location.</span></div>
-      <div style={{ marginTop: '12px' }}>
-        <div style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 500, marginBottom: '5px' }}>PandaDoc webhook URL</div>
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <span style={{ ...code, flex: 1, minWidth: '200px', padding: '8px 10px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '9px', background: 'var(--canvas, #fafafa)' }}>{hook || 'Supabase is not configured'}</span>
-          <button type="button" disabled={!hook} onClick={() => { void navigator.clipboard?.writeText(hook).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }); }} style={{ height: '34px', padding: '0 12px', borderRadius: '9px', border: '1px solid var(--c-btn-line)', background: 'var(--c-btn-bg)', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}>{copied ? 'Copied' : 'Copy'}</button>
-        </div>
-        <p style={{ margin: '8px 0 0', fontSize: '12px', color: 'var(--meta, #71717a)', lineHeight: 1.5 }}>
-          Subscribe it to Document state changed, Recipient completed, Document updated and Document deleted. On the subscription, tick Tokens and Fields — that is what we can store without an API: document id, name, status, template name, grand total, recipients (email, role, signed?, signing link), and the filled tokens. We cannot list templates, create or send from Clozr, or download the PDF. Signed purchase agreements move the seller to Under Contract - Seller; signed assignments move the deal to Buyer Under Contract; terminations terminate it.
-        </p>
-      </div>
     </div>
   );
 }

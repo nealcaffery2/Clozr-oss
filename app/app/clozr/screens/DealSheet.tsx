@@ -33,6 +33,7 @@ import { isOutcomeStage } from '@/supabase/functions/_shared/compr-outcome';
 import { underContractBlanks } from '@/lib/section-gaps';
 import { DealSmartSummary } from '@/app/components/record/DealSmartSummary';
 import { demoDealMemory } from '@/lib/deal-memory';
+import { Camera } from '@/lib/icons';
 
 // The sample-data page has no workspace, so /demo alone shows one deal from memory.
 const onDemoRoute = () => typeof window !== 'undefined' && window.location.pathname.startsWith('/demo');
@@ -332,6 +333,7 @@ export function DealSheet({ V }: { V: ClozrView }) {
         ))}
       </>}
       actions={<>
+        <button type="button" className="dc6" onClick={V.copyRecordLink}>Copy deal link</button>
         {note ? <span style={{ fontSize: '12px', color: note === 'Saved' || note === 'Sent to Compr' ? '#0A8560' : '#b91c1c', fontWeight: 600 }}>{note}</span> : null}
         {deal && workspaceId && finished && sentRows.length && !note ? (
           <span data-testid="dealsheet-compr-status" title={lastFailed?.error ?? undefined} style={{ fontSize: '12px', fontWeight: 600, color: lastFailed ? 'var(--tx-red, #b91c1c)' : '#0A8560' }}>
@@ -349,7 +351,7 @@ export function DealSheet({ V }: { V: ClozrView }) {
           <button type="button" data-testid="header-order-photos" onClick={() => setOrderReq((n) => n + 1)}
             title="Order iVueit photos of this house. A local Vuer shoots it and the photos land under Files & photos."
             style={{ height: '28px', padding: '0 11px', borderRadius: '8px', border: '1px solid #0A8560', background: '#0A8560', fontSize: '12px', fontWeight: 600, color: '#fff', cursor: 'pointer', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg>
+            <Camera aria-hidden size={14} />
             Order photos
           </button>
         ) : null}
@@ -572,6 +574,12 @@ function Sections({ deal, pickers, grid, save, readOnly, seeBuyers, onOpenSeller
   const yesNo: InlineOption[] = [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }];
   const novation = parseDealType(deal.transaction_type)?.key === 'novation';
   const liquid = deal.closing_structure === 'liquid_double_close';
+  // Deal type and closing structure are picks, not typed fields: a failed save used to vanish without a word.
+  const [pickErr, setPickErr] = useState<string | null>(null);
+  const saveOrSay = (patch: Partial<DealInputs>) => {
+    setPickErr(null);
+    void save(patch).then((r) => { if (!r.ok) setPickErr(r.message || 'The save didn’t go through. Try again'); });
+  };
 
   return (
     <>
@@ -579,8 +587,9 @@ function Sections({ deal, pickers, grid, save, readOnly, seeBuyers, onOpenSeller
       <div style={sec('deal')} id="ds-type">
         <SectionHead title="Deal type" team="deal" />
         <p style={sub}>Assignment, JV, double close, or novation. Novation with no dispo yet is dealt by the dispositions round robin. Assignment and double close keep whoever is selling it. Novation uses the novation TC checklist. The other three use the assignment checklist. Property #, lead source and contract status fill in from the deal — they are not typed here again.</p>
-        <DealTypeBanner value={deal.transaction_type} disabled={!!readOnly} onPick={(label) => void save({ transaction_type: label })} />
-        <ClosingStructurePick value={deal.closing_structure} disabled={!!readOnly} onPick={(k) => void save({ closing_structure: k as Sheet['closing_structure'] })} />
+        <DealTypeBanner value={deal.transaction_type} disabled={!!readOnly} onPick={(label) => saveOrSay({ transaction_type: label })} />
+        <ClosingStructurePick value={deal.closing_structure} disabled={!!readOnly} onPick={(k) => saveOrSay({ closing_structure: k as Sheet['closing_structure'] })} />
+        {pickErr ? <p role="alert" style={{ margin: '6px 0 0', fontSize: '12.5px', color: 'var(--tx-red, #b91c1c)' }}>{pickErr}</p> : null}
         <div style={{ ...g, marginTop: '12px' }}>
           <Info l="Property #" testId="dealsheet-tracker-no" v={deal.tracker_no != null ? `Property ${deal.tracker_no}` : 'Assigned when the deal hits the board'} />
           <Info l="Lead source" testId="dealsheet-lead-source" v={deal.lead_source || 'From the seller\'s source'} />

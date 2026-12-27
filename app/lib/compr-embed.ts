@@ -119,9 +119,9 @@ export function parseComprMessage(e: MessageEvent): ComprEvent | null {
     case 'report_missing': return { type: 'missing', leadId: str(m.lead_id), status: num(m.status) };
     case 'report': {
       const path = str(m.report_path);
-      // True COMPR and the Clozr embed both post; prefer presented_offer so
-      // Clozr edition MAO matches the report the rep sees outside the frame.
-      const mao = num(m.presented_offer) ?? num(m.mao);
+      // True COMPR and the Clozr embed both post. The MAO is the wholesale
+      // exit when the post carries it (compr-underwrite).
+      const mao = num(m.mao_wholesale) ?? num(m.wholesale) ?? num(m.presented_offer) ?? num(m.mao);
       const subject = (m.subject && typeof m.subject === 'object') ? m.subject as Raw : null;
       return {
         type: 'report',

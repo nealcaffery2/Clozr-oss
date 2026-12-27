@@ -36,6 +36,7 @@ import { GmailIcon } from './GmailIcon';
 import type { QuickDraft } from './GmailInbox';
 import { DealPicker } from './DealPicker';
 import { fullStamp, gmailDate } from './format';
+import { flashMessage } from '@/lib/msg-focus';
 import { type MailFile, type Receipt, fmtBytes, receiptView } from './mail-extras';
 
 
@@ -94,7 +95,7 @@ function Message({ row, open, onToggle, mine, single, files, receipt, fileProps 
   // Collapsed: one line, for the older messages in a thread.
   if (!open && !single) {
     return (
-      <div className="em-msg em-msg--shut" role="button" tabIndex={0}
+      <div data-msg={row.id} className="em-msg em-msg--shut" role="button" tabIndex={0}
         onClick={onToggle} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onToggle(); } }}>
         <span className="em-msg-who">{from}</span>
         <span className="em-msg-peek">{fresh.replace(/\s+/g, ' ').trim().slice(0, 140)}</span>
@@ -105,7 +106,7 @@ function Message({ row, open, onToggle, mine, single, files, receipt, fileProps 
   }
 
   return (
-    <article className="em-msg">
+    <article data-msg={row.id} className="em-msg">
       <div className="em-msg-body">
         <div className="em-msg-head">
           <span className="em-msg-who">{from}</span>
@@ -148,9 +149,11 @@ function Message({ row, open, onToggle, mine, single, files, receipt, fileProps 
 
 export function GmailThread({
   thread: listed, isNew, workspaceId, userId, email, recordFor, deal, mergeFor, picker, placeCall, toast, onSent,
-  files, receipts, deals, onRefiled, readOnly: otherMailbox, composeDealId, onReply,
+  files, receipts, deals, onRefiled, readOnly: otherMailbox, composeDealId, onReply, focusId = null,
 }: {
   thread: EmailThread | null; isNew: boolean; workspaceId: number; userId: string | null;
+  /** The message a reply notification is about: opened, scrolled to and flashed (lib/msg-focus). */
+  focusId?: number | null;
   email: ReturnType<typeof useEmail>; recordFor?: RecordFor; deal?: DealRef | null; mergeFor: MergeFor; picker: PickerRender;
   placeCall: (e164: string) => void; toast: (msg: string) => void; onSent: (key: string) => void;
   /** Files and read receipts by communication id (mail-extras.ts). */
@@ -213,6 +216,16 @@ export function GmailThread({
 
   const rows = thread?.rows ?? [];
   const last = rows.length - 1;
+  // A reply notification's message (drawn open below): to the middle, flashed once.
+  // Scrolled again a moment later, when the email's body has drawn and moved it.
+  const hasFocus = focusId != null && rows.some((r) => r.id === focusId);
+  useEffect(() => {
+    if (!hasFocus || focusId == null) return;
+    const id = String(focusId);
+    const f = requestAnimationFrame(() => flashMessage(id));
+    const again = setTimeout(() => flashMessage(id, false), 700);
+    return () => { cancelAnimationFrame(f); clearTimeout(again); };
+  }, [hasFocus, focusId]);
   const fileProps = { workspaceId, canSave: !!thread?.deal_id && !readOnly, toast, onSaved: onRefiled };
 
   if (!thread && !isNew) {
@@ -258,7 +271,7 @@ export function GmailThread({
           receipt={receipts.get(r.id)}
           fileProps={fileProps}
           single={rows.length === 1}
-          open={i === last || !!opened[r.id]}
+          open={i === last || !!opened[r.id] || r.id === focusId}
           onToggle={() => setOpened((o) => ({ ...o, [r.id]: !o[r.id] }))}
         />
       ))}

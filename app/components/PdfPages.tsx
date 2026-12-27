@@ -9,9 +9,9 @@ import { type PdfDoc, openPdf } from '@/lib/pdfjs';
 /** A page as displayed (its rotation applied), in PDF points. */
 export type PageSize = { width: number; height: number };
 
-/** Open `url` and read every page's size. Nothing loads until there is a URL. */
-export function usePdf(url: string | null): { doc: PdfDoc | null; sizes: PageSize[]; error: string | null; loading: boolean } {
-  const [state, setState] = useState<{ url: string; doc: PdfDoc | null; sizes: PageSize[]; error: string | null } | null>(null);
+/** Open `url` (or a file's bytes, kept stable by the caller) and read every page's size. Nothing loads until there is one. */
+export function usePdf(url: string | Uint8Array | null): { doc: PdfDoc | null; sizes: PageSize[]; error: string | null; loading: boolean } {
+  const [state, setState] = useState<{ url: string | Uint8Array; doc: PdfDoc | null; sizes: PageSize[]; error: string | null } | null>(null);
   useEffect(() => {
     if (!url) return;
     let live = true;

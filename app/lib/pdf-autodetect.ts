@@ -32,7 +32,8 @@ export type TextItem = { page: number; str: string; x: number; y: number; w: num
 export type PageDim = { width: number; height: number };
 export type Side = 'acquisition' | 'disposition';
 /** A party in the document's own words. */
-export type Who = 'seller' | 'seller2' | 'buyer' | 'assignor' | 'assignee' | 'company';
+/** `other`: the party on the far side of a paper that is not about a house (a contractor, a client). */
+export type Who = 'seller' | 'seller2' | 'buyer' | 'assignor' | 'assignee' | 'company' | 'other';
 /** Who a recipient on the template is (lib/pdf-docs PdfRole.party). */
 export type Party = 'seller' | 'seller2' | 'buyer' | 'company' | 'other';
 
@@ -54,11 +55,30 @@ const ROLE_WORDS: [RegExp, Who][] = [
   [/\b(co-?seller|second seller|seller\s*(?:#|no\.?\s*)?2|seller two)\b/, 'seller2'],
   [/\bassignor\b/, 'assignor'],
   [/\bassignee\b/, 'assignee'],
-  [/\b(seller|owner|grantor|optionor|landlord|lessor)s?\b/, 'seller'],
-  [/\b(buyer|purchaser|grantee|optionee|tenant|lessee|investor)s?\b/, 'buyer'],
-  // Not bare "company": "Title Company" is a title company, not us.
-  [/\b(acme homes|wholesaler)\b/, 'company'],
+  // An affiant on a title affidavit (T-47) is the owner.
+  [/\b(seller|owner|grantor|optionor|landlord|lessor|affiant)s?\b/, 'seller'],
+  // "Prospect" signs a broker's notice as the would-be buyer or tenant.
+  [/\b(buyer|purchaser|grantee|optionee|tenant|lessee|investor|prospect)s?\b/, 'buyer'],
+  // Never "Title Company": "Company" is us only leading a phrase or after a colon, "by", "the"… ("COMPANY:", "Initials: Company", "signed by the Company").
+  [/\b(acme homes|wholesaler|employer)\b|(?:^|[:;,(]\s*|\b(?:by|for|of|the|and)\s+)company\b/, 'company'],
+  // A listing agreement's broker ("Initialed by Broker/Associate", "Broker's Signature") is our side. Only those
+  // phrases: a contract's broker-information block ("Listing Broker Firm") names other brokerages too.
+  [/\bbroker\s*\/\s*associate\b|\bbroker['’]?s?\s+(signature|printed name)\b/, 'company'],
+  // Agreements that are not about a house: whoever is on the other side from us.
+  [/\b(contractor|subcontractor|consultant|employee|client|customer|vendor|supplier|licensee|recipient|representative|lender|borrower)s?\b/, 'other'],
 ];
+const PARTY_WORD = /\b(contractor|subcontractor|consultant|employee|client|customer|vendor|supplier|licensee|recipient|representative|lender|borrower)\b/i;
+const WHO_LABELS: Record<Who, string> = { seller: 'Seller', seller2: 'Seller 2', buyer: 'Buyer', assignor: 'Assignor', assignee: 'Assignee', company: 'Company', other: 'Other party' };
+
+/** A recipient's name for a party: "Contractor" where the document says contractor, not "Other party". */
+export function partyLabel(who: Who, items: { str: string }[] = []): string {
+  if (who !== 'other') return WHO_LABELS[who];
+  for (const it of items) {
+    const m = PARTY_WORD.exec(it.str);
+    if (m) return m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase();
+  }
+  return WHO_LABELS.other;
+}
 
 /**
  * The party a phrase names. Parenthesised roles are second names for the
@@ -85,6 +105,7 @@ export function partyOf(who: Who, side: Side): Party {
     case 'buyer': return side === 'acquisition' ? 'company' : 'buyer';
     case 'assignor': case 'company': return 'company';
     case 'assignee': return 'buyer';
+    case 'other': return 'other';
   }
 }
 
@@ -137,7 +158,7 @@ const RULES: Rule[] = [
   { re: /title (company|agent|insurer)|escrow (agent|company|holder)|closing agent/, type: 'text', v: 'title.company', label: 'Title company' },
   { re: /offer expires|acceptance deadline|expiration/, type: 'date', v: 'offer.expires', label: 'Offer expires' },
   { re: /executed (the|this) day|day of$/, type: 'date', v: 'doc.date', label: 'Date signed' },
-  { re: /entered into on|made and entered/, type: 'date', v: 'doc.date', label: 'Date' },
+  { re: /entered into (on|as of)|made and entered/, type: 'date', v: 'doc.date', label: 'Date' },
   { re: /effective date|contract date|execution date|date of (this|the) (agreement|contract)|agreement dated|this agreement is (made|dated)|dated$/, type: 'date', v: 'deal.contract_date', label: 'Contract date' },
   { re: /\barv\b|after repair/, type: 'currency', v: 'deal.arv', label: 'ARV' },
   { re: /\b(begin|start|commence|end)s? on$|\bend on the date of$|\beffective on$/, type: 'date' },
@@ -222,6 +243,7 @@ export function classify(raw: string, o: { ctx: Who | null; inSignBlock: boolean
     if (v) return { type: 'text', who: null, variable_key: v, label: pretty(label) || label };
   }
   if (o.after && /^\s*((calendar|business)\b|days?\b)/i.test(o.after) && !INITIAL_RE.test(l)) return { type: 'number', who, variable_key: null, label: 'Days' };
+  if (o.after && /^\s*(months?|years?|weeks?)\b/i.test(o.after) && !INITIAL_RE.test(l)) return { type: 'number', who, variable_key: null, label: pretty(label) || 'Number' };
   if (o.after && /^\s*per day\b/i.test(o.after)) return { type: 'currency', who, variable_key: null, label: /holdover/i.test(o.after) ? 'Holdover rent per day' : 'Per day' };
   if (/^print(ed)?( name)?$/.test(l) && who) return { type: 'text', who, printedName: true };
   if (INITIAL_RE.test(l)) return { type: 'initials', who: who ?? 'seller', explicit: !!own };
@@ -244,6 +266,10 @@ export function classify(raw: string, o: { ctx: Who | null; inSignBlock: boolean
     const attr = /e-?mail/.test(l) ? 'email' : /phone|tel\b|mobile|cell/.test(l) ? 'phone' : /company|entity|llc/.test(l) && short ? 'entity' : NAME_RE.test(l) || (short && whoIn(bare) === own) ? 'name' : null;
     const v = attr ? PARTY_VARS[party][attr] : undefined;
     if (v) return { type: 'text', who: null, variable_key: v, label: pretty(label, keep) || label };
+  }
+  // Under a contractor's or our own heading, an address or phone is that party's, not the property's.
+  if (!own && (who === 'other' || who === 'company') && /address|\bcity\b|\bstate\b|\bzip\b|postal|phone|e-?mail|business name/.test(l) && !/propert|premises|subject/.test(l)) {
+    return { type: /e-?mail/.test(l) ? 'email' : /phone/.test(l) ? 'phone' : 'text', who, variable_key: null, label: pretty(label, keep) || 'Text' };
   }
   for (const r of RULES) {
     if (!r.re.test(l)) continue;
@@ -354,7 +380,8 @@ export function detectFields(items: TextItem[], pages: PageDim[], shapes: Shape[
   const sigAt = (page: number, x: number, y: number) => {
     let best: (typeof sigs)[number] | null = null;
     for (const g of sigs) {
-      if (g.page !== page || y < g.y - 4 || y - g.y > 70 || x < g.x0 - 80 || x > g.x1 + 40) continue;
+      // A block runs signature, printed name, title, date: the date can sit four roomy lines down.
+      if (g.page !== page || y < g.y - 4 || y - g.y > 110 || x < g.x0 - 80 || x > g.x1 + 40) continue;
       if (!best || g.y > best.y) best = g;
     }
     return best;
@@ -422,7 +449,13 @@ export function detectFields(items: TextItem[], pages: PageDim[], shapes: Shape[
       const width = Math.max(24, x1 - x0);
       // On a row like "Seller: ____ Print: ____", the print name belongs to whoever signs just left of it.
       const rowSig = rowSigAt(ln.page, x0, ln.y);
-      const c = classify(tidyLabel(label) ? label : caption, { ctx: (prev && prev.type === 'signature' ? prev.who : null) ?? rowSig?.who ?? ctxAt(ln.page, lx, ln.y), inSignBlock: !!sigAt(ln.page, lx, ln.y) || !!sigAt(ln.page, x0, ln.y) || !!rowSig || /sign/i.test(caption + label), side, kind, longBlank: width >= 150, late: isLate(ln.page, ln.y), after, named });
+      // Two blocks side by side ("COMPANY | CONTRACTOR" over "Signature ___ Signature ___"): the heading over this column says whose it is, not the signature to its left.
+      const head = rowSig ? headAt(ln.page, lx, ln.y) : null;
+      const colHead = head && head.x >= rowSig!.x1 - 4 ? head.who : null;
+      // "Initials: Company ___ Contractor ___": a bare party name after an initials or signature box is that party's box.
+      const partyOnly = tidyLabel(label).replace(/[^a-z\s]/gi, ' ').trim();
+      const sameKind: Who | null = prev && (prev.type === 'initials' || prev.type === 'signature') && partyOnly && partyOnly.split(/\s+/).length <= 2 ? whoIn(partyOnly) : null;
+      const c: Classified = sameKind && prev ? { type: prev.type as 'initials' | 'signature', who: sameKind, explicit: true } : classify(tidyLabel(label) ? label : caption, { ctx: colHead ?? (prev && prev.type === 'signature' ? prev.who : null) ?? rowSig?.who ?? ctxAt(ln.page, lx, ln.y), inSignBlock: !!sigAt(ln.page, lx, ln.y) || !!sigAt(ln.page, x0, ln.y) || !!rowSig || /sign/i.test(caption + label), side, kind, longBlank: width >= 150, late: isLate(ln.page, ln.y), after, named });
       prev = c;
       // Never taller than the gap to the line above, or it would swallow that line's blank.
       const room = li > 0 && lines[li - 1].page === ln.page ? ln.y - lines[li - 1].y - 1 : 40;
@@ -556,9 +589,15 @@ function labelNear(lines: Line[], s: Shape, shapes: Shape[]): string {
   // A bracketed caption straight under the line, or right after it, names it outright: "(Address of Property)", "(Seller)".
   const cap = captionUnder(lines, s);
   if (/^\(.{3,40}\)/.test(cap)) return cap.replace(/^\((.*?)\).*$/, '$1');
+  // TXR forms caption a signing line underneath: "Seller's Signature   Date", "Buyer's Printed Name".
+  // The broker (or their associate) signing is our side of the paper.
+  if (s.kind === 'rule' && /\b(signature|printed name|initials)\b/i.test(cap)) {
+    return cap.replace(/\s+(date|license no\.?)\s*$/i, '').replace(/\bbroker(['’]s)?(\s+associate(['’]s)?)?\b/i, 'Company').trim();
+  }
   // A party name or "Date" printed under a bare line: the line is where they sign, or the date they do.
   if (s.kind === 'rule' && !tidyLabel(leftOf(lines, s, shapes))) {
-    const c0 = cap.split(/\s{2,}/)[0].trim();
+    // "Buyer          Date" under one line, sometimes with no space characters between them.
+    const c0 = cap.split(/\s{2,}/)[0].trim().replace(/\s*date$/i, '').trim();
     if (c0 && c0.split(/\s+/).length <= 3 && whoIn(c0)) return `${c0} signature`;
     if (/^date\b/i.test(c0)) return 'Date';
   }
@@ -591,6 +630,166 @@ function overlap(a: Found, b: Found): number {
   return (ix * iy) / Math.max(1e-9, Math.min(a.w * a.h, b.w * b.h));
 }
 
+// ------------------------------------------------------------ form fields
+
+/** A fillable box the PDF itself defines (an AcroForm widget), in fractions of the page like Found. */
+export type FormWidget = {
+  page: number; x: number; y: number; w: number; h: number; kind: 'text' | 'checkbox' | 'choice' | 'signature'; name: string;
+  /** The PDF's own field name (radios share one), whether it is a radio and the answer it gives, and what the box holds now. */
+  field?: string; radio?: boolean; choice?: string; readOnly?: boolean; value?: string | null; options?: string[];
+};
+
+/** "Text1", "Check Box 12", "undefined_3": a name that says nothing about the box. */
+const GENERIC_NAME = /^(text|check ?box|checkbox|field|undefined|untitled|button|group|txt|cb)?[\s_#.-]*\d*(\.\d+)*$/i;
+
+/**
+ * A fillable PDF (TREC and TXR forms, most government forms) already says
+ * where every value goes: use its boxes exactly. What each box is comes, in
+ * order, from:
+ * 1. the words right after it: "____ (Seller)" is the seller's name, "____
+ *    (Escrow Agent)" the title company, "$____ as the Option Fee" the option
+ *    fee (TREC states a box's role after it);
+ * 2. a signature, initials or signed date the page found there;
+ * 3. the field's tooltip or name (TREC names a box after the words before it:
+ *    "Addition, City of", "County of", "Email Address"), where a bare
+ *    "Address", "City" or "Phone" in a contact block is typed, never filled
+ *    from the property;
+ * 4. what the page found there, for a box with a name like "Text12".
+ * Values go to whoever prepares the paper; signatures, initials and signed
+ * dates stay with their party, and a box right after one ("Buyer [ ] [ ]")
+ * is the second of the same. On a page that is a real form (3+ boxes) every
+ * value box is the form's own, so blanks found only on the page there (dotted
+ * leaders) are dropped; signature lines with no box over them are kept.
+ */
+/**
+ * A fillable PDF's own boxes as fields, one each, holding what the PDF holds
+ * now: fill-only opens such a form ready to type in, the way a PDF reader does.
+ * Read-only boxes stay the PDF's.
+ */
+export function formFieldsOf(widgets: FormWidget[], role: string): FieldDef[] {
+  const group = (s: string) => s.replace(/[^a-z0-9_.]/gi, '_').slice(0, 60) || 'question';
+  return widgets.filter((w) => !w.readOnly).map((w): FieldDef => {
+    const name = GENERIC_NAME.test(w.name.trim()) ? '' : w.name.trim();
+    const label = (name && pretty(name)) || null;
+    const at = { role, page: w.page, x: w.x, y: w.y, w: w.w, h: w.h, required: false, read_only: false, value: w.value ?? null };
+    if (w.kind === 'signature') return { ...at, type: 'signature', label, value: null };
+    // A radio's answer is its export value, unless the form numbers them (0, 1, 2).
+    if (w.radio) return { ...at, type: 'radio', group_key: group(w.field || name), label: w.choice && !/^\d+$/.test(w.choice) ? w.choice : label };
+    if (w.kind === 'checkbox') return { ...at, type: 'checkbox', label };
+    if (w.kind === 'choice' && w.options?.length) return { ...at, type: 'dropdown', options: w.options, label };
+    return { ...at, type: 'text', label };
+  });
+}
+
+export function withFormFields(found: Found[], widgets: FormWidget[], o: { side: Side; kind: string; items?: TextItem[]; pages?: PageDim[] }): Found[] {
+  if (!widgets.length) return found;
+  const used = new Set<Found>();
+  const out: Found[] = [];
+  /** Boxes the words right after them named ("(Escrow Agent)", "days", "as the Option Fee"): their type and label are sure. */
+  const sure = new Set<Found>();
+  const plainHit = (f: Found) => f.type === 'text' && !f.variable_key && !f.printedName;
+  const signs = (t: FieldType) => t === 'signature' || t === 'initials' || t === 'date_signed';
+  const fromClass = (c: Classified, box: Found): Found => {
+    if (c.type === 'signature' || c.type === 'initials' || c.type === 'date_signed') return { ...box, type: c.type, who: c.who, required: c.type !== 'date_signed' };
+    if ('printedName' in c) return { ...box, type: 'text', who: c.who, printedName: true };
+    return 'variable_key' in c ? { ...box, type: c.type, who: null, variable_key: c.variable_key, label: c.label } : box;
+  };
+  for (const wd of widgets) {
+    const box: Found = { page: wd.page, x: wd.x, y: wd.y, w: wd.w, h: wd.h, type: 'text', who: null, required: false };
+    const hit = found.filter((f) => f.page === wd.page && overlap(f, box) > 0.3).sort((a, b) => overlap(b, box) - overlap(a, box))[0];
+    if (hit) used.add(hit);
+    const at = { page: box.page, x: box.x, y: box.y, w: box.w, h: box.h };
+    const name = GENERIC_NAME.test(wd.name.trim()) ? '' : wd.name.trim();
+    if (wd.kind === 'checkbox') { out.push({ ...box, type: 'checkbox', label: hit?.label || (name && pretty(name, 'end')) || null }); continue; }
+    if (wd.kind === 'signature') { out.push({ ...box, type: 'signature', who: hit?.who ?? whoIn(name.toLowerCase()) ?? null, required: true }); continue; }
+    // 1. The words right after the box.
+    const after = o.items && o.pages ? textAfter(wd, o.items, o.pages) : '';
+    const cls = (t: string) => classify(t, { ctx: null, inSignBlock: false, side: o.side, kind: o.kind, after });
+    const cap = /^\s*\(([^)]{1,40})\)/.exec(after)?.[1]?.trim();
+    if (cap) {
+      const who = whoIn(cap.toLowerCase());
+      const v = who && cap.split(/\s+/).length <= 2 ? PARTY_VARS[partyOf(who, o.side)].name : undefined;
+      const f = v ? { ...box, variable_key: v, label: WHO_LABELS[who!] }
+        : /address\s*\/\s*zip/i.test(cap) ? { ...box, variable_key: 'property.address', label: 'Property address' }
+        : CONTACT_LABEL.test(cap) ? { ...box, type: contactType(cap), label: pretty(cap) || cap }
+        : { ...fromClass(cls(cap), box), label: pretty(cap) || cap };
+      out.push(f); sure.add(f); continue;
+    }
+    const role = /^\s*as\s+(?:the\s+)?(.{3,40})/i.exec(after)?.[1];
+    if (role) {
+      const c = cls(role);
+      if (!(c.type === 'text' && !('printedName' in c) && !('variable_key' in c && c.variable_key))) { const f = fromClass(c, box); out.push(f); sure.add(f); continue; }
+    }
+    // 2. A signing box the page found here.
+    if (hit && signs(hit.type)) { out.push({ ...hit, ...at }); continue; }
+    // 3. The field's own name.
+    if (name) {
+      // "EXECUTED the __ day of ____, 20__": the month, typed.
+      if (/\bday of$/i.test(name)) { out.push({ ...box, label: 'Month' }); continue; }
+      if (CONTACT_LABEL.test(name)) { const f = { ...box, type: contactType(name), label: pretty(name) || name }; out.push(f); sure.add(f); continue; }
+      const c = cls(name);
+      const plain = c.type === 'text' && !('printedName' in c) && !('variable_key' in c && c.variable_key);
+      if (!plain || !hit || plainHit(hit)) { out.push(plain && hit ? { ...hit, ...at, label: hit.label || ('label' in c ? c.label : null) } : fromClass(c, box)); continue; }
+    }
+    // 4. What the page found here.
+    out.push(hit ? { ...hit, ...at } : box);
+  }
+  // "... and Seller [ ]" on a row of initials: a box too small for a name is that party's initials.
+  for (const f of out) {
+    if (f.type !== 'text' || f.w > 0.08 || !f.variable_key) continue;
+    const who = whoIn(String(f.label ?? '').toLowerCase());
+    if (!who || !out.some((g) => g.type === 'initials' && g.page === f.page && Math.abs(g.y - f.y) < 0.01)) continue;
+    Object.assign(f, { type: 'initials', who, variable_key: null, label: null, required: true });
+  }
+  // "Initialed by Buyer [ ] [ ] and Seller [ ] [ ]": a small box right after an initials or signature box is the second of that party.
+  for (let i = out.length - 1; i >= 0; i--) {
+    const f = out[i];
+    if (f.type !== 'text' || f.w > 0.12) continue;
+    const prev = out.find((g) => g !== f && g.page === f.page && (g.type === 'initials' || g.type === 'signature') && g.who
+      && Math.abs((g.y + g.h / 2) - (f.y + f.h / 2)) < Math.max(g.h, f.h) * 0.6 && f.x >= g.x + g.w - 0.005 && f.x - (g.x + g.w) < 0.03 && f.h < g.h * 1.6 && g.h < f.h * 1.6);
+    if (!prev) continue;
+    const next = secondOf({ type: prev.type as 'initials' | 'signature', who: prev.who! }, o.side);
+    if (!next) { out.splice(i, 1); continue; }
+    out[i] = { page: f.page, x: f.x, y: f.y, w: f.w, h: f.h, type: next.type, who: next.who, required: true };
+  }
+  // A value in the form's own box is filled in by whoever prepares the paper, not asked of a signer.
+  // A box nothing sure names is plain text with no guessed caption: a wrong "Currency" on a date box
+  // would refuse what is typed, and TREC's names ("Q", "12A") are not captions.
+  for (const f of out) {
+    if (signs(f.type) || f.printedName) continue;
+    f.who = null;
+    if (f.variable_key || sure.has(f) || f.type === 'checkbox') continue;
+    f.type = /^\s*days?\b/i.test(o.items && o.pages ? textAfter(f as unknown as FormWidget, o.items, o.pages) : '') ? 'number' : 'text';
+    f.label = null;
+  }
+  const formPages = new Set([...new Set(widgets.map((w) => w.page))].filter((n) => widgets.filter((w) => w.page === n).length >= 3));
+  const signing = (f: Found) => signs(f.type) || !!f.printedName;
+  // Signature lines and anything else the page shows that no box covers.
+  for (const f of found) {
+    if (used.has(f) || out.some((g) => g.page === f.page && overlap(f, g) > 0.3)) continue;
+    if (formPages.has(f.page) && !signing(f)) continue;
+    out.push(f);
+  }
+  return out;
+}
+
+/** A bare contact label ("Address", "City", "Phone", "License No."): someone's contact block, typed, never the property's. */
+const CONTACT_LABEL = /^(address|city|state|zip( code)?|phone( no\.?| number)?|telephone|fax|e-?mail( address)?|license( no\.?| number)?|date\/time)$/i;
+const contactType = (l: string): FieldType => (/e-?mail/i.test(l) ? 'email' : /phone|fax/i.test(l) ? 'phone' : 'text');
+
+/** The words right after a box: on its line, or starting the next when the box runs to the margin. */
+function textAfter(wd: FormWidget, items: TextItem[], pages: PageDim[]): string {
+  const p = pages[wd.page - 1];
+  if (!p) return '';
+  const top = wd.y * p.height, bottom = (wd.y + wd.h) * p.height, right = (wd.x + wd.w) * p.width;
+  const onPage = items.filter((it) => it.page === wd.page && it.str.trim());
+  const line = onPage.filter((it) => it.y >= top - 2 && it.y <= bottom + 3 && it.x >= right - 3 && it.x - right < 14).sort((a, b) => a.x - b.x);
+  if (line.length) return line.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
+  if (right < p.width * 0.8) return '';
+  const next = onPage.filter((it) => it.y > bottom + 1 && it.y - bottom < 22 && it.x < p.width * 0.3).sort((a, b) => a.y - b.y || a.x - b.x)[0];
+  return next?.str.trim() ?? '';
+}
+
 // ------------------------------------------------------------ recipients
 
 export type TemplateRole = { role: string; label?: string | null; party?: string | null; recipient_type?: string | null };
@@ -613,10 +812,15 @@ export function assignRoles(found: Found[], roles: TemplateRole[], side: Side): 
   const preparer = byParty('company') ?? roles[0];
   // Roles that say which party they are (Seller, Buyer...), not just "Signer 1".
   const named = roles.some((r) => (r.party && r.party !== 'other') || whoIn(`${r.role} ${r.label ?? ''}`.replace(/_/g, ' ')));
+  // A one-time send to one person: the paper says "Contractor" (or Client, Consultant…), the contract's only
+  // outside signer is filed as a seller or buyer. Nobody else on the paper claims that signer, so the boxes are theirs.
+  const claimed = new Set(found.map((f) => (f.who && f.who !== 'other' ? forWho(f.who)?.role : undefined)).filter(Boolean));
+  const spare = signers.filter((r) => !claimed.has(r.role) && r.party !== 'company' && whoIn(`${r.role} ${r.label ?? ''}`.replace(/_/g, ' ')) !== 'company');
+  const otherRole = spare.length === 1 ? spare[0] : undefined;
   const out: FieldDef[] = [];
   for (const f of found) {
     const signs = f.type === 'signature' || f.type === 'initials' || f.type === 'date_signed';
-    let r = f.who ? forWho(f.who) : undefined;
+    let r = f.who ? forWho(f.who) ?? (f.who === 'other' ? otherRole : undefined) : undefined;
     // A party nobody on this contract signs for (the seller's boxes on a buyer-only send) is left off,
     // never handed to whoever is listed first.
     if (!r && f.who && signs && named) continue;

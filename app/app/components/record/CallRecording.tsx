@@ -17,7 +17,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Pause, Play, RotateCcw, RotateCw, Search } from 'lucide-react';
+import { Pause, Play, RotateCcw, RotateCw, Search } from '@/lib/icons';
 import { SECTION_LABEL, activeIndex, fmtClock, type CallSection, type CallSegment } from '@/lib/call-media';
 import { loadSections, searchCall, type SearchHit } from '@/lib/call-sections';
 import { loadTalkrCallMedia, type CallMedia } from '@/lib/record-suggest';
@@ -28,9 +28,9 @@ const INK = 'var(--ink, #18181b)';
 const INK2 = 'var(--ink-3, #3f3f46)';
 const MUTED = 'var(--meta, #71717a)';
 const LINE = 'var(--divider, #e4e4e7)';
-const ACCENT = '#0A8560';
+const ACCENT = 'var(--cr-accent, #0A8560)';
 const RED = 'var(--tx-red, #b91c1c)';
-const RING = '0 0 0 1px rgba(0,0,0,.08), 0 1px 2px -1px rgba(0,0,0,.08), 0 2px 4px 0 rgba(0,0,0,.04)';
+const RING = 'var(--cr-ring, 0 0 0 1px rgba(0,0,0,.08), 0 1px 2px -1px rgba(0,0,0,.08), 0 2px 4px 0 rgba(0,0,0,.04))';
 const SPEEDS = [1, 1.25, 1.5, 2] as const;
 const SKIP = 15;
 
@@ -46,6 +46,10 @@ const CSS = `
 [data-cr] .cr-line{display:grid;grid-template-columns:44px 64px 1fr;gap:8px;width:100%;text-align:left;border:0;background:transparent;padding:5px 8px;border-radius:6px;color:${INK};font-size:12.5px;line-height:1.5}
 [data-cr] .cr-line[aria-current=true]{background:var(--surface-2, #f4f4f5);box-shadow:inset 2px 0 0 ${INK}}
 @media (max-width:520px){[data-cr] .cr-line{grid-template-columns:40px 1fr}[data-cr] .cr-who{display:none}[data-cr] .cr-q{font-size:16px!important}}
+[data-cr][data-large] .cr-line{grid-template-columns:52px 92px 1fr;gap:12px;padding:9px 12px;font-size:15px;line-height:1.6}
+[data-cr] .cr-sec{display:flex;align-items:baseline;gap:8px;margin:0;padding:14px 12px 6px;font-size:13px;font-weight:650;color:${INK}}
+[data-cr] .cr-sec span{font-size:12.5px;font-weight:500;color:${MUTED};font-variant-numeric:tabular-nums}
+@media (max-width:520px){[data-cr][data-large] .cr-line{grid-template-columns:44px 1fr;gap:0 8px}[data-cr][data-large] .cr-who{display:block}[data-cr][data-large] .cr-text{grid-column:2}}
 `;
 
 const iconBtn: React.CSSProperties = {
@@ -78,6 +82,8 @@ export type CallRecordingProps = {
   autoPlay?: boolean;
   /** Transcript, sections and search expanded on first render. A record's timeline keeps them folded, so a page of calls does not ask for a page of sections. */
   defaultOpen?: boolean;
+  /** The call is the page (an inbox call): bigger transcript, headed by each section and the time it covers. */
+  large?: boolean;
 };
 
 // A record's feed draws a card per call and each read its recording's
@@ -105,7 +111,7 @@ function decodeLevels(url: string, wanted: () => boolean): Promise<number[] | nu
 
 export function CallRecording({
   audioUrl, segments, estimated = false, durationS, communicationId, sections: storedSections, sectionsSource, contactColor,
-  contactName, repName, note, autoPlay = false, defaultOpen = false,
+  contactName, repName, note, autoPlay = false, defaultOpen = false, large = false,
 }: CallRecordingProps) {
   const [open, setOpen] = useState(defaultOpen);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -188,7 +194,7 @@ export function CallRecording({
     if (!box || current < 0 || Date.now() - lastUserScroll.current < 4000) return;
     const el = box.querySelector<HTMLElement>(`[data-i="${current}"]`);
     if (!el) return;
-    const top = el.offsetTop - box.offsetTop;
+    const top = el.offsetTop; // the box is positioned, so this is already from its own top
     if (top < box.scrollTop || top + el.offsetHeight > box.scrollTop + box.clientHeight) {
       box.scrollTop = Math.max(0, top - box.clientHeight / 3);
     }
@@ -221,7 +227,7 @@ export function CallRecording({
   const hasAudio = !!audioUrl && !audioErr;
 
   return (
-    <div data-cr data-testid="call-recording" style={{ border: `1px solid ${LINE}`, borderRadius: 12, background: 'var(--surface, #fff)', padding: 12, display: 'grid', gap: 10, minWidth: 0 }}>
+    <div data-cr data-large={large || undefined} data-testid="call-recording" style={{ border: `1px solid ${LINE}`, borderRadius: 12, background: 'var(--surface, #fff)', padding: 12, display: 'grid', gap: 10, minWidth: 0 }}>
       <style>{CSS}</style>
       {audioUrl ? (
         <audio
@@ -301,7 +307,7 @@ export function CallRecording({
         </div>
       ) : null}
 
-      {segments.length ? (
+      {segments.length && !large ? (
         <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} style={{ ...chip(false), justifySelf: 'start' }}>
           {open ? 'Hide transcript' : `Transcript, sections and search · ${segments.length} lines`}
         </button>
@@ -362,14 +368,19 @@ export function CallRecording({
         <div style={{ display: 'grid', gap: 4 }}>
           <span style={label}>Transcript</span>
           <div ref={listRef} onScroll={() => { lastUserScroll.current = Date.now(); }}
-            style={{ maxHeight: 260, overflowY: 'auto', border: `1px solid ${LINE}`, borderRadius: 8, padding: 4, position: 'relative' }}>
+            style={{ maxHeight: large ? 'max(320px, 62vh)' : 260, overflowY: 'auto', border: `1px solid ${LINE}`, borderRadius: 8, padding: 4, position: 'relative' }}>
             {shown.map((s, i) => (
-              <button key={i} type="button" data-i={i} className="cr-line" aria-current={i === current ? 'true' : undefined}
+              <React.Fragment key={i}>
+              {large ? secState.list.filter((x) => x.index === i).map((x) => (
+                <h4 key={x.title} className="cr-sec">{x.title}<span>{fmtClock(x.start)} to {fmtClock(x.end)}</span></h4>
+              )) : null}
+              <button type="button" data-i={i} className="cr-line" aria-current={i === current ? 'true' : undefined}
                 onClick={() => seek(s.start)} title={hasAudio ? `Play from ${fmtClock(s.start)}` : undefined}>
                 <span style={{ color: MUTED, fontVariantNumeric: 'tabular-nums' }}>{fmtClock(s.start)}</span>
                 <span className="cr-who" style={{ fontWeight: 600, color: s.speaker === 'rep' ? MUTED : INK, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={who(s.speaker)}>{who(s.speaker)}</span>
-                <span>{s.text}</span>
+                <span className="cr-text">{s.text}</span>
               </button>
+              </React.Fragment>
             ))}
             {shown.length < segments.length ? (
               <button type="button" onClick={() => setShowAll(true)} style={{ ...chip(false), margin: 6 }}>Show all {segments.length} lines</button>
@@ -382,7 +393,7 @@ export function CallRecording({
 }
 
 /** The player for a call known by its Talkr id (inbox, dialer lists): loads, then plays. */
-export function TalkrCallRecording({ talkrCallId, contactName, autoPlay = false }: { talkrCallId: string; contactName?: string | null; autoPlay?: boolean }) {
+export function TalkrCallRecording({ talkrCallId, contactName, repName, autoPlay = false, large = false }: { talkrCallId: string; contactName?: string | null; repName?: string | null; autoPlay?: boolean; large?: boolean }) {
   // Keyed by the id it was loaded for, so a new call shows "Loading" without resetting state in the effect.
   const [loaded, setLoaded] = useState<{ id: string; media: CallMedia } | null>(null);
   useEffect(() => {
@@ -398,12 +409,20 @@ export function TalkrCallRecording({ talkrCallId, contactName, autoPlay = false 
   const media = loaded?.id === talkrCallId ? loaded.media : null;
   if (!media) return <div role="status" style={{ fontSize: 12, color: MUTED, padding: '6px 0' }}>Loading the recording…</div>;
   if (!media.audioUrl && !media.segments.length) return <div style={{ fontSize: 12, color: MUTED, padding: '6px 0' }}>{media.transcriptNote ?? 'No recording on this call.'}</div>;
-  return (
+  const player = (
     <CallRecording
       audioUrl={media.audioUrl} segments={media.segments} estimated={media.estimated} durationS={media.durationS}
       communicationId={media.communicationId} sections={media.sections} sectionsSource={media.sectionsSource}
-      contactName={contactName} note={media.transcriptNote} autoPlay={autoPlay} defaultOpen
+      contactName={contactName} repName={repName} note={media.transcriptNote} autoPlay={autoPlay} defaultOpen large={large}
     />
+  );
+  if (!large) return player;
+  return (
+    <>
+      {media.summary ? <p style={{ margin: 0, fontSize: 14, lineHeight: 1.55, color: INK, maxWidth: '72ch' }}>{media.summary}</p> : null}
+      {player}
+      {media.audioUrl && !media.segments.length && media.transcriptNote ? <p role="status" style={{ margin: 0, fontSize: 13, color: MUTED }}>{media.transcriptNote}</p> : null}
+    </>
   );
 }
 
@@ -416,7 +435,7 @@ export function DemoCallRecording({ contactName, contactColor }: { contactName?:
   return (
     <CallRecording
       audioUrl={audio} segments={DEMO_SEGMENTS} durationS={DEMO_CALL_SECONDS} communicationId={null}
-      sections={DEMO_SECTIONS} sectionsSource="ai" contactName={contactName} contactColor={contactColor} repName="Taylor"
+      sections={DEMO_SECTIONS} sectionsSource="ai" contactName={contactName} contactColor={contactColor} repName="Dana"
     />
   );
 }

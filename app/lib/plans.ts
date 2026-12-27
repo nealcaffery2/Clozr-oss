@@ -9,6 +9,8 @@
 // older readers in lib/crm.ts.
 
 import type { Json } from './database.types';
+import type { Audience, SmsCampaign } from './sms-campaigns';
+import { LEGACY_DISPO_DELIVERY, LEGACY_SMS_DELIVERY, isLegacyDeliveryPlan } from '../supabase/functions/_shared/legacy-sms';
 import { everyRow } from './every-row';
 import { pauseEnrollment, resumeEnrollment } from './crm-write';
 import { supabase } from './supabase';
@@ -23,7 +25,7 @@ export { CAPABILITIES, CAPABILITY_LABEL, type Capability };
 
 export type StepType = 'sms' | 'email' | 'call' | 'task' | 'wait' | 'stage' | 'tag' | 'assign' | 'compr_report' | 'rvm' | 'ai_agent';
 export type DelayUnit = 'minutes' | 'hours' | 'days' | 'weeks';
-export type TriggerType = 'manual' | 'stage' | 'tag' | 'new_lead' | 'form';
+export type TriggerType = 'manual' | 'stage' | 'tag' | 'new_lead' | 'form' | 'audience';
 export type Priority = 'low' | 'normal' | 'high';
 
 export const STEP_TYPES: { v: StepType; label: string; color: string; bg: string; hint: string }[] = [
@@ -54,6 +56,7 @@ export const TRIGGERS: { v: TriggerType; label: string; hint: string }[] = [
   { v: 'tag', label: 'Tag added…', hint: 'Starts when the tag is added to a seller' },
   { v: 'new_lead', label: 'New lead', hint: 'Starts for every seller created in the workspace' },
   { v: 'form', label: 'Form submitted', hint: 'Starts when a website form creates the lead' },
+  { v: 'audience', label: 'Enroll an audience', hint: 'Enrolls everyone on a saved smart list, the way a bulk text does. New matches join on later ticks.' },
 ];
 
 export const MERGE_FIELDS = ['first_name', 'name', 'address', 'city', 'state', 'zip', 'rep_name', 'rep_phone', 'company'];
@@ -80,6 +83,8 @@ export type PlanStepDraft = {
   variantGroup?: string;
   /** rvm: the one saved recording this step drops (vm_library.id). Set, it wins over the rotation group. */
   libraryId?: number | null;
+  /** email: a designed template (message_templates.id) whose HTML goes out instead of the body rendered as text. The body stays the plain-text fallback. */
+  templateId?: number | null;
   /** ai_agent: what the agent is told to get done; blank lets it decide from the record history. */
   goal?: string;
   /**
@@ -158,6 +163,8 @@ export type PlanSettings = {
   compr_bucket?: string;
   /** How many people start the plan per day; the rest wait their turn (migration 377). Unset is no cap. */
   daily_cap?: number;
+  /** The first text is a name check: nothing else sends until a yes; a no marks the number wrong (migrations 483, 568). */
+  confirm_first?: boolean;
 };
 
 export type PlanDraft = {
@@ -172,6 +179,8 @@ export type PlanDraft = {
   on_complete: OnComplete;
   settings: PlanSettings;
   steps: PlanStepDraft[];
+  /** trigger_type 'audience' (migration 577): who the sequence enrolls, the same union a bulk text uses. */
+  audience?: Audience;
 };
 
 export type PlanSummary = {
@@ -224,6 +233,7 @@ export function blankPlan(): PlanDraft {
 export function triggerLabel(type: TriggerType, value: string): string {
   if (type === 'stage') return value ? `Enters ${value}` : 'Stage enters…';
   if (type === 'tag') return value ? `Tag "${value}" added` : 'Tag added…';
+  if (type === 'audience') return value ? `Enroll ${value}` : 'Enroll an audience…';
   return TRIGGERS.find((t) => t.v === type)?.label ?? 'Manual enrollment';
 }
 
@@ -281,6 +291,7 @@ export function stepSummary(st: PlanStepDraft): string {
 /** What settings the plan carries, in words, for the list and the canvas. */
 export function settingsSummary(s: PlanSettings): string[] {
   const out: string[] = [];
+  if (s.confirm_first) out.push('name check first');
   if (s.stop_on_reply) out.push('stops on reply');
   if (s.stop_on_call) out.push('stops when a call connects');
   if (s.stop_on_stage) out.push('stops on stage change');
@@ -297,6 +308,7 @@ type PlanRow = {
   trigger_type: string; trigger_value: string | null; trigger_event: string | null;
   settings: Json; on_end_next_plan_id: number | null; updated_at: string;
   on_complete?: Json;
+  audience?: Json;
 };
 type StepRow = {
   id: number; position: number; channel: string; delay_hours: number; delay_minutes: number;
@@ -324,6 +336,7 @@ export function parseSettings(j: Json | null | undefined): PlanSettings {
     ...(Array.isArray(o.skip_tags) ? { skip_tags: o.skip_tags.filter((t): t is string => typeof t === 'string' && t.length > 0) } : {}),
     ...(typeof o.compr_bucket === 'string' && o.compr_bucket ? { compr_bucket: o.compr_bucket } : {}),
     ...(typeof o.daily_cap === 'number' && o.daily_cap > 0 ? { daily_cap: Math.floor(o.daily_cap) } : {}),
+    ...(o.confirm_first === true ? { confirm_first: true } : {}),
   };
 }
 
@@ -343,6 +356,7 @@ export function stepFromRow(r: StepRow): PlanStepDraft {
     ...(r.channel === 'compr_report' ? { audience: cfg.audience === 'buyer' ? 'buyer' : 'seller', via: cfg.via === 'email' ? 'email' : 'sms' } as const : {}),
     ...(r.channel === 'rvm' && typeof cfg.variant_group === 'string' && !/^clip-\d+$/.test(cfg.variant_group) ? { variantGroup: cfg.variant_group } : {}),
     ...(r.channel === 'rvm' && typeof cfg.library_id === 'number' ? { libraryId: cfg.library_id } : {}),
+    ...(r.channel === 'email' && typeof cfg.template_id === 'number' ? { templateId: cfg.template_id } : {}),
     ...(r.channel === 'ai_agent' ? { goal: typeof cfg.goal === 'string' ? cfg.goal : '' } : {}),
     ...(r.channel === 'ai_agent' && Array.isArray(cfg.allowed) ? { allowed: cleanAllowed(cfg.allowed) } : {}),
     ...(r.channel === 'ai_agent' && Array.isArray(cfg.channels) ? { channels: cleanChannels(cfg.channels) } : {}),
@@ -426,7 +440,7 @@ function summaryFromRow(r: PlanRow, stepCount: number, enrolled: number): PlanSu
 const before142 = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === '42703' || e.code === '42P01' || e.code === 'PGRST204' || e.code === 'PGRST205' || /on_complete|routed_|route_state|plan_agent_runs/.test(e.message ?? ''));
 
-const PLAN_COLS = 'id,name,description,active,trigger_type,trigger_value,trigger_event,settings,on_end_next_plan_id,updated_at,on_complete' as const;
+const PLAN_COLS = 'id,name,description,active,trigger_type,trigger_value,trigger_event,settings,on_end_next_plan_id,updated_at,on_complete,audience' as const;
 const PLAN_COLS_139 = 'id,name,description,active,trigger_type,trigger_value,trigger_event,settings,on_end_next_plan_id,updated_at' as const;
 
 const catalogEnsured = new Set<number>();
@@ -496,16 +510,20 @@ export async function listPlans(workspaceId: number): Promise<{ ok: boolean; pla
     supabase.from('action_plan_steps').select('plan_id').eq('workspace_id', workspaceId),
   ]);
   if (error) return { ok: false, plans: [], message: error.message };
+  // A bulk-SMS campaign's or dispo blast's canonical mirror plan (PRs B, C)
+  // belongs to the Campaigns / dispo screens, not this list; hide it until the
+  // destinations merge (PR E).
+  const visible = (plans ?? []).filter((p) => !isLegacyDeliveryPlan((p as PlanRow).settings));
   const sc = new Map<number, number>();
   for (const r of steps ?? []) sc.set(r.plan_id, (sc.get(r.plan_id) ?? 0) + 1);
   // One exact count per plan: reading the rows stopped at the API's 1,000-row
   // page, so big plans showed a share of 1,000 instead of their real count.
-  const ec = await Promise.all((plans ?? []).map(async (p) => {
+  const ec = await Promise.all(visible.map(async (p) => {
     const { count } = await supabase!.from('enrollments').select('id', { count: 'exact', head: true })
       .eq('workspace_id', workspaceId).eq('plan_id', p.id).in('status', ['active', 'paused']);
     return count ?? 0;
   }));
-  return { ok: true, plans: (plans ?? []).map((p, i) => summaryFromRow(p as PlanRow, sc.get(p.id) ?? 0, ec[i])) };
+  return { ok: true, plans: visible.map((p, i) => summaryFromRow(p as PlanRow, sc.get(p.id) ?? 0, ec[i])) };
 }
 
 export async function loadPlan(planId: number): Promise<{ ok: boolean; plan?: PlanDraft; message?: string }> {
@@ -532,6 +550,7 @@ export async function loadPlan(planId: number): Promise<{ ok: boolean; plan?: Pl
       on_end_next_plan_id: row.on_end_next_plan_id, on_complete: parseOnComplete(row.on_complete, row.on_end_next_plan_id),
       settings: parseSettings(row.settings),
       steps: ((steps ?? []) as StepRow[]).map(stepFromRow),
+      ...(row.audience && typeof row.audience === 'object' && 'kind' in (row.audience as object) ? { audience: row.audience as unknown as Audience } : {}),
     },
   };
 }
@@ -630,6 +649,7 @@ export function draftStepRows(steps: PlanStepDraft[]): StepPayload[] {
     // A picked recording pins the step to it (lib/rvm-pick.ts); otherwise the group rotates.
     if (st.type === 'rvm' && st.libraryId) { config.library_id = st.libraryId; config.variant_group = pinnedGroup(st.libraryId); }
     else if (st.type === 'rvm') config.variant_group = st.variantGroup?.trim() || 'default';
+    if (st.type === 'email' && st.templateId) config.template_id = st.templateId;
     if (st.type === 'ai_agent') config.goal = st.goal?.trim() ?? '';
     if (st.type === 'ai_agent' && st.allowed) config.allowed = cleanAllowed(st.allowed);
     if (st.type === 'ai_agent' && !st.allowed && st.channels) config.channels = cleanChannels(st.channels);
@@ -662,8 +682,11 @@ export async function savePlanDraft(workspaceId: number, plan: PlanDraft, userId
     on_end_next_plan_id: route.mode === 'fixed' ? route.plan_id : null,
     settings: plan.settings as unknown as Json,
   };
-  // Before migration 142 the route column is missing: save without it (a fixed route still chains through on_end_next_plan_id).
-  const withRoute = { ...head, on_complete: route as unknown as Json };
+  // Before migration 142 the route column is missing, and before 577 the audience column is:
+  // save without them (the 42703 fallback below drops to `head`). A fixed route still chains
+  // through on_end_next_plan_id; a plan that is not audience-triggered carries no audience.
+  const audience = plan.trigger_type === 'audience' ? (plan.audience ?? { kind: 'none' }) : null;
+  const withRoute = { ...head, on_complete: route as unknown as Json, audience: audience as unknown as Json };
   let planId = plan.id;
   if (planId) {
     const stamp = new Date().toISOString();
@@ -683,6 +706,114 @@ export async function savePlanDraft(workspaceId: number, plan: PlanDraft, userId
     if (error) return { ok: false, message: error.message };
   }
   return { ok: true, id: planId! };
+}
+
+/**
+ * Sequence unifier PR B. Mirror a seller bulk-SMS campaign into the canonical
+ * model: one 1-step SMS "audience" sequence per campaign, kept in step on every
+ * save/schedule/pause/resume. It does NOT send — scheduled-send still delivers
+ * the texts with the campaign's own lines, pacing and window. The
+ * settings.delivery marker (legacy-sms.ts) keeps plan-tick off it, so the blast
+ * never goes out twice. Buyer campaigns stay on the legacy path only (buyer
+ * enrollment is PR C), so they get no mirror. Best effort: a failure here never
+ * breaks the campaign the user just saved.
+ */
+export async function mirrorCampaignPlan(workspaceId: number | null, c: SmsCampaign, userId: string | null): Promise<void> {
+  if (!supabase || !workspaceId || c.contact_kind === 'buyer') return;
+  try {
+    const existing = await supabase.from('action_plans').select('id')
+      .eq('workspace_id', workspaceId).eq('settings->>sms_campaign_id' as never, String(c.id) as never).maybeSingle();
+    const planId = (existing.data as { id: number } | null)?.id ?? null;
+    let body = '';
+    if (c.template_ids.length) {
+      const { data } = await supabase.from('message_templates').select('body_text').eq('id', c.template_ids[0]).maybeSingle();
+      body = (data as { body_text?: string | null } | null)?.body_text ?? '';
+    }
+    const hhmm = (h: number) => `${String(Math.max(0, Math.min(23, h))).padStart(2, '0')}:00`;
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      stop_on_reply: true,
+      business_hours: {
+        enabled: true, start: hhmm(c.window_start), end: hhmm(c.window_end),
+        days: c.window_days.length ? [...c.window_days] : [...DEFAULT_SETTINGS.business_hours.days],
+      },
+      audience: 'seller',
+      // PR B markers (extra settings keys, carried through as Json on save):
+      // delivery keeps plan-tick off this plan; sms_campaign_id links it back to
+      // the campaign row scheduled-send delivers and counts stats on.
+      delivery: LEGACY_SMS_DELIVERY, sms_campaign_id: c.id, auto_send: false,
+    } as PlanSettings;
+    const plan: PlanDraft = {
+      id: planId, name: c.name, description: '', trigger_type: 'audience', trigger_value: '',
+      active: c.status === 'active' || c.status === 'scheduled',
+      on_end_next_plan_id: null, on_complete: { ...NO_ROUTE }, settings,
+      steps: [{ ...blankStep('sms'), title: c.name, body }],
+      audience: c.audience,
+    };
+    const r = await savePlanDraft(workspaceId, plan, userId);
+    if (!r.ok) console.error('mirrorCampaignPlan', c.id, r.message);
+  } catch (e) {
+    console.error('mirrorCampaignPlan', c.id, e instanceof Error ? e.message : e);
+  }
+}
+
+/** Remove the canonical mirror plan for a campaign (PR B), when the campaign is deleted. */
+export async function deleteCampaignPlan(workspaceId: number | null, campaignId: number): Promise<void> {
+  if (!supabase || !workspaceId) return;
+  const { error } = await supabase.from('action_plans').delete()
+    .eq('workspace_id', workspaceId).eq('settings->>sms_campaign_id' as never, String(campaignId) as never);
+  if (error) console.error('deleteCampaignPlan', campaignId, error.message);
+}
+
+/**
+ * Sequence unifier PR C. Mirror a dispo blast into the canonical model: one
+ * 1-step SMS "audience" sequence per campaign, its audience the recipient
+ * buyers (contact_kind buyer). It does NOT send — dispo-campaign-tick still
+ * delivers the per-recipient texts with the campaign's own lines, pacing and
+ * window. The settings.delivery='legacy_dispo' marker (legacy-sms.ts) keeps
+ * plan-tick off it, so the blast never goes out twice. No enrollment rows are
+ * written here: who got the blast stays on dispo_campaign_recipients, which the
+ * dispo desk reads; PR E moves delivery onto the engine and enrolls the buyers
+ * then (the buyer-enroll path already exists: migration 50 + enrollManyBuyers).
+ * Best effort: a failure here never breaks the blast the user just launched.
+ */
+export async function mirrorDispoPlan(workspaceId: number, campaignId: number, dealId: number, buyerIds: number[], body: string): Promise<void> {
+  if (!supabase) return;
+  try {
+    const ids = [...new Set(buyerIds.filter((n) => Number.isFinite(n)))];
+    const existing = await supabase.from('action_plans').select('id')
+      .eq('workspace_id', workspaceId).eq('settings->>dispo_campaign_id' as never, String(campaignId) as never).maybeSingle();
+    const planId = (existing.data as { id: number } | null)?.id ?? null;
+    const userId = (await supabase.auth.getSession()).data.session?.user.id ?? null;
+    const settings = {
+      ...DEFAULT_SETTINGS,
+      stop_on_reply: true,
+      business_hours: { ...DEFAULT_SETTINGS.business_hours, days: [...DEFAULT_SETTINGS.business_hours.days] },
+      audience: 'buyer',
+      // PR C markers: delivery keeps plan-tick off this plan; dispo_campaign_id
+      // links it back to the dispo_campaigns row dispo-campaign-tick delivers.
+      delivery: LEGACY_DISPO_DELIVERY, dispo_campaign_id: campaignId, auto_send: false,
+    } as PlanSettings;
+    const plan: PlanDraft = {
+      id: planId, name: `Dispo deal ${dealId}`, description: '', trigger_type: 'audience', trigger_value: '',
+      active: true,
+      on_end_next_plan_id: null, on_complete: { ...NO_ROUTE }, settings,
+      steps: [{ ...blankStep('sms'), audience: 'buyer', body }],
+      audience: { kind: 'ids', ids, label: `${ids.length} buyer${ids.length === 1 ? '' : 's'}` },
+    };
+    const r = await savePlanDraft(workspaceId, plan, userId);
+    if (!r.ok) console.error('mirrorDispoPlan', campaignId, r.message);
+  } catch (e) {
+    console.error('mirrorDispoPlan', campaignId, e instanceof Error ? e.message : e);
+  }
+}
+
+/** Keep a dispo mirror plan's active flag in step with the campaign (running → on; paused/done/cancelled → off). */
+export async function setDispoPlanActive(campaignId: number, active: boolean): Promise<void> {
+  if (!supabase) return;
+  const { error } = await supabase.from('action_plans').update({ active })
+    .eq('settings->>dispo_campaign_id' as never, String(campaignId) as never);
+  if (error) console.error('setDispoPlanActive', campaignId, error.message);
 }
 
 export async function deletePlanById(planId: number): Promise<SaveResult> {

@@ -8,9 +8,8 @@ argue taste.
 Sources: Anthropic's frontend-design, Emil Kowalski's emil-design-eng and apple-design, mengto's
 beautiful-shadows, Addy Osmani's accessibility, Superfuture's design-review, Jakub Krehel's
 better-interface family, pbakaus' adapt, wshobson's interaction-design and shadcn, plus the open
-Halaska UI kit and Refero's Vercel / Raycast / Brex specs. Genius Mode (`components/GeniusMode.tsx`,
-`components/genius/*`) is the reference implementation; its shared pieces live in
-`components/genius/parts.tsx`.
+Halaska UI kit and Refero's Vercel / Raycast / Brex specs. The shared pieces live in
+`components/ds` and `components/kit/parts.tsx`.
 
 ## 1. What reads as AI slop, and is banned
 
@@ -84,7 +83,7 @@ Inter on every platform (`app/layout.tsx` loads it; `globals.css` and `tokens.cs
 - Radius by role, as tokens: `--r-badge` 6, `--r-control` 8 (chips, buttons, inputs), `--r-map` 10 (map controls), `--r-card` 12 (cards 12–14; `--r` is the 14 end), `--r-sheet` 16 (sheets at the top only, dialogs). The older `--r-sm`, `--r-btn`, `--r-lg` and `--r-xl` are aliases of these roles.
 - One gutter: 20px on a desk, 16px on a phone (`ScreenFrame`). Prose stops at 72ch. List screens are fluid; settings, account and forms are 960px wide (`ScreenFrame width="form"`).
 - Stacking uses the z-index ladder in `tokens.css`, never a bare number: `--z-base` 1, `--z-sticky` 40, `--z-drawer` 46, `--z-toast` 47, `--z-tabbar` 48, `--z-sheet` 50 (its scrim one lower; the docked quick text and email sit here too), `--z-popover` 60 (menus from the chrome), `--z-phone` 65, `--z-dialog` 72 (the command bar, Quick add), `--z-viewer` 80 (the photo viewer), `--z-confirm` 120 (confirms and takeovers over everything). A component's own stacking (a sticky column, a dropdown inside a card) may keep a small local number. Toasts sit under sheets and dialogs, so a notice never covers the sheet in use, and a reminder leaves on its own after 6–8s.
-- Nothing floats over a screen's content: no floating action buttons. Ask CLOZR and the dialer live in the side menu on a desk and the top bar on a phone.
+- One thing floats over a screen's content, on a desk only: the stack of three round buttons at the bottom right (`HelpDock`): Help, Clozr AI and the Talkr dialer, 52px, one column 16px from the edge with the dialer at the foot; the dialer popup and the corner cards open beside it. A fixed footer leaves that column clear (84px of right padding, as People's does). Nothing else floats, and a phone floats nothing: there the same three sit in the top bar beside each other (34px squares), because a floating button covers row actions and names on a narrow screen.
 - Nested radius = outer radius − padding.
 - The layout is dense on purpose. Do not add air to look "premium"; the team scans hundreds of rows.
 
@@ -128,7 +127,7 @@ Ask first: how often is this seen? Hundreds of times a day means no animation. T
 - `textTone()` (`lib/text-tone.ts`): a status fill used as text (`#16a34a`, `#d97706`, `#ea580c`, faint grey) returns its `--tx-*` shade. Wrap a data colour with it wherever it colours a word.
 - Photos on a record are a plain thumbnail grid with a count (`components/ui/photo-strip.tsx`), not an illustration.
 
-**Product colours** (COMPR blue, Talkr red, Deal Machine orange, Lane pink) are marks: the icon beside a label, a dot, a logo. They are never a button fill or outline. Call and Text are ghost buttons; red stays for what cannot be undone (and the dialer's Hang up).
+**Product colours** (COMPR blue, Talkr red, Lane pink) are marks: the icon beside a label, a dot, a logo. They are never a button fill or outline. Call and Text are ghost buttons; red stays for what cannot be undone (and the dialer's Hang up).
 
 **Buttons** (`btn()` in parts, the inline twin of `Button`):
 - `purple` (a historical kind name; it renders CLOZR green `#0A8560`) is the one primary action of a view: Find buyers, Investor comps.

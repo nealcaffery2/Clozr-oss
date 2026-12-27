@@ -9,7 +9,7 @@
 // The split itself is lib/bulk-assign (tested); the screen writes each block.
 
 import React, { useMemo, useState } from 'react';
-import { Shuffle, Users, X } from 'lucide-react';
+import { Shuffle, Users, X } from '@/lib/icons';
 import { blockRanges, countOf, inRole, splitBlocks, wanted, type AssignBlock } from '@/lib/bulk-assign';
 
 export type AssignMate = { id: string; name: string; initials?: string; memberRole?: string };

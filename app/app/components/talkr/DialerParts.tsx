@@ -11,27 +11,24 @@
  */
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { ThinkingOrb } from 'thinking-orbs';
 import type { ClozrView } from '@/app/clozr/view';
-import { api } from '@/lib/talkr-web/api';
 import { duration, formatPhone, toE164 } from '@/lib/talkr-web/time';
+import { isMissed } from '@/lib/missed-calls';
+import { openReach } from '@/app/components/record/reach';
 import { Icon } from './Icon';
 import { DialerSetupFlag } from './DialerReadiness';
 import { DIAL_PREFS_CHANGED, readPrefs } from '@/lib/dial-session';
 import { dialModeLabel } from '@/lib/power-dialer';
-import type { OutcomeKey } from '@/lib/call-outcomes';
 import { QUEUE_DEPTHS } from '@/lib/seller-phones';
 import { Mark } from '@/components/ds/mark';
 import { Button, Card, EmptyState, Eyebrow, Toggle } from './ui';
-import { AddContactButton } from './AddContact';
-import { CoachingReviewCard } from './CoachingReviewCard';
-import { firstName } from '@/lib/call-coaching';
 import { aiTargetFrom, useAiCall } from '@/lib/ai-call';
 import { TalkrCallRecording } from '@/app/components/record/CallRecording';
 import { PhoneText } from './CopyPhone';
 import { type Contact } from '@/lib/contact-search';
 import { searchDialable } from '@/lib/dial-search';
 import { dialKindLabel, dialTarget, isNameQuery, mergeDialMatches, whoseNumber } from '@/lib/dial-lookup';
-import { SellerWrapUp } from './OutcomePicker';
 import { shortDeviceLabel, useSoftphone } from './softphoneAdapter';
 import { useSession } from '@/lib/session';
 import { dbId } from '@/lib/crm';
@@ -385,7 +382,7 @@ export function Keys({
         // Pressing a key leaves focus where it was (the number field), so Enter calls instead of pressing the key again.
         <button key={d} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => onKey(d)} className="ios-key" aria-label={letters ? `${d} ${letters}` : d}>
           <span style={{ font: '400 32px/1 var(--sans)' }}>{d}</span>
-          <span style={{ font: '600 10.5px/1 var(--sans)', letterSpacing: '0.08em', color: 'var(--muted)', minHeight: 10 }}>{letters}</span>
+          <span style={{ font: '600 11px/1 var(--sans)', letterSpacing: '0.08em', color: 'var(--muted)', minHeight: 11 }}>{letters}</span>
         </button>
       ))}
     </div>
@@ -563,7 +560,13 @@ const padOwners: object[] = [];
  * calls. Only the Dialer screen asks for it: the slide-out dialer opens over
  * other screens, whose own keys (an outcome picker's 1-8 and Enter) must win.
  */
-export function DialBlock({ V, digits, setDigits, error, big = false, keyboard = false }: { V: ClozrView; digits: string; setDigits: (d: string) => void; error: string | null; big?: boolean; keyboard?: boolean }) {
+export function DialBlock({ V, digits, setDigits, error, big = false, keyboard = false, onText, variant = 'default', onRvm }: {
+  V: ClozrView; onText?: (phone: string) => void; digits: string; setDigits: (d: string) => void; error: string | null; big?: boolean; keyboard?: boolean;
+  /** 'console' is the Dialer screen's dark phone (DialerDesk.tsx): quick chips, big keys, Text / Call / Email, AI call and ringless voicemail. */
+  variant?: 'default' | 'console';
+  /** Console: open the ringless voicemail panel. */
+  onRvm?: () => void;
+}) {
   const { callState, deviceState } = useSoftphone();
   const ai = useAiCall(V.templatesWorkspaceId ?? null);
   const aiBusy = ai.busy;
@@ -575,6 +578,19 @@ export function DialBlock({ V, digits, setDigits, error, big = false, keyboard =
   const who = picked && whoseNumber(digits, [picked]) ? picked : owner;
   // A seller or buyer row calls as that record (and the other number it is), not as a bare number.
   const dial = () => V.dialE164(toE164(digits), who?.name, who ? dialTarget(who) : null);
+  // The Message key texts the number on the keypad, by the nearest route: the
+  // caller's own (the dialer focuses the thread it already shows beside the
+  // keypad), else the quick text for that number. It used to open the inbox
+  // whatever was typed, and the rep had to find the person all over again
+  // (2026-11-25). With no whole number there is nobody to text yet, and the
+  // inbox is where one is picked.
+  const textTo = digits.replace(/\D/g, '').replace(/^1/, '').length === 10 ? toE164(digits) : '';
+  const textWho = textTo ? who?.name || formatPhone(textTo) : '';
+  const text = () => {
+    if (!textTo) return V.goInbox();
+    if (onText) return onText(textTo);
+    openReach('text', { name: who?.name ?? '', phone: textTo });
+  };
   // A number set from outside the box (a Recent row) ends any name search, so the box shows what will be dialed.
   useEffect(() => {
     if (digits) setQuery('');
@@ -612,7 +628,8 @@ export function DialBlock({ V, digits, setDigits, error, big = false, keyboard =
       } else if (e.key === 'Backspace' && free) {
         e.preventDefault();
         padRef.current.setDigits(padRef.current.digits.slice(0, -1));
-      } else if (e.key === 'Enter' && free && canDialRef.current) {
+      } else if (e.key === 'Enter' && free && canDialRef.current && !document.querySelector('[data-hotkey="enter"]')) {
+        // The Dialer console's Call carries the Enter key (CallHotkeys); this is for a dial box without it.
         e.preventDefault();
         dialRef.current();
       }
@@ -628,6 +645,50 @@ export function DialBlock({ V, digits, setDigits, error, big = false, keyboard =
     const to = toE164(digits);
     if (!to || aiBusy) return;
     await ai.start(to, aiTargetFrom(V.dialerRecordFor(to)));
+  }
+
+  if (variant === 'console') {
+    const field = (
+      <NumberField
+        digits={digits} setDigits={setDigits} onDial={dial} big={false} query={query} setQuery={setQuery} lookup={names ?? undefined} recent={recent}
+        onPick={(c) => { setPicked(c); setQuery(''); setDigits(dialDigits(c.phone ?? '')); }}
+      />
+    );
+    const email = textTo ? (who?.email || V.dialerEmailFor(textTo)?.email || '') : '';
+    const paste = () => void navigator.clipboard?.readText().then((t) => { setQuery(''); setDigits(dialDigits(t)); }).catch(() => V.showToast('The browser did not allow reading the clipboard. Press Ctrl V in the number box.'));
+    const copy = () => void navigator.clipboard?.writeText(shown(digits)).then(() => V.showToast('Number copied'), () => undefined);
+    return (
+      <>
+        {field}
+        {who && !query && <DialWho c={who} />}
+        {!who && !query && hint && <DialHint c={hint} onPick={() => { setPicked(hint); setDigits(dialDigits(hint.phone ?? '')); }} />}
+        <div className="dcn-qk">
+          <button type="button" onClick={paste}>Paste</button>
+          <button type="button" onClick={copy} disabled={!digits}>Copy</button>
+          <button type="button" aria-label="Delete last digit" disabled={!digits && !query} onClick={() => (query ? setQuery(query.slice(0, -1)) : setDigits(digits.slice(0, -1)))}>Delete</button>
+          <button type="button" disabled={!digits && !query} onClick={() => { setDigits(''); setQuery(''); }}>Clear</button>
+        </div>
+        <div data-dialpad className="dcn-keys">
+          {KEYS.map(([d, letters]) => (
+            // Pressing a key leaves focus where it was (the number field), so Enter calls instead of pressing the key again.
+            <button key={d} type="button" className="dcn-key" data-l={letters} aria-label={letters ? `${d} ${letters}` : d === '*' ? 'star' : d === '#' ? 'pound' : d}
+              onMouseDown={(e) => e.preventDefault()} onClick={() => { setQuery(''); setDigits(dialDigits(digits + d)); }}>{d}</button>
+          ))}
+        </div>
+        <div className="dcn-prow">
+          {V.can.inbox && <button type="button" className="dcn-pbtn" onClick={text} title={textTo ? `Text ${textWho}` : 'Open the inbox to text'}>Text</button>}
+          <button type="button" data-hotkey="enter" aria-keyshortcuts="Enter" className="dcn-pbtn call" disabled={dialDisabled} onClick={dial}>Call</button>
+          <button type="button" className="dcn-pbtn" disabled={!email} title={email ? `Email ${email}` : 'No email on file for this number'}
+            onClick={() => openReach('email', { name: who?.name ?? '', email, phone: textTo })}>Email</button>
+        </div>
+        <div className="dcn-prow">
+          <button type="button" className="dcn-pbtn" disabled={!digits || callState !== 'idle' || aiBusy} onClick={() => void aiCall()} title="Have the AI agent place this call for you">{aiBusy ? 'Starting AI…' : 'Have AI call'}</button>
+          {onRvm && <button type="button" className="dcn-pbtn" onClick={onRvm}>Ringless voicemail</button>}
+        </div>
+        {aiNote && <p className="dcn-note" role={ai.phase === 'error' ? 'alert' : 'status'} style={ai.phase === 'error' ? { color: 'var(--red)' } : undefined}>{aiNote}</p>}
+        <SoftphoneRow V={V} error={error} />
+      </>
+    );
   }
 
   return (
@@ -659,10 +720,10 @@ export function DialBlock({ V, digits, setDigits, error, big = false, keyboard =
         {/* Kept in the grid but hidden for a role without the inbox (TC), so the call button stays centred. */}
         <button
           type="button"
-          onClick={V.goInbox}
+          onClick={text}
           disabled={!V.can.inbox}
-          aria-label="Text from the inbox"
-          title="Text from the inbox"
+          aria-label={textTo ? `Text ${textWho}` : 'Open the inbox to text'}
+          title={textTo ? `Text ${textWho}` : 'Open the inbox to text'}
           className="inline-flex items-center justify-center"
           style={{ width: 76, height: 48, border: 'none', background: 'none', color: 'var(--accent)', cursor: 'pointer', visibility: V.can.inbox ? 'visible' : 'hidden' }}
         >
@@ -764,9 +825,18 @@ export function RecordingToggles({ V }: { V: RecordingSwitches }) {
 }
 
 /** Talkr's Recent rows: the call log when Talkr knows the rep, CLOZR's sample calls otherwise. */
-export function RecentList({ V, big, onPick }: { V: ClozrView; big: boolean; onPick: (e164: string) => void }) {
+/** Does a list row match the call lists' find box: any of its words, case and phone punctuation ignored. */
+export function findMatch(find: string, ...hay: (string | null | undefined)[]): boolean {
+  const q = find.trim().toLowerCase();
+  if (!q) return true;
+  const digits = q.replace(/\D/g, '');
+  return hay.some((h) => !!h && (h.toLowerCase().includes(q) || (digits.length >= 3 && h.replace(/\D/g, '').includes(digits))));
+}
+
+/** The Recent rows, for RecentList and the console's Recent tab. */
+export function useRecentRows(V: ClozrView) {
   const { recent, authed } = useSoftphone();
-  const rows = authed
+  return authed
     ? recent.map((c) => {
         const other = c.direction === 'outbound' ? c.to_number : c.from_number;
         return {
@@ -775,7 +845,10 @@ export function RecentList({ V, big, onPick }: { V: ClozrView; big: boolean; onP
           name: c.contact_name ?? V.dialerRecordFor(other)?.name ?? formatPhone(other),
           sub: `${c.direction} · ${c.status.replace(/_/g, ' ')}`,
           right: c.duration_seconds != null ? duration(c.duration_seconds) : '',
-          missed: c.status === 'no_answer' || c.status === 'busy',
+          // The same rule the inbox uses (lib/missed-calls): an inbound call
+          // nobody answered. Talkr closes most of those as "completed" with no
+          // talk time, so the old status === no_answer check left them off.
+          missed: isMissed({ kind: 'call', id: c.id, direction: c.direction, status: c.status, at: c.created_at, duration_seconds: c.duration_seconds ?? null, from_number: c.from_number, to_number: c.to_number, has_recording: false, user_name: null }),
           inbound: c.direction === 'inbound',
           phone: other,
         };
@@ -783,12 +856,18 @@ export function RecentList({ V, big, onPick }: { V: ClozrView; big: boolean; onP
     : V.recentCalls.map((r, i) => ({
         id: String(i), name: r.name, sub: r.kind, right: r.time, missed: /missed/i.test(r.kind), inbound: /inbound/i.test(r.kind), phone: '',
       }));
+}
+
+export function RecentList({ V, big, onPick, find = '' }: { V: ClozrView; big: boolean; onPick: (e164: string) => void; find?: string }) {
+  const rows = useRecentRows(V);
+  const shown = rows.filter((c) => findMatch(find, c.name, c.phone));
   return (
     <>
       {rows.length === 0 && (
         <EmptyState compact icon="phone" title="No calls yet" hint="Your last few calls land here, one tap from redialling them." />
       )}
-      {rows.map((c) => (
+      {rows.length > 0 && shown.length === 0 && <EmptyState compact icon="search" title="No calls match" hint="Clear the find box to see every recent call." />}
+      {shown.map((c) => (
         <button
           key={c.id}
           type="button"
@@ -804,9 +883,9 @@ export function RecentList({ V, big, onPick }: { V: ClozrView; big: boolean; onP
           </span>
           <span className="mr-auto flex min-w-0 flex-col gap-1">
             <span className="truncate" style={{ font: big ? '600 14px/1 var(--sans)' : '600 12px/1 var(--sans)' }}>{c.name}</span>
-            <span style={{ font: big ? '500 11.5px/1 var(--sans)' : '500 10px/1 var(--sans)', color: 'var(--muted)' }}>{c.sub}</span>
+            <span style={{ font: big ? '500 11.5px/1 var(--sans)' : '500 11px/1 var(--sans)', color: 'var(--muted)' }}>{c.sub}</span>
           </span>
-          <span style={{ font: big ? '500 12px/1 var(--sans)' : '500 10px/1 var(--sans)', color: 'var(--muted-2)' }}>{c.right}</span>
+          <span style={{ font: big ? '500 12px/1 var(--sans)' : '500 11px/1 var(--sans)', color: 'var(--muted-2)', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>{c.right}</span>
         </button>
       ))}
     </>
@@ -831,7 +910,7 @@ function useDialPrefs(V: ClozrView) {
 }
 
 /** CLOZR's priority call queue, as Talkr rows. `wide` is the full dialer's centre column. */
-export function QueueList({ V, wide = false }: { V: ClozrView; wide?: boolean }) {
+export function QueueList({ V, wide = false, find = '' }: { V: ClozrView; wide?: boolean; find?: string }) {
   // Mode and numbers per lead are set in the setup sheet that every start
   // opens (DialSessionSetup.tsx); the header says what the last one was.
   const prefs = useDialPrefs(V);
@@ -857,16 +936,23 @@ export function QueueList({ V, wide = false }: { V: ClozrView; wide?: boolean })
             >
               Start session
             </Button>
-            {V.callQueueManual && (
-              <Button tone="ghost" onClick={V.clearCallQueue} title="Take everyone off your call queue" style={{ padding: '7px 8px' }}>
-                <Icon name="x" size={13} />
-              </Button>
-            )}
           </span>
         </div>
         <span className="flex items-center justify-between gap-2">
           <span data-testid="queue-last-setup" style={{ font: '500 10.5px/1.3 var(--sans)', color: 'var(--muted)' }}>
             Last time: {dialModeLabel(prefs.mode, prefs.lines)} · {depthLabel} number{prefs.depth === 1 ? '' : 's'} per lead. The power dialer page picks the rest.
+          </span>
+          <span className="flex shrink-0 gap-1.5">
+            {V.callQueueCount > 0 && (
+              <Button tone="ghost" onClick={V.clearCallQueue} title={V.callQueueManual ? 'Take everyone off your call queue' : 'Take every suggestion off the queue for today'} style={{ padding: '8px 10px', font: '600 11.5px/1 var(--sans)' }}>
+                Clear
+              </Button>
+            )}
+            {V.queueHidden > 0 && (
+              <Button tone="ghost" onClick={V.resetCallQueue} title={`Bring back the ${V.queueHidden} called or taken off today`} style={{ padding: '8px 10px', font: '600 11.5px/1 var(--sans)' }}>
+                Reset
+              </Button>
+            )}
           </span>
         </span>
       </div>
@@ -877,16 +963,20 @@ export function QueueList({ V, wide = false }: { V: ClozrView; wide?: boolean })
         </div>
       )}
       {V.callQueue.length === 0 && <EmptyState compact icon="users" title="Queue is clear" hint="Select sellers or buyers and use Add to call queue." />}
-      {V.callQueue.map((q, i) => (
+      {V.callQueue.length > 0 && find.trim() && !V.callQueue.some((q) => findMatch(find, q.name, q.phone, q.reason, q.detail)) && (
+        <EmptyState compact icon="search" title="Nobody on the queue matches" hint="Clear the find box to see the whole queue." />
+      )}
+      {V.callQueue.map((q, i) => !findMatch(find, q.name, q.phone, q.reason, q.detail) ? null : (
         <div key={`${q.name}-${i}`} className={`dial-row flex items-center px-2 ${wide ? 'gap-3 py-3' : 'gap-2.5 py-2'}`} style={{ borderBottom: '1px solid var(--line-soft)' }}>
           <span className="mr-auto flex min-w-0 flex-col gap-1">
-            <span className="truncate" style={{ font: `600 ${wide ? 14 : 12}px/1 var(--sans)` }}>{q.name}</span>
-            <span className="flex min-w-0 items-center gap-1" style={{ font: `500 ${wide ? 11.5 : 10}px/1.2 var(--sans)`, color: 'var(--muted)' }}>
-              {toE164(q.phone) ? <PhoneText e164={toE164(q.phone)} size={16} /> : q.phone}
-              <span className="truncate">· {q.reason}</span>
+            <span className="truncate" style={{ font: `600 14px/1.15 var(--sans)` }}>{q.name}</span>
+            {/* The number never truncates: it is what you are about to dial. The reason gives way. */}
+            <span className="flex min-w-0 items-center gap-1" style={{ font: '500 11.5px/1.2 var(--sans)', color: 'var(--muted)' }}>
+              <span className="shrink-0">{toE164(q.phone) ? <PhoneText e164={toE164(q.phone)} size={16} /> : q.phone}</span>
+              <span className="truncate" title={q.reason}>· {q.reason}</span>
             </span>
             {q.detail && (
-              <span className="truncate" title={q.detail} style={{ font: `400 ${wide ? 11.5 : 10}px/1.2 var(--sans)`, color: 'var(--muted)' }}>{q.detail}</span>
+              <span className="truncate" title={q.detail} style={{ font: '400 11.5px/1.2 var(--sans)', color: 'var(--muted)' }}>{q.detail}</span>
             )}
           </span>
           <Button tone="ghost" onClick={q.go} style={{ padding: '6px 10px', font: '600 11px/1 var(--sans)' }}>
@@ -894,7 +984,7 @@ export function QueueList({ V, wide = false }: { V: ClozrView; wide?: boolean })
             Call
           </Button>
           {q.remove && (
-            <Button tone="ghost" onClick={q.remove} title="Take off the queue" style={{ padding: '6px 7px' }}>
+            <Button tone="ghost" onClick={q.remove} ariaLabel={`Take ${q.name} off the queue`} title="Take off the queue" style={{ padding: '6px 7px' }}>
               <Icon name="x" size={12} />
             </Button>
           )}
@@ -909,11 +999,23 @@ export function QueueList({ V, wide = false }: { V: ClozrView; wide?: boolean })
  * column: caller, transcript and controls on one line instead of stacked, so a
  * wide screen reads as a list rather than a phone column stretched out.
  */
-export function VoicemailList({ V, wide = false }: { V: ClozrView; wide?: boolean }) {
+export function VoicemailList({ V, wide = false, find = '' }: { V: ClozrView; wide?: boolean; find?: string }) {
+  const shown = V.voicemails.filter((v) => findMatch(find, v.name, v.text));
   return (
     <>
-      {V.voicemails.length === 0 && <EmptyState compact icon="voicemail" title="No voicemails" hint="Voicemails left on your Talkr lines land here." />}
-      {wide && V.voicemails.map((v, i) => (
+      {V.voicemails.length === 0 && <EmptyState compact icon="voicemail" title="No voicemails" hint="Voicemails left on your Talkr lines land here. Cleared ones stay under Inbox, Voicemail, Archived." />}
+      {/* Clear takes a voicemail off this list and the badge; it stays in Inbox, Voicemail, Archived (inbox_item_state). */}
+      {V.voicemails.some((v) => v.clear) && V.voicemails.length > 1 ? (
+        <div className="flex items-center justify-between px-2 py-2" style={{ borderBottom: '1px solid var(--line-soft)' }}>
+          <span style={{ font: `500 ${wide ? 12 : 11.5}px/1 var(--sans)`, color: 'var(--muted-2)' }}>{V.voicemails.length} voicemails</span>
+          <Button tone="ghost" onClick={V.clearVoicemails} title="Clear every voicemail on this list" style={{ padding: '6px 10px', font: '600 11.5px/1 var(--sans)' }}>
+            <Icon name="check" size={12} />
+            Clear all
+          </Button>
+        </div>
+      ) : null}
+      {V.voicemails.length > 0 && shown.length === 0 && <EmptyState compact icon="search" title="No voicemails match" hint="Clear the find box to see every voicemail." />}
+      {wide && shown.map((v, i) => (
         <div
           key={`${v.name}-${i}`}
           className="grid items-center gap-4 px-2 py-3 min-[1100px]:grid-cols-[180px_minmax(0,1fr)_auto]"
@@ -935,10 +1037,16 @@ export function VoicemailList({ V, wide = false }: { V: ClozrView; wide?: boolea
               <Icon name="phone" size={12} />
               Call back
             </Button>
+            {v.clear ? (
+              <Button tone="ghost" onClick={v.clear} title="Clear this voicemail" style={{ padding: '7px 11px', font: '600 11.5px/1 var(--sans)' }}>
+                <Icon name="check" size={12} />
+                Clear
+              </Button>
+            ) : null}
           </span>
         </div>
       ))}
-      {!wide && V.voicemails.map((v, i) => (
+      {!wide && shown.map((v, i) => (
         <div key={`${v.name}-${i}`} className="flex flex-col gap-1.5 px-2 py-2.5" style={{ borderBottom: '1px solid var(--line-soft)' }}>
           <div className="flex items-center justify-between gap-2">
             <span className="truncate" style={{ font: '600 12px/1 var(--sans)' }}>{v.name}</span>
@@ -951,6 +1059,12 @@ export function VoicemailList({ V, wide = false }: { V: ClozrView; wide?: boolea
               <Icon name="phone" size={11} />
               Call back
             </Button>
+            {v.clear ? (
+              <Button tone="ghost" onClick={v.clear} title="Clear this voicemail" style={{ padding: '6px 9px', font: '600 10.5px/1 var(--sans)' }}>
+                <Icon name="check" size={11} />
+                Clear
+              </Button>
+            ) : null}
           </div>
         </div>
       ))}
@@ -992,11 +1106,14 @@ export function NotesCard({ V }: { V: ClozrView }) {
         value={notes}
         onChange={(e) => setNotes(e.target.value)}
         placeholder="Asking price, timeline, condition…"
+        data-hotkey="r"
+        aria-keyshortcuts="R"
+        aria-label="Call notes"
         className="min-h-24 resize-none outline-none"
         style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-btn)', padding: '10px 12px', font: '400 12.5px/1.5 var(--sans)' }}
       />
       <div className="flex flex-wrap gap-1.5">
-        {['motivated', 'callback after 5pm local', 'do not call'].map((tag) => (
+        {['motivated', 'callback after 5pm local', 'decision maker'].map((tag) => (
           <Button key={tag} tone="ghost" style={{ padding: '7px 10px', font: '600 11px/1 var(--sans)' }} onClick={() => setNotes((n) => `${n} [${tag}]`.trim())}>
             + {tag}
           </Button>
@@ -1080,7 +1197,10 @@ export function LiveCallCard({ V, part = 'both' }: { V: ClozrView; part?: 'both'
         </div>
         <div ref={tail} className="flex max-h-64 flex-col gap-2.5 overflow-auto px-4 pb-4">
           {V.transcript.length === 0 && (
-            <p style={{ font: '400 13.5px/1.5 var(--sans)', color: 'var(--muted)' }}>The conversation appears here as it happens.</p>
+            <p className="flex items-center gap-2" style={{ font: '400 13.5px/1.5 var(--sans)', color: 'var(--muted)' }}>
+              {listening ? <ThinkingOrb state="listening" size={20} aria-hidden /> : null}
+              The conversation appears here as it happens.
+            </p>
           )}
           {V.transcript.map((l, i) => (
             <div key={i}>
@@ -1124,320 +1244,37 @@ export function LiveCallCard({ V, part = 'both' }: { V: ClozrView; part?: 'both'
   );
 }
 
-const KEY_ORDER = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '='];
-
-/** The props both wrap-ups take. */
+/** What the wrap-up spot takes; the hosts still pass their layout bits. */
 type WrapUpProps = {
   V: ClozrView;
-  /** The full-screen phone: Skip and Save pinned to the bottom of the scroller, thumb-sized. */
   stickyFooter?: boolean;
-  /** A touch screen: no keyboard hints or key badges, and 16px fields so iOS never zooms. */
   mobile?: boolean;
-  /** A power-dialer session is running: Save becomes "Save & next call", and this dials on once saved. */
   onNext?: () => void;
-  /** Open record, when the host has to do something first (the phone minimises). */
   onOpenRecord?: () => void;
-  /** The outcome picked while the call was live (the Dialer screen's right column): the wrap-up starts from it. */
-  held?: OutcomeKey | null;
 };
 
 /**
- * The wrap-up. A call whose party is a seller logs an outcome
- * (OutcomePicker: the stage, the next task and the text in one save); a
- * buyer or an unknown number keeps Talkr's disposition grid. The two never
- * mount together, so only one key handler is ever listening.
+ * Where the post-call picker was. There is nothing to pick any more: the call
+ * logs itself (components/talkr/AutoWrapUp, mounted in the shell) and this
+ * card says so for the second or two that takes.
  */
-/** How long a no-answer wrap-up stays up in a running session before the next number dials. */
-const NO_ANSWER_NEXT_MS = 2500;
-
-export function WrapUpCard(props: WrapUpProps) {
-  const target = props.V.outcomeTarget;
-  return target
-    ? <SellerWrapUp V={props.V} target={target} mobile={props.mobile} onOpenRecord={props.onOpenRecord} initial={props.held} />
-    : <DispositionWrapUp {...props} />;
-}
-
-/**
- * The wrap-up: Talkr's (keyboard dispositions, note, follow-up, save the
- * number as a contact) and CLOZR's (the AI summary, the CRM fields it drew
- * from the call, and Accept, which writes them to the seller record).
- */
-function DispositionWrapUp({
-  V,
-  stickyFooter = false,
-  mobile = false,
-  onNext,
-  onOpenRecord,
-}: WrapUpProps) {
-  const { notes, setNotes, authed, me } = useSoftphone();
-  const call = V.talkrPhone.sp.call;
-  const callId = authed && call && call.id !== 'unknown' ? call.id : null;
-  const dispositions = authed
-    ? V.talkrPhone.data.dispositions
-    : V.dispositions.map((d) => ({ slug: d.label, name: d.label, requires_follow_up: false, adds_suppression: false }));
-  const [selected, setSelected] = useState<string | null>(null);
-  const [followUp, setFollowUp] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [savedName, setSavedName] = useState<string | null>(null);
-  // The rep's corrections to the CRM fields, by field. A field they have not
-  // touched shows (and saves) what the summary said, even if that arrives late.
-  const [edits, setEdits] = useState<Parameters<ClozrView['acceptWrap']>[0]>({});
-  const noteRef = useRef<HTMLTextAreaElement>(null);
-  // Set once the wrap-up is handed off. acceptWrap makes several writes before
-  // the card closes, and a second Enter or click would log the note, the
-  // activity and the task twice.
-  const handedOff = useRef(false);
-  const [handed, setHanded] = useState(false);
-  const noAnswer = V.wrapNoAnswer;
-  const other = call ? (call.direction === 'outbound' ? call.to_number : call.from_number) : '';
-  const known = Boolean(V.callRecord) || Boolean(call?.contact_id) || Boolean(call?.contact_name);
-
-  const save = useCallback(async () => {
-    if (handedOff.current || saving || (!selected && !V.canAccept && !noAnswer)) return;
-    setError(null);
-    if (selected && !authed) {
-      V.talkrPhone.session.logDisposition(selected, { noAnswer, talked: false });
-      V.dispositions.find((d) => d.label === selected)?.go();
-      return;
-    }
-    if (selected && callId) {
-      setSaving(true);
-      try {
-        await api.setDisposition(callId, {
-          disposition: selected,
-          note: notes || undefined,
-          follow_up_at: followUp ? new Date(followUp).toISOString() : undefined,
-        });
-      } catch (e) {
-        setError((e as Error).message);
-        setSaving(false);
-        return;
-      }
-      setSaving(false);
-      // The outcome and the note go on the call's own row, once
-      // (lib/call-outcome-write); the draft clears so hang-up does not file it again.
-      V.saveCallNote(notes, V.callTarget, { callId, outcome: dispositions.find((d) => d.slug === selected)?.name ?? selected });
-      setNotes('');
-    }
-    handedOff.current = true;
-    setHanded(true);
-    // A running session counts the call by what the disposition means (lib/dial-session.ts).
-    V.talkrPhone.session.logDisposition(dispositions.find((d) => d.slug === selected)?.name ?? selected, { noAnswer, talked: !noAnswer && V.canAccept });
-    if (!noAnswer && V.canAccept) V.acceptWrap(Object.fromEntries(V.wrapFields.map((f) => [f.key, edits[f.key] ?? f.v])));
-    else V.dismissWrap();
-  }, [saving, selected, authed, callId, notes, setNotes, followUp, noAnswer, edits, V, dispositions]);
-
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.repeat) return;
-      if (e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLInputElement || (e.target as HTMLElement | null)?.isContentEditable) {
-        if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void save();
-        return;
-      }
-      const idx = KEY_ORDER.indexOf(e.key);
-      if (idx >= 0 && dispositions[idx]) {
-        setSelected(dispositions[idx].slug);
-        e.preventDefault();
-      } else if (e.key === 'Enter') {
-        void save();
-      } else if (e.key.toLowerCase() === 'n') {
-        noteRef.current?.focus();
-        e.preventDefault();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [dispositions, save]);
-
-  const chosen = dispositions.find((d) => d.slug === selected);
-  /**
-   * Skip, or Done on a call nobody answered: a running session counts the
-   * no-answer. A predictive session dials the next number; power waits for Next.
-   */
-  const running = V.sessionAutoDials;
-  const skipWrap = () => {
-    if (noAnswer) V.talkrPhone.session.logDisposition(null, { noAnswer: true, talked: false });
-    V.dismissWrap();
-    if (running) V.advanceWhenIdle();
-  };
-  // Nobody answered in a predictive session: the next number dials after a
-  // moment, unless the rep has started a note or picked a disposition.
-  const skipRef = useRef(skipWrap);
-  skipRef.current = skipWrap;
-  const untouched = !notes.trim() && !selected;
-  useEffect(() => {
-    if (!noAnswer || !running || !untouched) return;
-    const t = window.setTimeout(() => skipRef.current(), NO_ANSWER_NEXT_MS);
-    return () => window.clearTimeout(t);
-  }, [noAnswer, running, untouched]);
-  const transcriptText = V.transcript.map((l) => `${l.who}: ${l.text}`).join('\n');
-
+export function WrapUpCard({ V, onOpenRecord }: WrapUpProps) {
   return (
-    <div className="flex flex-col gap-3">
-      <Card className="flex flex-col gap-3">
-        <div className="flex items-start gap-3">
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span style={{ font: '700 15px/1.2 var(--sans)', letterSpacing: '-0.01em' }}>Call wrap-up · {V.callTarget.name}</span>
-            <span style={{ font: '500 11.5px/1.4 var(--sans)', color: 'var(--muted)' }}>{V.wrapStatusLine}</span>
-          </div>
-          {V.callRecord && (
-            <Button tone="ghost" onClick={onOpenRecord ?? V.callRecord.open} style={{ padding: '7px 10px', font: '600 11.5px/1 var(--sans)' }}>
-              Open record
-              <Icon name="chevron-right" size={12} />
-            </Button>
-          )}
+    <Card className="flex flex-col gap-2" data-testid="wrap-auto">
+      <div className="flex items-start gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
+          <span style={{ font: '700 15px/1.2 var(--sans)', letterSpacing: '-0.01em' }}>Call ended · {V.callTarget.name}</span>
+          <span role="status" style={{ font: '500 11.5px/1.4 var(--sans)', color: 'var(--muted)' }}>{V.wrapStatusLine} · logging how it went</span>
         </div>
-        {!mobile && (
-          <p style={{ font: '400 11.5px/1.4 var(--sans)', color: 'var(--muted)' }}>
-            Press a key to pick, <kbd className="rounded px-1" style={{ background: 'var(--panel-2)' }}>n</kbd> for notes,{' '}
-            <kbd className="rounded px-1" style={{ background: 'var(--panel-2)' }}>Enter</kbd> to save.
-          </p>
-        )}
-        <div className="grid grid-cols-2 gap-2">
-          {dispositions.map((d, i) => (
-            <button
-              key={d.slug}
-              type="button"
-              onClick={() => setSelected(selected === d.slug ? null : d.slug)}
-              className="flex items-center gap-2 px-3 py-2 text-left"
-              style={{
-                borderRadius: 'var(--r-btn)',
-                border: `1px solid ${selected === d.slug ? 'var(--accent)' : 'var(--line)'}`,
-                background: selected === d.slug ? 'var(--accent-soft)' : 'var(--panel)',
-                boxShadow: selected === d.slug ? 'inset 0 1px 3px rgba(20, 30, 55, .14)' : 'var(--shadow-rest)',
-                font: mobile ? '500 15px/1.2 var(--sans)' : '500 12.5px/1.2 var(--sans)',
-                cursor: 'pointer',
-                ...(mobile ? { minHeight: 50, color: 'var(--text)' } : {}),
-              }}
-            >
-              {!mobile && <span className="rounded px-1.5" style={{ background: 'var(--bg)', font: '500 10.5px/1.5 var(--sans)', color: 'var(--muted)' }}>{KEY_ORDER[i] ?? ''}</span>}
-              {d.name}
-              {d.adds_suppression && <span className="ml-auto" style={{ font: '600 10.5px/1 var(--sans)', color: 'var(--red)' }}>DNC</span>}
-            </button>
-          ))}
-        </div>
-
-        {authed && other && !known && !savedName && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5" style={{ borderRadius: 'var(--r-btn)', border: '1px solid var(--line)', background: 'var(--panel-2)' }}>
-            <span style={{ font: '400 12.5px/1.3 var(--sans)' }}>
-              Save <span style={{ fontWeight: 600 }}>{formatPhone(other) || other}</span> as a contact
-            </span>
-            <span className="ml-auto">
-              <AddContactButton phone={other} tone="dark" onCreated={(contact) => setSavedName(contact.display_name)} />
-            </span>
-          </div>
-        )}
-        {savedName && (
-          <p style={{ font: '400 12.5px/1.3 var(--sans)', color: 'var(--muted)' }}>
-            Saved as <span style={{ fontWeight: 600, color: 'var(--text)' }}>{savedName}</span>.
-          </p>
-        )}
-
-        <textarea
-          ref={noteRef}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          placeholder="Notes (seller motivation, condition, price talk…)"
-          rows={3}
-          className="w-full outline-none"
-          style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-btn)', background: 'var(--bg)', padding: 12, font: mobile ? '400 16px/1.45 var(--sans)' : '400 12.5px/1.5 var(--sans)', ...(mobile ? { minHeight: 96 } : {}) }}
-        />
-        {chosen?.requires_follow_up && (
-          <label className="flex flex-col gap-1">
-            <Eyebrow>Follow-up</Eyebrow>
-            <input
-              type="datetime-local"
-              value={followUp}
-              onChange={(e) => setFollowUp(e.target.value)}
-              className="w-full outline-none"
-              style={{ border: '1px solid var(--line)', borderRadius: 'var(--r-btn)', background: 'var(--bg)', padding: 8, font: mobile ? '400 16px/1.2 var(--sans)' : '400 12.5px/1 var(--sans)' }}
-            />
-          </label>
-        )}
-      </Card>
-
-      <Card className="flex flex-col gap-2" style={{ background: 'var(--accent-soft)', borderColor: 'rgba(10, 133, 96,.18)' }}>
-        <Eyebrow>Call summary</Eyebrow>
-        <p style={{ font: '400 12.5px/1.55 var(--sans)' }}>{V.summaryText}</p>
-        {!noAnswer && (
-          <div className="flex gap-4" style={{ font: '500 11.5px/1 var(--sans)', color: 'var(--muted)' }}>
-            <span>
-              Sentiment <b style={{ fontWeight: 600, color: V.sentimentColor }}>{V.sentimentLabel}</b>
-            </span>
-            <span>
-              Talk ratio <b style={{ fontWeight: 600, color: 'var(--text)' }}>{V.talkRatioLabel}</b>
-            </span>
-          </div>
-        )}
-      </Card>
-
-      {!noAnswer && V.wrapFields.length > 0 && <WrapFieldsCard V={V} edits={edits} setEdits={setEdits} mobile={mobile} />}
-
-      {!noAnswer && (
-        <CoachingReviewCard
-          demo={!authed}
-          auto={!!callId}
-          transcript={transcriptText}
-          repName={firstName(me?.display_name, 'Rep')}
-          prospectName={firstName(V.callTarget?.name, 'Prospect')}
-          workspaceId={V.liveIds?.workspaceId}
-          talkrCallId={callId}
-          source="live"
-        />
-      )}
-
-      {error && <p style={{ font: '400 12px/1.4 var(--sans)', color: 'var(--red)' }}>{error}</p>}
-
-      {stickyFooter ? (
-        // Pinned to the bottom of the phone's scroller: Save is always one
-        // thumb away, however long the summary and the fields run.
-        <div
-          data-testid="wrap-footer"
-          className="flex gap-2"
-          style={{
-            position: 'sticky', bottom: 0, zIndex: 2, margin: '0 -16px', padding: '12px 16px max(env(safe-area-inset-bottom, 0px), 12px)',
-            background: 'rgba(242,242,247,.94)', WebkitBackdropFilter: 'blur(16px)', backdropFilter: 'blur(16px)',
-            borderTop: '0.5px solid rgba(60,60,67,.18)',
-          }}
-        >
-          <button
-            type="button"
-            data-testid="wrap-skip"
-            onClick={skipWrap}
-            style={{ flex: 1, height: 50, borderRadius: 14, border: '1px solid var(--line)', background: 'var(--surface, #fff)', color: 'var(--text)', font: '600 17px/1 var(--sans)' }}
-          >
-            {noAnswer ? (running && untouched ? 'Next call' : 'Done') : 'Skip'}
-          </button>
-          <button
-            type="button"
-            data-testid="wrap-save"
-            onClick={() => {
-              const already = handedOff.current;
-              void save().then(() => {
-                if (!already && handedOff.current) onNext?.();
-              });
-            }}
-            disabled={handed || saving || (!selected && !V.canAccept && !noAnswer)}
-            style={{
-              flex: 2, height: 50, borderRadius: 14, border: 0, background: '#0A8560', color: '#fff', font: '600 17px/1 var(--sans)',
-              opacity: handed || saving || (!selected && !V.canAccept && !noAnswer) ? 0.45 : 1,
-            }}
-          >
-            {saving ? 'Saving…' : onNext ? 'Save & next call' : 'Save'}
-          </button>
-        </div>
-      ) : (
-        <div className="flex justify-end gap-2">
-          <Button tone="quiet" onClick={skipWrap}>
-            {noAnswer ? (running && untouched ? 'Next call' : 'Done') : 'Skip'}
+        {V.callRecord && (
+          <Button tone="ghost" onClick={onOpenRecord ?? V.callRecord.open} style={{ padding: '7px 10px', font: '600 11.5px/1 var(--sans)' }}>
+            Open record
+            <Icon name="chevron-right" size={12} />
           </Button>
-          <Button tone="accent" onClick={() => void save()} disabled={handed || saving || (!selected && !V.canAccept && !noAnswer)}>
-            {saving ? 'Saving…' : noAnswer || !V.canAccept ? 'Save' : 'Save & accept changes'}
-          </Button>
-        </div>
-      )}
-    </div>
+        )}
+      </div>
+      <p style={{ font: '400 12.5px/1.55 var(--sans)' }}>{V.summaryText}</p>
+    </Card>
   );
 }
 

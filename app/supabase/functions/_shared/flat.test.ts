@@ -1,5 +1,5 @@
 // The flat (Zapier / Jotform) mapper.  Run:  deno run supabase/functions/_shared/flat.test.ts
-import { type FlatEnvelope, flatToEnvelope, jotAnswersFromApi, jotAnswersFromRaw, jotformToFlat } from './flat.ts';
+import { type FlatEnvelope, buyBoxCriteriaFromFlat, buyBoxFromFlat, fillOnly, flatToEnvelope, jotAnswersFromApi, jotAnswersFromRaw, jotformToFlat, keyTakesSource, withKeyDefaults } from './flat.ts';
 
 let failed = 0;
 function eq(name: string, got: unknown, want: unknown) {
@@ -132,6 +132,50 @@ eq('jot buyer flat', bf, {
   event: 'buyer.create', external_id: '77', lead_source: 'Jotform: Buyers', first_name: 'Dee', last_name: 'Park',
   phone: '2105550100', max_purchase_price: 250000, markets: 'Bexar, Comal', notes: 'Strategy: Flip, Rental',
 });
+
+// A key's default tags and lead source (the /dealsubmit Jotform key), and the website's offer.made.
+const ds = env(flatToEnvelope('jotform', withKeyDefaults({ event: 'wholesaler.create', name: 'Ann', phone: '2105550101', asking_price: 90000, tags: 'hot' },
+  { tags: 'deal-submit', lead_source: 'Deal Submit' }), 'j9'));
+eq('key default tags', ds.lead?.tags, ['hot', 'deal-submit']);
+eq('key default lead source', ds.deal?.lead_source, 'Deal Submit');
+eq('key takes its own source', keyTakesSource('compr_free_report', {}, 'compr_free_report'), true);
+eq('key takes a listed extra source', keyTakesSource('compr_free_report', { also_sources: ['compr-webinar'] }, 'compr-webinar'), true);
+eq('key refuses an unlisted source', keyTakesSource('compr_free_report', { also_sources: ['compr-webinar'] }, 'talkr'), false);
+eq('key with no settings refuses another source', keyTakesSource('compr_free_report', null, 'compr-webinar'), false);
+eq('payload lead source wins', withKeyDefaults({ deal_lead_source: 'Instant Offer' }, { lead_source: 'Deal Submit' }).deal_lead_source, 'Instant Offer');
+const om = env(flatToEnvelope('zapier', {
+  event: 'offer.made', external_id: 'o1', ref_id: 'yoursite:instant-offer-abc:step1', phone: '2105550101',
+  offer_amount: '$123,400', compr_report_url: 'https://compr.example/r/1', tags: 'Instant Offer Made', basis: 'Instant offer (Compr)',
+}, 'o1'));
+eq('offer mode', om.mode, 'offer');
+eq('offer', om.offer, { ref_id: 'yoursite:instant-offer-abc:step1', amount: 123400, report_url: 'https://compr.example/r/1', basis: 'Instant offer (Compr)' });
+eq('offer tags', om.lead, { tags: ['Instant Offer Made'] });
+eq('offer needs amount', 'error' in flatToEnvelope('zapier', { event: 'offer.made', ref_id: 'x' }, 'o2'), true);
+
+// The website buyers list (company-site api/buyer-signup.js): its wording → Clozr codes and locations.
+const site = {
+  event: 'buyer.create', name: 'Test Buyer',
+  strategy_types: ["Fix n' Flip", "Buy n' Hold", 'Subto', 'Short Term Rental', 'New Developments', 'Addition Plays'],
+  property_types: ['Single Family Residential', 'Multi-Family 2-4 Units', 'Multi-Family 5+ Units', 'Town House', 'Manufactured Homes', 'Mobile Home'],
+  markets: ['Cleveland, OH', 'Cuyahoga County, OH', 'Texas', '44113', 'San Antonio'],
+  max_purchase_price: 200000,
+};
+const siteBox = buyBoxFromFlat(site);
+eq('site strategies → codes', siteBox.strategy_types, ['fix_and_flip', 'buy_and_hold', 'subject_to', 'short_term_rental', 'new_construction']);
+eq('site property types → codes', siteBox.property_types, ['single_family', 'multi_family_2_4', 'multi_family_5_plus', 'townhouse', 'mobile_home']);
+eq('codes pass through', buyBoxFromFlat({ property_types: 'single_family, condo', strategy_types: ['brrrr'] }), { property_types: ['single_family', 'condo'], strategy_types: ['brrrr'] });
+const siteCrit = buyBoxCriteriaFromFlat(site);
+eq('site location prefs', siteCrit.location_prefs, [
+  { name: 'Cleveland', type: 'city', state: 'OH', restricted: false },
+  { name: 'Cuyahoga County', type: 'county', state: 'OH', restricted: false },
+  { name: 'TX', type: 'state', restricted: false },
+  { name: '44113', type: 'zip', restricted: false },
+  { name: 'San Antonio', type: 'city', restricted: false },
+]);
+eq('site locations for the matcher', siteCrit.locations, { cities: ['Cleveland', 'San Antonio'], counties: ['Cuyahoga County'], states: ['OH', 'TX'], zips: ['44113'] });
+eq('site strategies in criteria', siteCrit.strategies, siteBox.strategy_types);
+eq('no answers, no criteria', buyBoxCriteriaFromFlat({ name: 'x' }), {});
+eq('fillOnly keeps a typed criteria part', Object.keys(fillOnly({ strategies: ['brrrr'], location_prefs: [] }, siteCrit)), ['location_prefs', 'locations']);
 
 console.log(failed ? `${failed} flat-mapper failures` : 'all flat-mapper checks passed');
 if (failed) Deno.exit(1);

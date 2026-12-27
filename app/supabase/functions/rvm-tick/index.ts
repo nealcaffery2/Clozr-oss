@@ -19,6 +19,7 @@ import { outreachItem, type OutreachItem } from '../../../lib/talkr-outreach.ts'
 import { telnyxSetting } from '../_shared/telnyx-settings.ts';
 import { postOutreach } from '../_shared/talkr-outreach.ts';
 import { isServiceCaller } from '../_shared/security.ts';
+import { phoneBlocked } from '../_shared/contact-gate.ts';
 import {
   claimQueued, historyFacts, must, notesByText, once, readGates, ReadFailed, signedUrlUsable, SIGNED_URL_SECONDS, takeLine,
   type CallerPool, type Gate, type GateDb, type GateRow, type TakenLine,
@@ -440,6 +441,37 @@ type Judged =
   | { done: 'waited' | 'skipped' }
   | { decision: Extract<RvmDecision, { action: 'send' }>; phone: string | null; place: { state: string | null; zip: string | null }; row: PersonRow | null; clips: Clip[]; now: Date };
 
+/**
+ * The seller number a plan drop may use: a mobile that is not marked wrong.
+ * 'stop' they asked to stop, 'off' exhausted and cold voicemail is switched off,
+ * 'none' no mobile, null when the helper is not in the database yet.
+ */
+async function sellerDropPhone(admin: SupabaseClient, ws: number, sellerId: number): Promise<string | 'stop' | 'off' | 'none' | null> {
+  const { data: owner, error: ownerErr } = await admin.from('sellers').select('workspace_id, dial_state').eq('id', sellerId).maybeSingle();
+  if (ownerErr) throw new ReadFailed('check_failed', ownerErr.message);
+  const row = owner as { workspace_id?: number; dial_state?: string } | null;
+  // A drop in one workspace must not read or ring a seller from another.
+  if (!row || Number(row.workspace_id) !== ws) return 'none';
+  const { data: mobile, error } = await admin.rpc('seller_textable_mobile', { p_seller: sellerId });
+  if (error) {
+    if (/seller_textable_mobile|does not exist|PGRST202/i.test(error.message)) return null;
+    throw new ReadFailed('check_failed', error.message);
+  }
+  const phone = typeof mobile === 'string' ? mobile : '';
+  if (!phone) return 'none';
+  const { data: stop, error: stopErr } = await admin.rpc('contact_asked_to_stop', {
+    p_ws: ws, p_seller: sellerId, p_buyer: null, p_phone: phone, p_email: null,
+  });
+  if (stopErr && !/contact_asked_to_stop|does not exist|PGRST202/i.test(stopErr.message)) throw new ReadFailed('check_failed', stopErr.message);
+  if (stop === true) return 'stop';
+  if (row.dial_state === 'exhausted') {
+    const { data: w } = await admin.from('workspaces').select('settings').eq('id', ws).maybeSingle();
+    const allow = (w as { settings?: { dialer?: { allow_cold_ai_rvm?: boolean } } } | null)?.settings?.dialer?.allow_cold_ai_rvm === true;
+    if (!allow) return 'off';
+  }
+  return phone;
+}
+
 /** The rules on one set of reads: a drop that waits or is skipped is updated here; a send comes back to go out. */
 async function judge(admin: SupabaseClient, drop: Drop, gate: Gate, cache: Map<string, Promise<unknown>>): Promise<Judged> {
   const person = gate.person;
@@ -450,7 +482,38 @@ async function judge(admin: SupabaseClient, drop: Drop, gate: Gate, cache: Map<s
     await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'no_consent' }).eq('id', drop.id).eq('status', 'queued');
     return { done: 'skipped' };
   }
-  const phone = drop.phone_e164 || row?.phone || null;
+  let phone = drop.phone_e164 || row?.phone || null;
+  if (drop.seller_id) {
+    const picked = await sellerDropPhone(admin, drop.workspace_id, drop.seller_id);
+    if (picked === 'stop') {
+      await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'asked_to_stop' }).eq('id', drop.id).eq('status', 'queued');
+      return { done: 'skipped' };
+    }
+    if (picked === 'off') {
+      await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'cold_voicemail_off' }).eq('id', drop.id).eq('status', 'queued');
+      return { done: 'skipped' };
+    }
+    if (picked === 'none') {
+      await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'no_textable_mobile' }).eq('id', drop.id).eq('status', 'queued');
+      return { done: 'skipped' };
+    }
+    if (typeof picked === 'string') phone = picked;
+  }
+  if (drop.buyer_id) {
+    const { data: stop, error: stopErr } = await admin.rpc('contact_asked_to_stop', {
+      p_ws: drop.workspace_id, p_seller: null, p_buyer: drop.buyer_id, p_phone: phone, p_email: null,
+    });
+    if (stopErr && !/contact_asked_to_stop|does not exist|PGRST202/i.test(stopErr.message)) throw new ReadFailed('check_failed', stopErr.message);
+    if (stop === true) {
+      await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'asked_to_stop' }).eq('id', drop.id).eq('status', 'queued');
+      return { done: 'skipped' };
+    }
+  }
+  // Wrong or carrier-dead. An imported do-not-call flag skips a buyer number and not a seller number.
+  if (await phoneBlocked(admin, drop.workspace_id, phone, { seller_id: drop.seller_id, buyer_id: drop.seller_id ? null : drop.buyer_id }, { dnc: !drop.seller_id })) {
+    await admin.from('rvm_drops').update({ status: 'skipped', skip_reason: 'bad_number' }).eq('id', drop.id).eq('status', 'queued');
+    return { done: 'skipped' };
+  }
   const place = drop.seller_id ? propertyOf(row) : { state: null, zip: null };
   const { heard, heardAt, lastDrop, lastAnswered } = historyFacts(gate.prior);
   const lastTalk = gate.lastTalk ?? lastAnswered;

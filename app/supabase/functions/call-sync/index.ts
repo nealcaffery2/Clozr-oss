@@ -37,7 +37,7 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { everyRow } from '../_shared/every-row.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { ALLOW_HEADERS, HARDENING, corsFor, jsonWith, isServiceCaller } from '../_shared/security.ts';
-import { coachTranscript, workspaceCallType } from '../_shared/coach-run.ts';
+import { coachTranscript } from '../_shared/coach-run.ts';
 import { activeTalkrBinding, gateTalkrWrite, readTalkrOrg, TALKR_NOT_CONNECTED, talkrOrgFromPayload } from '../_shared/talkr-binding.ts';
 import { loadTalkrConnections } from '../_shared/talkr-connect.ts';
 import { elsewhereFromRows, homeFor, theirNumber, type ElsewhereRow } from '../_shared/talkr-elsewhere.ts';
@@ -107,7 +107,16 @@ type HistoryItem = {
   kind: 'call' | 'sms'; id: string; direction: 'inbound' | 'outbound'; status: string; at: string;
   duration_seconds: number | null; from_number: string; to_number: string; disposition_label: string | null;
   note: string | null; has_recording: boolean; body: string | null; user_id: string | null;
+  /** Read when Talkr sends them (migration 475): why a call or text failed. */
+  failure_class?: string | null; error_code?: string | null;
 };
+
+/** Failure fields worth keeping: 'none' says nothing, so it never overwrites. */
+function failureOf(h: HistoryItem): { failure_class?: string; error_code?: string } {
+  const fc = h.failure_class && h.failure_class !== 'none' ? String(h.failure_class) : null;
+  const ec = h.error_code ? String(h.error_code) : null;
+  return { ...(fc ? { failure_class: fc } : {}), ...(ec ? { error_code: ec } : {}) };
+}
 
 /**
  * An inbound call nobody picked up. Talkr closes it as "completed" with no
@@ -426,6 +435,14 @@ async function settleTextStatuses(admin: SupabaseClient, base: string, token: st
         if (uErr) throw new Error(uErr.message);
         tally.texts_settled += (done ?? []).length;
       }
+      // A failed text with Talkr's reason: kept on the row (migration 475), one by one (failures are few).
+      if (status === 'failed') {
+        for (const h of items) {
+          const f = failureOf(h);
+          if (!Object.keys(f).length || !ids.includes('msg:' + h.id)) continue;
+          await admin.from('communications').update(f).eq('source', 'talkr').eq('source_id', 'msg:' + h.id);
+        }
+      }
       for (const k of ids) waiting.delete(k);
       if (items.length < HISTORY_LIMIT) break;
     }
@@ -653,6 +670,9 @@ async function fileCalls(admin: SupabaseClient, targetWs: number, items: History
       // the moment it is saved (lib/call-outcome-write), and a mirror run
       // before Talkr has the disposition must not blank it.
       ...(h.disposition_label || h.note ? { summary: [h.disposition_label, h.note].filter(Boolean).join(' — ') } : {}),
+      // The disposition on its own and the failure, so communications_bad_number (migration 475) can mark a wrong or dead number.
+      ...(h.disposition_label ? { disposition: h.disposition_label } : {}),
+      ...failureOf(h),
       duration_s: h.duration_seconds, status: unanswered(h) ? (h.has_recording ? 'voicemail' : 'missed') : h.status, source: 'talkr', source_id: 'call:' + h.id,
       talkr_user_id: h.user_id ?? null,
       // Only set when known: a null here on a redelivery would erase a rep already credited.
@@ -800,7 +820,6 @@ async function intelFor(admin: SupabaseClient, base: string, token: string, wsId
           apiKey, transcript: patch.transcript, repName: names.rep, prospectName: names.prospect, source: 'recording',
           talk: measureTalkSplit(patch.transcript, names.rep, names.prospect),
           timeline, durationS: c.duration_s, sellerCall: c.buyer_id == null, ws: wsId,
-          ...(await workspaceCallType(admin, wsId)),
         });
         patch.coaching_review = review;
         patch.score_overall = review.overall;

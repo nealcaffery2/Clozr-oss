@@ -9,7 +9,7 @@
 
 import type { PdfDoc, PdfPage } from './pdfjs';
 import { loadPdfJs } from './pdfjs';
-import type { PageDim, TextItem } from './pdf-autodetect';
+import type { FormWidget, PageDim, TextItem } from './pdf-autodetect';
 
 export type Shape = { page: number; kind: 'box' | 'rule'; x: number; y: number; w: number; h: number };
 
@@ -157,12 +157,13 @@ export type Reading = (page: number, of: number) => void;
  * their words come in marked `ocr`; if OCR cannot run, the page keeps the
  * text it has.
  */
-export async function readLayout(doc: PdfDoc, onReading?: Reading): Promise<{ items: TextItem[]; pages: PageDim[]; shapes: Shape[]; outlined: number[]; ocrFailed: boolean }> {
+export async function readLayout(doc: PdfDoc, onReading?: Reading): Promise<{ items: TextItem[]; pages: PageDim[]; shapes: Shape[]; outlined: number[]; ocrFailed: boolean; widgets: FormWidget[] }> {
   const lib = await loadPdfJs();
   const items: TextItem[] = [];
   const pages: PageDim[] = [];
   const shapes: Shape[] = [];
   const outlined: number[] = [];
+  const widgets: FormWidget[] = [];
   for (let n = 1; n <= doc.numPages; n++) {
     const page = await doc.getPage(n);
     const vp = page.getViewport({ scale: 1 });
@@ -178,14 +179,54 @@ export async function readLayout(doc: PdfDoc, onReading?: Reading): Promise<{ it
     const stats = { curves: 0 };
     try { shapes.push(...await pageShapes(page, lib.OPS as unknown as Record<string, number>, n, stats)); } catch { /* text cues still work */ }
     if (isOutlined(letters, stats.curves)) outlined.push(n);
+    try { widgets.push(...await formWidgets(page, vp, n)); } catch { /* a form whose fields cannot be read maps from the page alone */ }
   }
-  if (!outlined.length) return { items, pages, shapes, outlined, ocrFailed: false };
+  if (!outlined.length) return { items, pages, shapes, outlined, ocrFailed: false, widgets };
   try {
     const { ocrPages, mergeOcr } = await import('./pdf-ocr');
     const words = await ocrPages(doc, outlined, onReading);
-    return { items: mergeOcr(items, words), pages, shapes, outlined, ocrFailed: false };
+    return { items: mergeOcr(items, words), pages, shapes, outlined, ocrFailed: false, widgets };
   } catch (e) {
     console.warn('OCR could not run; mapping from the text layer alone', e);
-    return { items, pages, shapes, outlined, ocrFailed: true };
+    return { items, pages, shapes, outlined, ocrFailed: true, widgets };
   }
+}
+
+/** A fillable PDF's own boxes on every page, with what each holds now. Quick: no text, shapes or OCR. */
+export async function readFormFields(doc: PdfDoc): Promise<FormWidget[]> {
+  const out: FormWidget[] = [];
+  for (let n = 1; n <= doc.numPages; n++) {
+    const page = await doc.getPage(n);
+    try { out.push(...await formWidgets(page, page.getViewport({ scale: 1 }), n)); } catch { /* a page whose fields cannot be read */ }
+  }
+  return out;
+}
+
+type Viewport = { width: number; height: number; convertToViewportRectangle: (r: number[]) => number[] };
+type Annotation = {
+  subtype?: string; fieldType?: string; rect?: number[]; checkBox?: boolean; radioButton?: boolean; pushButton?: boolean; hidden?: boolean; fieldName?: string; alternativeText?: string;
+  readOnly?: boolean; fieldValue?: string | string[] | null; exportValue?: string; buttonValue?: string; options?: Array<{ exportValue?: string; displayValue?: string }>;
+};
+
+/** The fillable boxes a PDF defines on one page (its AcroForm widgets), with the tooltip or field name that says what each is. */
+async function formWidgets(page: PdfPage, vp: Viewport, n: number): Promise<FormWidget[]> {
+  const out: FormWidget[] = [];
+  const list = (await (page as unknown as { getAnnotations: (o: { intent: string }) => Promise<Annotation[]> }).getAnnotations({ intent: 'display' })) ?? [];
+  for (const a of list) {
+    if (a.subtype !== 'Widget' || !a.rect || a.hidden || a.pushButton) continue;
+    const kind = a.fieldType === 'Tx' ? 'text' : a.fieldType === 'Btn' ? 'checkbox' : a.fieldType === 'Ch' ? 'choice' : a.fieldType === 'Sig' ? 'signature' : null;
+    if (!kind) continue;
+    const [x1, y1, x2, y2] = vp.convertToViewportRectangle(a.rect);
+    const x = Math.min(x1, x2), y = Math.min(y1, y2), w = Math.abs(x2 - x1), h = Math.abs(y2 - y1);
+    if (w < 3 || h < 3) continue;
+    const fv = Array.isArray(a.fieldValue) ? a.fieldValue[0] : a.fieldValue;
+    const on = a.radioButton ? fv != null && fv === a.buttonValue : a.checkBox ? !!fv && fv !== 'Off' : false;
+    out.push({
+      page: n, x: x / vp.width, y: y / vp.height, w: w / vp.width, h: h / vp.height, kind, name: String(a.alternativeText || a.fieldName || '').trim(),
+      field: String(a.fieldName ?? ''), radio: !!a.radioButton, choice: a.radioButton ? String(a.buttonValue ?? '') : undefined, readOnly: !!a.readOnly,
+      value: kind === 'checkbox' ? (on ? 'true' : null) : fv ? String(a.options?.find((o) => o.exportValue === fv)?.displayValue ?? fv) : null,
+      options: (a.options ?? []).map((o) => String(o.displayValue ?? o.exportValue ?? '')).filter(Boolean),
+    });
+  }
+  return out;
 }

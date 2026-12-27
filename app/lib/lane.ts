@@ -89,7 +89,12 @@ const find = (tasks: TcTask[], re: RegExp) => tasks.find((t) => re.test(t.t)) ??
  * Where the file stands today. Pure: the same file and the same day give the
  * same answer, so it is safe on every render and easy to test.
  */
-export function laneDrive(tx: Transaction, template: TcChecklist | null, today = new Date(), tcName = 'TC'): LaneDrive {
+/** Who the playbook escalates to. Acme Homes by default; Lane outside Clozr passes its own. */
+export type LanePeople = { owner: string; novation: string };
+const SAMPLE: LanePeople = { owner: 'Sam', novation: 'Andrew' };
+
+export function laneDrive(tx: Transaction, template: TcChecklist | null, today = new Date(), tcName = 'TC', people: LanePeople = SAMPLE): LaneDrive {
+  const { owner, novation: novationLead } = people;
   const d0 = parseDisplayDate(tx.d0Iso ?? tx.d0, today);
   const close = parseDisplayDate(tx.closingIso ?? tx.closing, today);
   const dayN = d0 ? daysBetween(d0, today) : null;
@@ -129,29 +134,29 @@ export function laneDrive(tx: Transaction, template: TcChecklist | null, today =
   const novation = tx.dealType === 'novation';
 
   if (commit && !done(commit.id) && dayN !== null) {
-    if (dayN >= 8) triggers.push({ level: 'red', signal: 'Title commitment not in hand by D8', action: 'Title manager call same day; consider a title company swap if this is a pattern.', escalate: 'Ops lead + ' + tcName, ref: 'Playbook §5 · red triggers' });
-    else if (dayN >= 6) triggers.push({ level: 'yellow', signal: 'Title commitment not in hand by D6 EOD', action: 'Call title direct today and draft the escalation email to the title manager.', escalate: null, ref: 'Playbook §5 · yellow triggers' });
+    if (dayN >= 8) triggers.push({ level: 'red', signal: 'Title commitment not in hand by D8', action: 'Title manager call same day; consider a title company swap if this is a pattern.', escalate: owner + ' + ' + tcName, ref: 'Playbook §6 · red triggers' });
+    else if (dayN >= 6) triggers.push({ level: 'yellow', signal: 'Title commitment not in hand by D6 EOD', action: 'Call title direct today and draft the escalation email to the title manager.', escalate: null, ref: 'Playbook §6 · yellow triggers' });
   }
   if (emd && !done(emd.id) && dayN !== null && dayN >= 3) {
-    triggers.push({ level: 'yellow', signal: 'EMD not confirmed at title by D2', action: 'Title will not fully open the file without it — confirm the wire in writing today.', escalate: null, ref: 'Playbook §3 · order on D1' });
+    triggers.push({ level: 'yellow', signal: 'EMD not confirmed at title by D2', action: 'Title will not fully open the file without it, confirm the wire in writing today.', escalate: null, ref: 'Playbook §4 · order on D1' });
   }
   if (ctc && !done(ctc.id) && dayN !== null && dayN >= 10 && (daysToClose === null || daysToClose > 0)) {
-    triggers.push({ level: 'red', signal: 'CTC target D10 missed', action: 'Escalate same day; daily title pressure from here.', escalate: 'Ops lead + ' + tcName, ref: 'Playbook §2 · D10' });
+    triggers.push({ level: 'red', signal: 'CTC target D10 missed', action: 'Escalate same day; daily title pressure from here.', escalate: owner + ' + ' + tcName, ref: 'Playbook §3 · D10' });
   }
   if (payoff && !done(payoff.id) && daysToClose !== null && daysToClose <= 5 && daysToClose >= 0) {
     triggers.push({ level: 'yellow', signal: 'Seller payoff not confirmed by T-5', action: "Call the lender's payoff department direct; draft the estimated-payoff CPL request to title.", escalate: null, ref: 'Playbook §5 · yellow triggers' });
   }
   if (daysToClose !== null && daysToClose <= 2 && daysToClose >= 0 && (!hudAll || !tx.signoff)) {
-    triggers.push({ level: 'red', signal: !hudAll ? 'HUD/CD lines not all verified at T-2' : 'HUD/CD verified but no ops lead sign-off', action: 'No wires until every line is verified and the ops lead signs off. Walk the lines, email the CD + review to the ops lead, wait for the explicit reply.', escalate: tcName + ' + ops lead', ref: 'Playbook §6 · hard funding gate' });
+    triggers.push({ level: 'red', signal: !hudAll ? 'HUD/CD lines not all verified at T-2' : `HUD/CD verified but no ${owner} sign-off`, action: `No wires until every line is verified and ${owner} signs off. Walk the lines, email the CD + review to ${owner}, wait for the explicit reply.`, escalate: tcName + ' + ' + owner, ref: 'Playbook §12 · hard funding gate' });
   }
   if (wire && !done(wire.id) && daysToClose !== null && daysToClose <= 1 && daysToClose >= 0) {
-    triggers.push({ level: 'red', signal: 'Wire instructions not verbally verified at T-1', action: 'Call title on a known number and read the instructions back. Anti-fraud check — not optional.', escalate: tcName + ' + ops lead', ref: 'Playbook §2 · T-1' });
+    triggers.push({ level: 'red', signal: 'Wire instructions not verbally verified at T-1', action: 'Call title on a known number and read the instructions back. Anti-fraud check, not optional.', escalate: tcName + ' + ' + owner, ref: 'Playbook §3 · T-1' });
   }
   if (novation && stop && !done(stop.id) && dayN !== null && dayN >= 1) {
-    triggers.push({ level: 'red', signal: 'Novation Day-1 state check not done', action: 'Confirm the property state; if the state restricts novation, stop and escalate.', escalate: 'Attorney', ref: 'Playbook §7 · Day-1 stop rules' });
+    triggers.push({ level: 'red', signal: 'Novation Day-1 state block check not done (SC HB 797 / OK SB 1075)', action: 'Confirm the property state; if SC or OK, stop and escalate.', escalate: novationLead, ref: 'Playbook §13 · Day-1 stop rules' });
   }
   if (novation && memo && !done(memo.id) && dayN !== null && dayN >= 3) {
-    triggers.push({ level: 'red', signal: 'Memorandum not confirmed recorded by D3', action: 'Walk into the county recorder personally, or e-record where supported.', escalate: 'Attorney, immediately', ref: 'Playbook §5 · memo not recorded' });
+    triggers.push({ level: 'red', signal: 'Memorandum not confirmed recorded by D3', action: 'Walk into the county recorder personally, or e-record where supported.', escalate: novationLead + ', immediately', ref: 'Playbook §6 · memo not recorded' });
   }
   const overdueCritical = overdue.filter((t) => t.critical);
   if (overdueCritical.length && !triggers.length) {
@@ -169,7 +174,8 @@ export function laneDrive(tx: Transaction, template: TcChecklist | null, today =
       const at = Number(n[1]);
       if (at > dayN) { nextMilestone = { k: m.k, label: m.t, inDays: at - dayN }; break; }
     }
-    if (!nextMilestone && daysToClose !== null && daysToClose > 0) nextMilestone = { k: 'CLOSE', label: 'Funding day', inDays: daysToClose };
+    // The real close date beats the template's day: a close milestone, or one that would land after the real close, shows the actual countdown.
+    if (daysToClose !== null && daysToClose > 0 && (!nextMilestone || nextMilestone.inDays >= daysToClose || /clos|fund/i.test(nextMilestone.label))) nextMilestone = { k: 'CLOSE', label: 'Funding day', inDays: daysToClose };
   }
 
   // Clocks that are running on someone else (§4).
@@ -355,7 +361,7 @@ export async function deleteLaneChat(chatId: number): Promise<boolean> {
 /** Packs a transaction into a LaneContext. Pure — safe to call on every render. */
 export function laneContext(
   tx: Transaction,
-  meta: { address: string; seller: string; buyer: string; state?: string | null; tcName?: string },
+  meta: { address: string; seller: string; buyer: string; state?: string | null; tcName?: string; people?: LanePeople },
   today = new Date(),
 ): LaneContext {
   const rank: Record<string, number> = { critical: 0, warning: 1, cleared: 2 };
@@ -404,7 +410,7 @@ export function laneContext(
       review: tx.tcReview,
       signoff: tx.signoff,
     },
-    drive: laneDrive(tx, template, today, tcName),
+    drive: laneDrive(tx, template, today, tcName, meta.people),
   };
 }
 
@@ -533,7 +539,7 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
       return stub({
         answer:
           `The commitment on ${c.address} is ${c.commitmentStatus.toLowerCase()} and I don't see an open exception.\n\n`
-          + `Nothing to cure on my read. Keep an eye on the settlement statement — that's the usual late item.\n\nWant me to draft that?`,
+          + `Nothing to cure on my read. Keep an eye on the settlement statement, that's the usual late item.\n\nWant me to draft that?`,
         refs: [ref('Commitment: ' + c.commitmentStatus, 'commitment')],
         suggestions: [
           { label: "What's blocking close?", question: "What's blocking this closing right now, and what's the pivot?" },
@@ -542,13 +548,13 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
       });
     }
     const lines = exc.map(
-      (e) => `• ${e.ref} — ${e.kind}. ${e.text}\n  ${sev(e.severity).replace(/^./, (m) => m.toUpperCase())} by ${e.due}. Owner: ${e.owner}.`,
+      (e) => `• ${e.ref}: ${e.kind}. ${e.text}\n  ${sev(e.severity).replace(/^./, (m) => m.toUpperCase())} by ${e.due}. Owner: ${e.owner}.`,
     );
     return stub({
       answer:
         `${c.titleCo} has the commitment at "${c.commitmentStatus}". ${exc.length} exception${exc.length > 1 ? 's' : ''} still open on ${c.address}:\n\n`
         + lines.join('\n\n')
-        + `\n\nOrder I'd work them: anything marked critical first — those stop the file, not just slow it. `
+        + `\n\nOrder I'd work them: anything marked critical first, those stop the file, not just slow it. `
         + `Send the objection letter before your objection deadline even if a cure is promised; a promise isn't a cure.\n\nWant me to draft that?`,
       refs: exc.map((e) => ref(e.ref, 'commitment')),
       suggestions: [
@@ -567,17 +573,17 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
       });
     }
     const e = emd[0];
-    const emdBody = `Hi — following up on the ${e.amount} ${e.party.toLowerCase()} for ${c.address}. It was due ${e.due} and ${c.titleCo} hasn't receipted it. Closing is ${c.closing}. Can you send the wire confirmation number today? If it's already out, the confirmation is enough and I'll chase it from this end.`;
+    const emdBody = `Hi, following up on the ${e.amount} ${e.party.toLowerCase()} for ${c.address}. It was due ${e.due} and ${c.titleCo} hasn't receipted it. Closing is ${c.closing}. Can you send the wire confirmation number today? If it's already out, the confirmation is enough and I'll chase it from this end.`;
     return stub({
       answer:
-        `${e.party} — ${e.amount} — is ${e.status.toLowerCase()} (was due ${e.due}) with ${c.titleCo}.\n\n`
+        `${e.party}, ${e.amount}, is ${e.status.toLowerCase()} (was due ${e.due}) with ${c.titleCo}.\n\n`
         + `Message I'd send:\n\n`
         + `"${emdBody}"\n\n`
         + `Copy the title contact so the receipt lands in front of everyone at once. At 48 hours this is a risk-of-default note to the dispo lead.`,
       refs: emd.map((x) => ref(x.party, 'earnest')),
       drafts: [
         { to: c.buyer, channel: 'sms', subject: null, body: emdBody },
-        { to: c.titleContact || c.titleCo, channel: 'email', subject: `EMD receipt — ${c.address}`, body: emdBody },
+        { to: c.titleContact || c.titleCo, channel: 'email', subject: `EMD receipt, ${c.address}`, body: emdBody },
       ],
       suggestions: [
         { label: "What's blocking close?", question: "What's blocking this closing right now, and what's the pivot?" },
@@ -588,16 +594,16 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
 
   if (q.includes('objection') || q.includes('draft') || q.includes('letter')) {
     const body = exc.length
-      ? exc.map((e) => `  ${e.ref} (${e.kind}) — ${e.text}`).join('\n')
+      ? exc.map((e) => `  ${e.ref} (${e.kind}): ${e.text}`).join('\n')
       : '  [no open exceptions on this commitment]';
-    const letter = `To: ${c.titleCo}\nRe: Escrow — ${c.address}. Closing ${c.closing}.\n\nBuyer objects to the following items on the commitment and requests cure prior to closing:\n\n${body}\n\nPlease confirm in writing which items ${c.titleCo} will cure and by what date. Items not cured by the closing date will be addressed under the contract's title provisions.`;
+    const letter = `To: ${c.titleCo}\nRe: Escrow, ${c.address}. Closing ${c.closing}.\n\nBuyer objects to the following items on the commitment and requests cure prior to closing:\n\n${body}\n\nPlease confirm in writing which items ${c.titleCo} will cure and by what date. Items not cured by the closing date will be addressed under the contract's title provisions.`;
     return stub({
       answer:
-        `Draft — title objection letter, ${c.address}:\n\n`
+        `Draft: title objection letter, ${c.address}:\n\n`
         + letter
-        + `\n\nSend it inside your objection window — sending late is the same as waiving.`,
+        + `\n\nSend it inside your objection window, sending late is the same as waiving.`,
       refs: exc.map((e) => ref(e.ref, 'commitment')),
-      drafts: [{ to: c.titleContact || c.titleCo, channel: 'email', subject: `Title objection — ${c.address}`, body: letter }],
+      drafts: [{ to: c.titleContact || c.titleCo, channel: 'email', subject: `Title objection, ${c.address}`, body: letter }],
       suggestions: [{ label: 'Who do I chase?', question: 'Who owes what next on this file?' }],
     });
   }
@@ -608,8 +614,8 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
     return stub({
       answer:
         `Live dates on ${c.address}, closing ${c.closing}:\n\n`
-        + dl.map((d) => `• ${d.k} — ${d.date} (${d.owner})${d.status === 'due' ? '  ← near' : ''}`).join('\n')
-        + `\n\nThe ones I'd watch are whatever sits in front of the option period and the title objection date — `
+        + dl.map((d) => `• ${d.k}: ${d.date} (${d.owner})${d.status === 'due' ? '  ← near' : ''}`).join('\n')
+        + `\n\nThe ones I'd watch are whatever sits in front of the option period and the title objection date, `
         + `those are the two that quietly expire and can't be recovered.`,
       refs: dl.map((d) => ref(d.k, 'deadlines')),
       suggestions: [
@@ -624,7 +630,7 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
       answer:
         docs.length
           ? `Outstanding on ${c.address}:\n\n`
-            + docs.map((d) => `• ${d.k} — ${d.owner}, due ${d.due}`).join('\n')
+            + docs.map((d) => `• ${d.k}: ${d.owner}, due ${d.due}`).join('\n')
             + `\n\nSeller-owned items are the ones that slip; they don't do this for a living. `
             + `Send them one message with one ask, not a list.`
           : `Nothing outstanding on ${c.address}. Every document is receipted.`,
@@ -639,7 +645,7 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
     const crit = exc.filter((e) => e.severity === 'critical');
     if (crit.length) bits.push(`${crit[0].ref} (${crit[0].kind}) needs a cure by ${crit[0].due}`);
     if (docs.length) bits.push(`${docs.length} document${docs.length > 1 ? 's' : ''} outstanding`);
-    for (const t of dr.triggers) bits.push(`${t.signal} — ${t.action}`);
+    for (const t of dr.triggers) bits.push(`${t.signal}: ${t.action}`);
     const post = bits.length
       ? `${c.address} · ${dr.dayMarker} · ${dr.status.toUpperCase()} · closes ${c.closing}\n${bits.map((b, i) => `${i + 1}. ${b}`).join('\n')}`
       : `${c.address} · ${dr.dayMarker} · GREEN · closes ${c.closing} · nothing outstanding`;
@@ -663,7 +669,7 @@ function stubAnswer(req: LaneRequest & { context: LaneContext }): LaneResponse {
   return stub({
     answer:
       `I can work the commitment and its cure items, earnest money, the dated deadlines, the checklist, and what's outstanding `
-      + `on ${c.address}.\n\nAsk me about any of those and I'll pull from this file — ${dr.dayMarker}, commitment `
+      + `on ${c.address}.\n\nAsk me about any of those and I'll pull from this file, ${dr.dayMarker}, commitment `
       + `"${c.commitmentStatus}", closing ${c.closing}.`,
     refs: [],
     suggestions: LANE_PROMPTS.slice(0, 3),

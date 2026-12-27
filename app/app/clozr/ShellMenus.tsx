@@ -8,6 +8,7 @@ import type { ClozrView } from '@/app/clozr/view';
 import { displayName, useSession } from '@/lib/session';
 import { ROLE_LABEL, type Role } from '@/lib/team';
 import { ThemeMenuItem } from './ThemeBubble';
+import { Check } from '@/lib/icons';
 
 /** Quick add: every record type the role can create, with its Q shortcut. */
 export function QuickAddMenu({ V, style }: { V: ClozrView; style: React.CSSProperties }) {
@@ -78,7 +79,7 @@ export function AccountMenu({ V, className, style }: { V: ClozrView; className: 
                     {role}
                   </span>
                 </span>
-                {on ? <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{color: "var(--c-accent)", flex: "none"}}><path d="M20 6 9 17l-5-5" /></svg> : null}
+                {on ? <Check aria-hidden size={14} style={{color: "var(--c-accent)", flex: "none"}} /> : null}
               </button>
             );
           })}

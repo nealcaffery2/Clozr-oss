@@ -7,7 +7,7 @@ import { inviteEmail } from './invite-email.ts';
 
 Deno.test('inviteEmail includes temp password and CLOZR branding', () => {
   const mail = inviteEmail({
-    toName: 'Drew Collins',
+    toName: 'Jordan Lee',
     email: 'chris@yourcompany.com',
     workspaceName: "Sam's workspace",
     roleLabel: 'Acquisitions',

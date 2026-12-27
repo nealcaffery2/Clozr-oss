@@ -269,6 +269,31 @@ export function lineStateFromStatus(status: string | null | undefined): LineStat
   return null;
 }
 
+/** Under this long on the line is not a conversation: a machine Talkr pulled off, or a pickup gone before hello. */
+export const MIN_TALK_MS = 3_000;
+
+/**
+ * Whether a session line that just ended gets a wrap-up (and with it the
+ * summary and the transcript). Only a call the rep actually talked on does:
+ * not a machine, not a line that heard the recording because the rep was
+ * busy, not a connection shorter than MIN_TALK_MS.
+ */
+export function sessionCallNeedsWrapUp(c: { liveMs: number; answeredBy?: string | null; abandoned?: boolean }): boolean {
+  if (c.liveMs < MIN_TALK_MS || c.abandoned) return false;
+  return !isMachineAnsweredBy(c.answeredBy);
+}
+
+/** One line of the last batch as Talkr reports it on the session (GET /v1/dial-sessions/:id `lines`). */
+export type LineReport = { id: string; status: string; answered_by: string | null; abandoned: boolean; winner: boolean };
+
+/** That report as the state the panel shows. A line still up that did not win the batch is not the rep's call. */
+export function lineStateFromReport(line: LineReport): LineState | null {
+  if (isMachineAnsweredBy(line.answered_by)) return 'machine';
+  if (line.abandoned) return 'abandoned';
+  const s = lineStateFromStatus(line.status);
+  return s === 'talking' && !line.winner ? 'ringing' : s;
+}
+
 /** An outcome Talkr stamped (machine, abandoned) sticks: the hang-up after it does not overwrite it. */
 export function nextLineState(current: LineState, incoming: LineState): LineState {
   if (current === 'machine' || current === 'abandoned') return current;
@@ -392,4 +417,71 @@ export function hotkeyFor(e: { key: string; metaKey: boolean; ctrlKey: boolean; 
   const tag = (el?.tagName ?? '').toLowerCase();
   if (tag === 'input' || tag === 'textarea' || tag === 'select' || el?.isContentEditable) return null;
   return HOTKEYS.find((h) => h.key === e.key.toLowerCase())?.action ?? null;
+}
+
+/* ── The Dialer's call keys ───────────────────────────────────────────────── */
+
+export type DeskKeyAction = HotkeyAction | 'hold' | 'keypad' | 'add' | 'transfer' | 'conference' | 'notes' | 'call' | 'hangup' | 'hangup-arm' | 'search' | 'help' | 'stage';
+
+/** How long the first E waits for the second before hanging up is off again. */
+export const HANGUP_ARM_MS = 1500;
+
+/** Every key, for the shortcuts sheet (?) and the hints on the controls. */
+export const DESK_KEYS: { key: string; does: string; when: string }[] = [
+  { key: 'M', does: 'Mute or unmute', when: 'On a call' },
+  { key: 'H', does: 'Hold or resume', when: 'On a call' },
+  { key: 'K', does: 'Keypad (tone pad)', when: 'On a call' },
+  { key: 'A', does: 'Add caller', when: 'On a call' },
+  { key: 'T', does: 'Transfer', when: 'On a call' },
+  { key: 'C', does: 'Conference (merge)', when: 'On a call' },
+  { key: 'V', does: 'Drop voicemail (D in a session too)', when: 'On a call' },
+  { key: 'E E', does: 'Hang up: press twice within 1.5 seconds', when: 'On a call, no session running' },
+  { key: '1 to 6', does: 'Pick a stage on the outcome bar', when: 'On a call with a seller' },
+  { key: 'R', does: 'Go to the notes', when: 'Dialer' },
+  { key: 'Enter', does: 'Call the number in the field', when: 'Dialer, nobody on the line' },
+  { key: '/', does: 'Go to the search', when: 'Dialer' },
+  { key: 'N', does: 'Next batch', when: 'Session' },
+  { key: 'P', does: 'Pause or resume the session', when: 'Session' },
+  { key: 'E', does: 'End the session: press twice', when: 'Session' },
+  { key: 'J K', does: 'Move through the script', when: 'Script tab in focus, nobody on the line for K' },
+  { key: '?', does: 'This list', when: 'Dialer, or any screen with a live call' },
+];
+
+/**
+ * What a keydown means on the Dialer, and on any screen while the footer bar
+ * or the pop-up shows a live call. Null while typing, with Ctrl, Cmd or Alt,
+ * and on key repeat. The power dialer's N P E M D mean what they always did
+ * while a session runs (hotkeyFor); V is D's alias. On a live call the call
+ * controls win: K is the keypad, not the script's line up (the script keeps
+ * K only with nobody on the line). Nothing destructive fires on one press: E
+ * hangs up only as the second press inside HANGUP_ARM_MS, and in a session E
+ * is the session's own two-press End, so a session call is hung up by mouse.
+ */
+export function deskKeyFor(
+  e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; repeat?: boolean; target: unknown },
+  ctx: { session: boolean; live: boolean; dialer: boolean; armedAt: number | null; now: number },
+): { action: DeskKeyAction; stage?: number } | null {
+  if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return null;
+  const el = e.target as { tagName?: string; isContentEditable?: boolean } | null;
+  const tag = (el?.tagName ?? '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || el?.isContentEditable) return null;
+  if (!ctx.dialer && !ctx.live) return null;
+  if (e.key === '?') return { action: 'help' };
+  const k = e.key.toLowerCase();
+  if (ctx.session) {
+    const was = hotkeyFor(e);
+    if (was === 'mute' || was === 'drop') return ctx.live ? { action: was } : null;
+    if (was) return { action: was };
+  }
+  if (ctx.live) {
+    if (/^[1-6]$/.test(k)) return { action: 'stage', stage: Number(k) };
+    const call: Record<string, DeskKeyAction> = { m: 'mute', h: 'hold', k: 'keypad', a: 'add', t: 'transfer', c: 'conference', v: 'drop' };
+    if (call[k]) return { action: call[k] };
+    if (k === 'e') return { action: ctx.armedAt !== null && ctx.now - ctx.armedAt <= HANGUP_ARM_MS ? 'hangup' : 'hangup-arm' };
+  }
+  if (!ctx.dialer) return null;
+  if (k === 'r') return { action: 'notes' };
+  if (k === '/') return { action: 'search' };
+  if (k === 'enter' && !ctx.live) return { action: 'call' };
+  return null;
 }

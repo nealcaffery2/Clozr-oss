@@ -5,6 +5,7 @@
 // Run with:  npx tsx tools/dispo-campaign.test.ts
 import assert from 'node:assert/strict';
 import { buildPlan, buyerRow, DEFAULT_FILTERS, type Settings } from '../lib/dispo-plan';
+import { isRealtor, realtorInMarket, realtorMarketBlock } from '../supabase/functions/_shared/dispo-realtor-market';
 import type { CampaignBuyer, CampaignData, CampaignResults } from '../lib/dispo-campaign';
 import {
   audienceView, cadenceLabel, channelRows, channelWords, funnel, launchSentence, mergeCheck, planSummary, repliedBuyers, smsSegments, tzLabel, whenLabel,
@@ -32,7 +33,7 @@ const buyer = (p: Partial<CampaignBuyer>): CampaignBuyer => ({
 });
 const m = (buyer_id: number, score: number, sent_at: string | null = null) => ({ deal_id: 9, buyer_id, score, reasons: [], status: 'matched', sent_at, replied_at: null, updated_at: '2026-09-20' });
 const data: CampaignData = {
-  deal: { id: 9, sellerId: 1, price: 200000, updatedAt: '2026-09-01', address: '1 Main St', city: 'Dallas', zip: '75211', lat: 32.75, lng: -96.9, sqft: 1500, beds: 3, baths: 2, propertyType: 'Single Family' },
+  deal: { id: 9, sellerId: 1, price: 200000, contract: 180000, marketedPrice: 200000, updatedAt: '2026-09-01', address: '1 Main St', city: 'Dallas', zip: '75211', lat: 32.75, lng: -96.9, sqft: 1500, beds: 3, baths: 2, propertyType: 'Single Family' },
   buyers: [
     buyer({ id: 1, name: 'Chris Anderson' }),
     buyer({ id: 2, name: 'Pat Lee', phone: null }),
@@ -147,5 +148,24 @@ const tones = ['casual', 'professional', 'friendly', 'direct', 'urgent'].map((t)
 assert.equal(new Set(tones).size, 5, 'every tone reads differently');
 assert.ok(tones.every((t) => t.includes('394 Granger St') && t.includes('Marisol')));
 assert.ok(!demoIntro('casual', { ...facts, first: '' }).includes('Hey  '), 'no name: no gap');
+
+const richmond = { city: 'Richmond', state: 'TX', zip: '77469' };
+const importedAgent = { source: 'dispogenius-free-agents', markets: ['Richmond, VA'] };
+assert.equal(isRealtor(importedAgent), true);
+assert.notEqual(realtorMarketBlock(importedAgent, richmond), null);
+assert.equal(realtorInMarket({ markets: ['Richmond, TX'] }, richmond), true);
+assert.equal(realtorInMarket({ markets: ['North Richmond, TX'] }, richmond), false);
+assert.equal(realtorInMarket({ markets: ['Richmond'] }, richmond), false);
+assert.equal(realtorInMarket({ criteria: { location_prefs: [{ type: 'city', name: 'Richmond', state: 'TX', restricted: true }] } }, richmond), false);
+assert.equal(realtorInMarket({ criteria: { locations: { zips: ['77469-1234'] } } }, richmond), true);
+assert.equal(realtorMarketBlock({ markets: ['Richmond, VA'] }, richmond), null);
+
+const richmondDeal = { ...data, deal: { ...data.deal, ...richmond } };
+const richmondAgents = [
+  buyer({ id: 101, ...importedAgent }),
+  buyer({ id: 102, buyerType: 'Realtor', markets: ['Richmond, TX'] }),
+].map((agent) => buyerRow(agent, richmondDeal));
+const richmondPlan = buildPlan(richmondAgents, settings, fields, {}, richmondDeal, {}, {}, now, {}, [101]);
+assert.deepEqual(richmondPlan.recipients.map((r) => r.buyer_id), [102], 'a hand-picked Virginia realtor still cannot enter a Texas blast');
 
 console.log('dispo-campaign: all assertions passed');

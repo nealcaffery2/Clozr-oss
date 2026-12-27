@@ -4,6 +4,7 @@
 import { fieldsFor, renderMerge, type SendContext } from './sms';
 import { renderEmail } from './message-templates';
 import type { CampaignBuyer, CampaignData, PlannedMessage, PlannedRecipient } from './dispo-campaign';
+import { realtorMarketBlock } from '../supabase/functions/_shared/dispo-realtor-market';
 import { profileOf } from './dispo-campaign';
 import {
   type Frequency, bestReplyTime, chooseIntro, dispoBuyerFields, intoWindow, levelOf, noResponseLastN, probabilityToBuy,
@@ -45,7 +46,7 @@ export type Settings = {
 /** A buyer who gets the head start: a VIP, or level 4+ (has offered or closed with us). */
 export const isFirstLook = (r: Pick<BuyerRow, 'level'> & { b: Pick<CampaignBuyer, 'vip'> }) => !!r.b.vip || r.level >= 4;
 
-/** Why a buyer does not get a channel (or anything). Null = they do. A hand-picked Genius buyer is on the list because someone added them. */
+/** Why a buyer does not get a channel (or anything). Null = they do. A hand-picked buyer is on the list because someone added them. */
 export function skipWhy(b: CampaignBuyer, channel: 'sms' | 'email' | 'any', handPicked = false): string | null {
   if (b.blacklisted || isSecretBlacklisted(b.tags)) return 'blacklisted';
   if (/inactive/i.test(b.status)) return 'inactive';
@@ -143,7 +144,7 @@ export function buildPlan(
   const start = Math.max(now.getTime(), Number.isFinite(startAt) ? startAt : 0);
   // No VIP or A-list buyer who will actually be sent to (an opted-out or
   // unreachable one is skipped below): nobody goes first, so nobody waits.
-  const headStart = s.vipFirst?.on && s.vipFirst.hours > 0 && rows.some((r) => isFirstLook(r) && !why(r.b, 'any'))
+  const headStart = s.vipFirst?.on && s.vipFirst.hours > 0 && rows.some((r) => isFirstLook(r) && !realtorMarketBlock(r.b, data.deal) && !why(r.b, 'any'))
     ? s.vipFirst.hours * 3_600_000
     : 0;
   // Two lanes: VIP and A-list from the start, everyone else after the head start.
@@ -151,7 +152,7 @@ export function buildPlan(
   const skipped: { name: string; why: string }[] = [];
   const recipients: (PlannedRecipient & { row: BuyerRow })[] = [];
   rows.forEach((r, i) => {
-    const whyAny = why(r.b, 'any');
+    const whyAny = realtorMarketBlock(r.b, data.deal) ?? why(r.b, 'any');
     if (whyAny) { skipped.push({ name: r.b.name, why: whyAny }); return; }
     const canSms = !why(r.b, 'sms');
     const canEmail = !why(r.b, 'email');
@@ -229,3 +230,23 @@ export function buildPlan(
 }
 
 export const messageKey = (buyerId: number, m: Pick<PlannedMessage, 'kind' | 'channel' | 'seq'>) => `${buyerId}:${m.kind}:${m.channel}:${m.seq}`;
+
+/**
+ * The paid rows of a plan after exclusions (buildPlan already dropped the
+ * skipped buyers), plus ringless drops that ride beside the texts. Email and
+ * AI calls are not on the Telnyx bill. One line per message, so the cost is
+ * recipients times parts.
+ */
+export function campaignCostLines(
+  recipients: { messages: Pick<PlannedMessage, 'channel' | 'body' | 'media_urls'>[] }[],
+  rvmDrops = 0,
+): { channel: string; body: string; media: boolean }[] {
+  const lines: { channel: string; body: string; media: boolean }[] = [];
+  for (const r of recipients) {
+    for (const m of r.messages) {
+      if (m.channel === 'sms' || m.channel === 'rvm') lines.push({ channel: m.channel, body: m.body, media: m.media_urls.length > 0 });
+    }
+  }
+  for (let i = 0; i < rvmDrops; i++) lines.push({ channel: 'rvm', body: '', media: false });
+  return lines;
+}

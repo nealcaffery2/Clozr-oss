@@ -4,7 +4,7 @@
 // box and turns it into a few words ("lender credit $750"). A name a person
 // typed (name_auto false) is never touched.
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import {
   amendmentChanges, amendmentName, cleanPhrase, otherModifications, streetOf, tokenFields, uniqueName, type NameField,
 } from '../../../lib/contract-name.ts';

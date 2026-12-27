@@ -178,11 +178,12 @@ body {
   color: var(--thead-ink, #4b4b55);
   box-shadow: 0 1px 0 var(--glass-hi, rgba(255, 255, 255, 0.7)) inset;
 }
-.clozr-shell table tbody tr:nth-child(even):not([style*='background']):not([aria-selected='true']) > td {
+/* An email in the composer is not a data table: no zebra, no hover tint. */
+.clozr-shell table:not(.rec-email-box table) tbody tr:nth-child(even):not([style*='background']):not([aria-selected='true']) > td {
   background: var(--band);
 }
 @media (hover: hover) and (pointer: fine) {
-  .clozr-shell table tbody tr:not([style*='background']):hover > td {
+  .clozr-shell table:not(.rec-email-box table) tbody tr:not([style*='background']):hover > td {
     background: var(--mint-hover, #e9f6f0);
   }
 }

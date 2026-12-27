@@ -22,10 +22,9 @@ import { MiniMonth } from '@/app/components/calendar/MiniMonth';
 import { Avatar, Chip, INK, LINE, MINT, MUTED, SOFT, ago, ghost } from '@/app/components/calendar/ui';
 import { Chevron, CZ, darkBtn, ghostBtn, seg, segWrap } from '@/components/ds/chrome';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { Check, Plus } from '@/lib/icons';
 
 type View = 'month' | 'week' | 'day';
-
-const isMessageTask = (kind: string | null | undefined) => /^(e-?mail|sms|text)/i.test(kind ?? '');
 
 export function Calendar({ V }: { V: ClozrView }) {
   const s = useSession();
@@ -57,10 +56,10 @@ export function Calendar({ V }: { V: ClozrView }) {
   }, [view, cursor]);
 
   const loaded = useCalendar(workspaceId, range.from, range.to);
-  // Compr: an email or text task is on Alex's calendar only when a person made it by hand. Ones a plan,
-  // a blast or an automation queued send on their own and would bury the day (owner, 2026-10-18).
+  // Compr: a task is on Alex's calendar only when a person made it by hand. What a plan, a blast, an
+  // automation or the AI step queued (245 calls and to-dos on 2026-11-10) lives on Tasks, not the grid.
   const compr = V.buyerListProfile === 'compr';
-  const cal = useMemo(() => (compr ? { ...loaded, events: loaded.events.filter((e) => !(e.source === 'task' && e.auto && isMessageTask(e.kind))) } : loaded), [loaded, compr]);
+  const cal = useMemo(() => (compr ? { ...loaded, events: loaded.events.filter((e) => !(e.source === 'task' && e.auto)) } : loaded), [loaded, compr]);
   const team = useTeam(workspaceId, userId);
 
   // The connection: who is connected, when it last synced.
@@ -180,7 +179,7 @@ export function Calendar({ V }: { V: ClozrView }) {
         </div>
 
         <button type="button" className="dc10" onClick={addNow} style={{ ...darkBtn, height: 32, borderRadius: 8, padding: '0 12px', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <Plus aria-hidden size={13} />
           Create
         </button>
       </>} />
@@ -222,7 +221,7 @@ export function Calendar({ V }: { V: ClozrView }) {
                     display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
                   }}>
                     {repOn(t.user_id) ? (
-                      <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--on-dark, #fff)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+                      <Check aria-hidden size={10} color="var(--on-dark, #fff)" />
                     ) : null}
                   </span>
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>

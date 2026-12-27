@@ -6,7 +6,7 @@
 // deal, since it starts from the deal's buyers.
 
 import React, { useState } from 'react';
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink } from '@/lib/icons';
 import { useConfirm } from '@/components/ds/Confirm';
 import { type Blast, setCampaignStatus } from '@/lib/dispo-campaign';
 

@@ -31,19 +31,13 @@ export type Suggestion = {
 
 export type SmsLine = { direction: 'inbound' | 'outbound'; body: string; at: string };
 
+// Suggested updates are disconnected from Claude:
+// nothing is sent to the record-suggest function and every panel stays hidden
+// because the list comes back empty. To turn back on, restore the invoke from
+// git history and the function body it called.
 async function suggest(body: Record<string, unknown>): Promise<{ ok: true; suggestions: Suggestion[] } | { ok: false; message: string }> {
-  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const { data, error } = await supabase.functions.invoke('record-suggest', { body: { ...body, stages: SELLER_STAGE_LABELS } });
-  if (error) {
-    let message = error.message;
-    try {
-      const ctx = (error as { context?: Response }).context;
-      if (ctx) message = ((await ctx.json()) as { error?: string }).error ?? message;
-    } catch { /* keep the transport message */ }
-    return { ok: false, message };
-  }
-  const r = data as { ok?: boolean; suggestions?: Suggestion[]; error?: string };
-  return r?.ok ? { ok: true, suggestions: r.suggestions ?? [] } : { ok: false, message: r?.error ?? 'No suggestions came back.' };
+  void body;
+  return { ok: true, suggestions: [] };
 }
 
 export const suggestForCall = (workspaceId: number, sellerId: number, transcript: string, communicationId?: number) =>
@@ -234,6 +228,19 @@ export async function loadCallMedia(communicationId: number): Promise<CallMedia>
   return finish();
 }
 
+/** The /demo inbox and dialer: the sample call on the ones that say they were recorded. */
+async function demoCallMedia(id: string): Promise<CallMedia> {
+  const [{ demoCalls }, d] = await Promise.all([import('./inbox-demo'), import('./call-demo')]);
+  const recorded = !!demoCalls().find((c) => c.id === id)?.has_recording;
+  return {
+    audioUrl: recorded ? d.newDemoCallAudio() : null, transcript: null, notes: null, score: null, review: null, communicationId: null, estimated: false,
+    summary: recorded ? 'Motivated seller, wants to close within 60 days. Asked for a written offer.' : null,
+    transcriptNote: recorded ? null : 'This call was not recorded.',
+    segments: recorded ? d.DEMO_SEGMENTS : [], durationS: recorded ? d.DEMO_CALL_SECONDS : null,
+    sections: recorded ? d.DEMO_SECTIONS : null, sectionsSource: recorded ? 'ai' : null,
+  };
+}
+
 /**
  * One Talkr call by its Talkr id (the inbox and dialer lists), for the player.
  * The mirrored communications row is used when there is one, so the stored
@@ -241,6 +248,7 @@ export async function loadCallMedia(communicationId: number): Promise<CallMedia>
  * otherwise Talkr is read live.
  */
 export async function loadTalkrCallMedia(talkrCallId: string): Promise<CallMedia> {
+  if (talkrCallId.startsWith('demo-')) return demoCallMedia(talkrCallId);
   if (supabase) {
     const { data } = await supabase.from('communications').select('id')
       .eq('source', 'talkr').eq('source_id', 'call:' + talkrCallId).limit(1);

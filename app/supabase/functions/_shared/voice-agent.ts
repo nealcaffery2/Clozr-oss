@@ -21,6 +21,7 @@
 import { isDoNotEngage as isBlockedRecord } from '../../../lib/blacklist.ts';
 import type { LeadFacts } from '../../../lib/lead-memory.ts';
 import { classifyCall, type CallFlags } from './voice-agent-classify.ts';
+import { readResults, type AnalysisResults } from './voice-agent-analysis.ts';
 
 /** The last ten digits of a North American number: how sellers.phone_key / buyers.phone_key are compared (call-sync). */
 export function phoneKey(raw: string | null | undefined): string | null {
@@ -130,17 +131,40 @@ export type CallExtras = {
   rep_available: string;
   /** The rep the caller rang and did not reach, when the agent picked up for them (Talkr no-answer overflow). Empty on every other call. */
   covering_for: string;
+  /** Which call to this person this is, counting the calls we placed before it: '1' on the first. '' for an unknown caller. */
+  attempt_number: string;
+  /** The last few calls with this person, newest first, one line each (date, who called, how it ended, the summary). '' when there were none. */
+  prior_calls: string;
 };
-export const NO_EXTRAS: CallExtras = { rep_phone: '', lead_source: '', property_facts: '', mortgage_payoff_estimate: '', offer_low: '', offer_high: '', seller_asking_price: '', call_goal: '', rep_available: '', covering_for: '' };
+export const NO_EXTRAS: CallExtras = { rep_phone: '', lead_source: '', property_facts: '', mortgage_payoff_estimate: '', offer_low: '', offer_high: '', seller_asking_price: '', call_goal: '', rep_available: '', covering_for: '', attempt_number: '', prior_calls: '' };
 
 export type MemoryForCall = { brief: string; facts: Pick<LeadFacts, 'first_name' | 'preferred_name' | 'property_address' | 'last_contact_summary' | 'next_step'> } | null;
+
+export type PriorCall = { occurred_at: string; direction: string | null; status: string | null; duration_s: number | null; summary: string | null; disposition?: string | null; call_origin?: string | null };
+
+/**
+ * {{attempt_number}} and {{prior_calls}} from the record's call rows, newest
+ * first. The attempt counts the calls we placed before this one and is only
+ * given on a call we are placing. Three calls are listed, each cut short: the
+ * prompt is read on every turn.
+ */
+export function callMemory(rows: PriorCall[], direction: 'inbound' | 'outbound' | null, tz = 'America/Chicago'): { attempt_number: string; prior_calls: string } {
+  const placed = rows.filter((r) => r.direction === 'outbound').length;
+  const day = (iso: string) => { try { return new Intl.DateTimeFormat('en-US', { timeZone: tz, month: 'short', day: 'numeric' }).format(new Date(iso)); } catch { return iso.slice(0, 10); } };
+  const lines = rows.slice(0, 3).map((r) => {
+    const how = r.disposition || (r.duration_s ? 'talked' : r.status === 'no-answer' ? 'no answer' : r.status || 'no answer');
+    const who = r.direction === 'inbound' ? 'they called' : r.call_origin === 'ai_agent' ? 'we called (AI agent)' : 'we called (rep)';
+    return `${day(r.occurred_at)}: ${who}, ${String(how).toLowerCase()}${r.summary ? `. ${clean(r.summary, 220)}` : ''}`;
+  });
+  return { attempt_number: direction === 'outbound' ? String(placed + 1) : '', prior_calls: lines.join(' | ') };
+}
 
 /** Every dynamic variable the agent is configured with. The docs require all of them in every response. */
 export const DYNAMIC_VARIABLES = [
   'first_name', 'property_address', 'lead_brief', 'last_contact_summary', 'next_step', 'rep_name', 'company', 'agent_name',
   'caller_known', 'do_not_engage', 'record_kind',
   'rep_phone', 'lead_source', 'property_facts', 'mortgage_payoff_estimate', 'offer_low', 'offer_high', 'seller_asking_price',
-  'call_goal', 'rep_available', 'opening_line', 'covering_for',
+  'call_goal', 'rep_available', 'opening_line', 'covering_for', 'attempt_number', 'prior_calls',
   // For the lead_context tool, never a prompt: who a browser test is about (no caller ID there), and the proof it came from test_session.
   'record_id', 'record_token',
 ] as const;
@@ -248,7 +272,7 @@ export function buildInitiation(res: Resolution, leg: CallLeg | null, mem: Memor
   if (covering) {
     // Picked up for a rep who did not answer: say so first, then who this is.
     const hello = known && first ? `Hey ${first}, ` : 'Thanks for calling, ';
-    first_message = `${hello}${covering} is on another call right now, ${intro(p)}. I can help, or take a message for ${covering}.${known && first ? '' : ' Who am I speaking with?'}`;
+    first_message = `${hello}${covering} can't get to the phone right now, ${intro(p)}. I can help, or take a message for ${covering}.${known && first ? '' : ' Who am I speaking with?'}`;
   } else if (res.status === 'blocked') {
     first_message = outbound ? `Hi, ${intro(p)}. Sorry, I think I have the wrong number.` : `Thanks for calling ${p.company}. How can I help you today?`;
   } else if (known && first) {
@@ -324,6 +348,8 @@ export type PostCall = {
   flags: CallFlags;
   /** A console test (isTestCall): stored for review, never filed on a record. */
   test: boolean;
+  /** The agent's post-call fields as ElevenLabs filled them (analysis.data_collection_results); {} when it has none. */
+  analysis: AnalysisResults;
 };
 
 /**
@@ -367,6 +393,7 @@ export function parsePostCall(event: unknown): PostCall | null {
     status: durationS === 0 || !text ? 'no-answer' : 'completed',
     flags: classifyCall(d.transcript, meta.termination_reason),
     test: isTestCall(dyn.call_goal),
+    analysis: readResults(analysis),
   };
 }
 

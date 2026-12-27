@@ -63,8 +63,8 @@ export async function searchDialable(workspaceId: number, q: string, opts: { tal
         ).then((xs) => xs.filter((x) => !bad(x)))
       : Promise.resolve([]),
     tail
-      ? rows<{ buyer_id: number; phone: string; kind: string | null; is_dnc: boolean | null }>(
-          sb.from('buyer_phones').select('buyer_id, phone, kind, is_dnc').eq('workspace_id', workspaceId).ilike('phone', tail).limit(15),
+      ? rows<{ buyer_id: number; phone: string; kind: string | null; is_dnc: boolean | null; is_wrong: boolean | null }>(
+          sb.from('buyer_phones').select('buyer_id, phone, kind, is_dnc, is_wrong').eq('workspace_id', workspaceId).ilike('phone', tail).limit(15),
         ).then((xs) => xs.filter((x) => !bad(x)))
       : Promise.resolve([]),
     opts.talkr
@@ -89,11 +89,11 @@ export async function searchDialable(workspaceId: number, q: string, opts: { tal
   // Sellers and buyers: every number on file, not only the main one. Never a
   // do-not-call or wrong number (the queue's own rule, isBadNumber), the main
   // one included when a phone row marks it; a seller's wrong number is
-  // is_wrong, a buyer's is kind 'wrong', and buyer_phones has no is_wrong.
+  // is_wrong on either table (buyer_phones since migration 475), kind 'wrong' from before.
   const extras = async (table: 'seller_phones' | 'buyer_phones', key: 'seller_id' | 'buyer_id', ids: number[]): Promise<Extra[]> =>
     ids.length
       ? (await rows<Record<string, unknown>>(
-          sb.from(table).select(`id, ${key}, phone, kind, is_dnc${table === 'seller_phones' ? ', is_wrong' : ''}`).eq('workspace_id', workspaceId).in(key, ids).limit(60),
+          sb.from(table).select(`id, ${key}, phone, kind, is_dnc, is_wrong`).eq('workspace_id', workspaceId).in(key, ids).limit(60),
         ))
           .map((r) => ({ id: Number(r.id), owner: Number(r[key]), phone: String(r.phone), kind: (r.kind as string | null) ?? null, bad: bad(r) }))
       : [];

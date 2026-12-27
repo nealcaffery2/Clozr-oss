@@ -5,7 +5,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { CalendarDays } from 'lucide-react';
+import { CalendarDays } from '@/lib/icons';
 import { parseDay } from '@/supabase/functions/_shared/pdf-fields';
 
 const shown = (v: string) => { const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/); return m ? `${m[2]}/${m[3]}/${m[1]}` : v; };

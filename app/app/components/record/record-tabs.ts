@@ -92,7 +92,7 @@ export function stepTab(keys: readonly RecordTabKey[], current: RecordTabKey, ke
 }
 
 /** Timeline row types that are a change to the record rather than a conversation. */
-export const HISTORY_TYPES: ReadonlySet<string> = new Set(['stage', 'offer', 'lead', 'compr', 'contract']);
+export const HISTORY_TYPES: ReadonlySet<string> = new Set(['stage', 'offer', 'instant_offer', 'lead', 'compr', 'contract']);
 
 /** A timeline row an automation wrote: a plan's task step, or an AI agent's run or message. */
 export function isAutomationRow(t: { type: string; agent?: unknown }): boolean {

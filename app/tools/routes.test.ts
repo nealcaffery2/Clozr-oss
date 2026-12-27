@@ -26,7 +26,7 @@ const TOP: [Route['screen'], string][] = [
   ['liveLists', '/app/database'], ['inbox', '/app/inbox'], ['dialer', '/app/dialer'], ['tasks', '/app/tasks'],
   ['calendar', '/app/calendar'], ['plans', '/app/plans'], ['automations', '/app/automations'], ['deals', '/app/deals'],
   ['contracts', '/app/contracts'], ['dispo', '/app/dispo'], ['buyers', '/app/buyers'],
-  ['campaigns', '/app/campaigns'], ['dealMachine', '/app/deal-machine'], ['reporting', '/app/reporting'],
+  ['campaigns', '/app/campaigns'], ['reporting', '/app/reporting'],
   ['leaderboard', '/app/leaderboard'], ['coaching', '/app/coaching'], ['settings', '/app/settings'],
   ['account', '/app/settings/you/account'],
 ];

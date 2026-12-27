@@ -3,6 +3,7 @@
 'use client';
 
 import { ContractsButton } from '@/components/ContractsHub';
+import { ShareInventoryButton } from '@/components/ShareInventoryButton';
 import React from 'react';
 import { keepInView } from '@/components/ds/keepInView';
 import { Empty, EmptyRow } from '@/components/ds/Empty';
@@ -11,6 +12,7 @@ import type { ClozrView } from '@/app/clozr/view';
 import { Mark } from '@/components/ds/mark';
 import { OptionTimers } from '@/components/OptionTimers';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { Check } from '@/lib/icons';
 
 /** One label-over-value cell in the phone card's fact grid. */
 function DispoFact({ label, value, strong }: { label: string; value: React.ReactNode; strong?: boolean }) {
@@ -19,7 +21,7 @@ function DispoFact({ label, value, strong }: { label: string; value: React.React
       <span style={{ display: 'block', fontSize: '11px', fontWeight: 600, color: 'var(--meta, #71717a)' }}>
         {label}
       </span>
-      <span style={{ display: 'block', fontSize: '12.5px', fontWeight: strong ? 600 : 500, color: 'var(--ink-2, #27272a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span style={{ display: 'block', fontSize: '12.5px', fontWeight: strong ? 600 : 500, color: 'var(--ink-2, #27272a)', overflowWrap: 'break-word' }}>
         {value || '—'}
       </span>
     </span>
@@ -72,6 +74,7 @@ export function Dispo({ V }: { V: ClozrView }) {
       <div style={{flex: "1", minWidth: "0", display: "flex", flexDirection: "column"}}>
         <ScreenHeader title={V.dispoFilter} meta={V.dispoSubtitle} actions={<>
           <ContractsButton V={V} />
+          <ShareInventoryButton toast={V.showToast} />
                     {(V.dispoMenus || []).map((f, f__i) => (
             <React.Fragment key={f__i}>
             <div style={{position: "relative"}}>
@@ -90,7 +93,7 @@ export function Dispo({ V }: { V: ClozrView }) {
                       {(o.on) ? (
                         <>
                         <span style={{display: "inline-flex"}}>
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flex: "none", marginTop: "0"}}><path d="M20 6 9 17l-5-5" /></svg>
+                          <Check aria-hidden size={12} style={{flex: "none", marginTop: "0"}} />
                         </span>
                         </>
                       ) : null}

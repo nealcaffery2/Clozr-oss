@@ -41,6 +41,7 @@ import type { Candidate, MemoryForCall } from './voice-agent.ts';
 import { EXPRESSIVE_TTS_MODEL, TOOL_AVAILABLE, toolOn, type AgentSettings, type Destination, type Thinking, type TtsModel } from './voice-agent-settings.ts';
 import { WRITE_TOOLS, writeToolBody, type WriteTool } from './voice-agent-tools.ts';
 import { assemblePrompt, transferTriggers, ROLE_LABEL, type TemplateRegistry } from './voice-agent-prompt.ts';
+import { dataCollectionBody } from './voice-agent-analysis.ts';
 
 // ---- Tuning defaults, model fallback ------------------------------------------------
 
@@ -93,7 +94,7 @@ export const DYNAMIC_VARIABLE_PLACEHOLDERS: Record<string, string | boolean> = {
   next_step: '', rep_name: 'Alex', company: 'Acme Homes', agent_name: 'Riley', caller_known: false, do_not_engage: false, record_kind: 'seller',
   rep_phone: '+15125550100', lead_source: 'form', property_facts: '3 bed, 2 bath, about 1,450 sqft', mortgage_payoff_estimate: '$120,000',
   offer_low: '$150,000', offer_high: '$170,000', seller_asking_price: '$180,000', call_goal: '', rep_available: 'yes', opening_line: '', covering_for: '',
-  record_id: '', record_token: '',
+  record_id: '', record_token: '', attempt_number: '2', prior_calls: '',
 };
 
 // ---- URLs and secrets -----------------------------------------------------------
@@ -122,6 +123,8 @@ export type Wiring = {
   writeToolIds?: Partial<Record<WriteTool, string>>;
   /** First names of the workspace's team, so speech recognition hears "Is Casey there?" right. */
   teamNames?: string[];
+  /** The agent's compiled flow (voice-agent-flow compileFlow). Undefined sends no workflow and leaves the agent's as it is. */
+  workflow?: unknown;
 };
 
 /** The write tools that are built, in a fixed order. Read at call time, so flipping TOOL_AVAILABLE takes effect. */
@@ -186,7 +189,9 @@ export function transferTool(s: AgentSettings): { tool: Record<string, unknown> 
 
 function voicemailTool(s: AgentSettings): Record<string, unknown> | null {
   const v = s.call_handling.voicemail;
-  if (!v.detect) return null;
+  // The tool can only hang up or play a fixed message. An AI-written message is the agent's own turn
+  // (voice-agent-prompt voicemailBlock), so the tool is left off and the agent ends the call itself.
+  if (!v.detect || v.action === 'ai_message') return null;
   return {
     type: 'system', name: 'voicemail_detection',
     params: { system_tool_type: 'voicemail_detection', ...(v.action === 'leave_message' && v.message_template.trim() ? { voicemail_message: v.message_template } : {}) },
@@ -237,6 +242,8 @@ function ttsTuning(s: AgentSettings) {
  */
 export const SESSION_OVERRIDES = {
   agent: { first_message: true, prompt: { prompt: true, llm: true } },
+  // Test chat: a console test may run as text only, with no audio (and no audio minutes).
+  conversation: { text_only: true },
   tts: { voice_id: true, stability: true, speed: true, similarity_boost: true },
 };
 
@@ -324,7 +331,8 @@ export function agentBody(s: AgentSettings, templates: TemplateRegistry, w: Wiri
       agent: {
         first_message: DEFAULT_FIRST_MESSAGE,
         language: s.identity.languages[0],
-        dynamic_variables: { dynamic_variable_placeholders: DYNAMIC_VARIABLE_PLACEHOLDERS },
+        // The agent's own variables ride beside the built-in ones, with their test value as the placeholder.
+        dynamic_variables: { dynamic_variable_placeholders: { ...DYNAMIC_VARIABLE_PLACEHOLDERS, ...Object.fromEntries(s.variables.map((v) => [v.name, v.test])) } },
         prompt: {
           prompt: assemblePrompt(s, templates),
           llm: s.voice.llm,
@@ -365,7 +373,11 @@ export function agentBody(s: AgentSettings, templates: TemplateRegistry, w: Wiri
         },
       },
     },
+    // The flow, when the agent has one: nodes add to the prompt above, they do not replace it.
+    ...(w.workflow ? { workflow: w.workflow } : {}),
     platform_settings: {
+      // Post-call analysis: ElevenLabs fills these after every call and /post-call reads them.
+      data_collection: dataCollectionBody(s.analysis.fields),
       overrides: {
         enable_conversation_initiation_client_data_from_webhook: true,
         conversation_config_override: SESSION_OVERRIDES,
@@ -527,7 +539,7 @@ export type ConnectResult = {
  * and the rest still run, so one bad call leaves as much working as possible.
  * The tool and the webhook are one per workspace and shared by its agents.
  */
-export async function runConnect(cfg: ElConfig, input: ConnectState, s: AgentSettings, templates: TemplateRegistry, urls: WebhookUrls, teamNames: string[] = []): Promise<ConnectResult> {
+export async function runConnect(cfg: ElConfig, input: ConnectState, s: AgentSettings, templates: TemplateRegistry, urls: WebhookUrls, teamNames: string[] = [], workflow?: unknown): Promise<ConnectResult> {
   const state: ConnectState = { ...input };
   const errors: ConnectResult['errors'] = [];
   const scrub = [cfg.apiKey, state.personalize_secret, state.tool_secret, state.webhook_secret];
@@ -604,7 +616,7 @@ export async function runConnect(cfg: ElConfig, input: ConnectState, s: AgentSet
   try {
     const wiring: Wiring = {
       toolId: toolOk ? state.tool_id : null, webhookId: webhookOk ? state.webhook_id : null, personalizeUrl: urls.personalize, personalizeSecret: state.personalize_secret,
-      writeToolIds: writeIds, teamNames,
+      writeToolIds: writeIds, teamNames, workflow,
     };
     const write = async (cur: AgentSettings) => {
       const built = agentBody(cur, templates, wiring);

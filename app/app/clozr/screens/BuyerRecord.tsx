@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { DealTeam } from '@/components/DealTeam';
 import { BuyerDesk } from '@/app/components/buyer/BuyerDesk';
+import { SubmissionsPanel } from '@/app/components/record/SubmissionsPanel';
 import { buyerStatusTone } from '@/lib/people-colors';
 import { TypeChip } from '@/components/TypeChip';
 import { buyersNavAction, isArchiveChord, isTypingTarget, recordNavBlocked } from '@/lib/people-keys';
@@ -32,7 +33,7 @@ import { isProtectedBuyer } from '@/lib/ai-agent-client';
 import { Button } from '@/components/ds/Button';
 import { SectionLabel } from '@/components/ds/Text';
 import { textTone } from '@/lib/text-tone';
-import { MessageSquare, Phone } from 'lucide-react';
+import { MessageSquare, Phone } from '@/lib/icons';
 import { BuyerContact } from '@/app/components/buyer/BuyerContact';
 import { useRailPrefs } from '@/app/components/record/useRailPrefs';
 import { RailSplit } from '@/app/components/record/RailSplit';
@@ -42,6 +43,7 @@ import { ComprAccountCard } from '@/app/components/buyer/ComprStubs';
 import { PaymentLinkDialog } from '@/app/components/buyer/ComprStubs';
 import { TRIAL_DEFAULT_DAYS } from '@/lib/compr-payment-link';
 import '@/app/components/record/record.css';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Star } from '@/lib/icons';
 
 const FEED_CHIPS = [['All', 'All'], ['Calls', 'call'], ['Texts', 'sms'], ['Email', 'mail'], ['Notes', 'note']] as const;
 const chanIs = (chan: string, key: string) => key === 'All' || chan.toLowerCase().includes(key) || (key === 'sms' && chan.toLowerCase().includes('text'));
@@ -140,6 +142,7 @@ export function BuyerRecord({ V }: { V: ClozrView }) {
         });
         const sends = V.sendDealOptions || [];
         const items = [
+          { key: 'copyRecordLink', label: 'Copy record link', group: 'Contact', run: V.copyRecordLink },
           { key: 'email', label: 'Email', group: 'Reach', run: () => reachBuyer('email') },
           { key: 'meet', label: 'Send a meeting invite', group: 'Reach', run: meet },
           ...(V.can.dealSheet && !compr ? [{ key: 'dealSheet', label: 'Deal sheet', group: 'Deal', run: V.openBuyerDealSheet }] : []),
@@ -203,15 +206,16 @@ export function BuyerRecord({ V }: { V: ClozrView }) {
           })}>
           Meeting
         </Button>
-        {buyerId != null && V.liveIds?.workspaceId && !compr ? (
+        {buyerId != null && V.liveIds?.workspaceId ? (
           <MoreMenu items={[
-            ...(V.liveIds.canWrite ? [{ key: 'newContract', label: 'New contract', group: 'Contracts', note: 'pick a template', run: () => setPickingContract(true) }] : []),
-            { key: 'contracts', label: 'Contracts', group: 'Contracts', note: 'sent and signed', run: () => setContractsPop(null) },
+            { key: 'copyRecordLink', label: 'Copy record link', group: 'Contact', run: V.copyRecordLink },
+            ...(!compr && V.liveIds.canWrite ? [{ key: 'newContract', label: 'New contract', group: 'Contracts', note: 'pick a template', run: () => setPickingContract(true) }] : []),
+            ...(!compr ? [{ key: 'contracts', label: 'Contracts', group: 'Contracts', note: 'sent and signed', run: () => setContractsPop(null) }] : []),
           ]} />
         ) : null}
         {compr ? null : <div style={{position: "relative", flex: "none"}}>
           <Button kind="primary" aria-haspopup="menu" aria-expanded={dealMenu} onClick={() => ((V.sendDealOptions || []).length ? setDealMenu(!dealMenu) : V.showToast('No active inventory to send. Put a deal under contract first.'))}
-            iconRight={<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>}>
+            iconRight={<ChevronDown aria-hidden size={14} />}>
             Send a deal
           </Button>
           {dealMenu ? (
@@ -255,9 +259,7 @@ export function BuyerRecord({ V }: { V: ClozrView }) {
             {compr ? null : <span style={{display: "inline-flex", gap: "2px"}}>
               {(V.stars || []).map((st, st__i) => (
                 <React.Fragment key={st__i}>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill={st.color} stroke={st.color} strokeWidth="1.5" strokeLinejoin="round">
-                  <path d="m12 3 2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 21l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8L12 3z" />
-                </svg>
+                <Star aria-hidden size={14} color={st.color} />
                 </React.Fragment>
               ))}
             </span>}
@@ -409,6 +411,8 @@ export function BuyerRecord({ V }: { V: ClozrView }) {
                     empty={chip === 'All' ? 'Nothing here yet. Calls, texts, emails and notes on this buyer show up as they happen.' : `No ${chip.toLowerCase()} on this buyer yet.`} />
                 </div>
               </>
+            ) : V.buyerTab === 'Submissions' ? (
+              <SubmissionsPanel workspaceId={V.liveIds?.workspaceId ?? null} buyerId={buyerId} />
             ) : <BuyerDesk V={V} />}
           </div>
         </div>
@@ -441,7 +445,7 @@ export function BuyerRecord({ V }: { V: ClozrView }) {
                 <React.Fragment key={s__i}>
                 <div style={{fontSize: "12.5px", color: "var(--ink-2, #27272a)", display: "flex", gap: "7px", marginTop: "4px"}}>
                   <span style={{color: "var(--tx-mint, #0a8560)", display: "inline-flex"}}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flex: "none", marginTop: "3px"}}><path d="M20 6 9 17l-5-5" /></svg>
+                    <Check aria-hidden size={12} style={{flex: "none", marginTop: "3px"}} />
                   </span>
                   {s.t}
                 </div>
@@ -532,11 +536,7 @@ function RailToggle({ side, open, onToggle }: { side: 'left' | 'right'; open: bo
   const label = side === 'left' ? (open ? 'Collapse left column' : 'Expand left column') : (open ? 'Collapse right column' : 'Expand right column');
   return (
     <button type="button" className={`rec-rail-toggle rec-rail-toggle-${side} rec-press`} data-testid={`buyer-rail-toggle-${side}`} aria-label={label} title={label} onClick={onToggle}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-        {side === 'left'
-          ? (open ? <path d="M15 18 9 12l6-6" /> : <path d="m9 18 6-6-6-6" />)
-          : (open ? <path d="m9 18 6-6-6-6" /> : <path d="M15 18 9 12l6-6" />)}
-      </svg>
+      {(side === 'left') === open ? <ChevronLeft size={14} aria-hidden /> : <ChevronRight size={14} aria-hidden />}
     </button>
   );
 }

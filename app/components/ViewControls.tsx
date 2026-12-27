@@ -7,6 +7,7 @@ import React, { useState } from 'react';
 import { keepInView } from '@/components/ds/keepInView';
 import { Chevron, CZ, MenuCheck, menuInfo, menuPanel, primaryBtn, ghostBtn, SHADOW } from '@/components/ds/chrome';
 import type { SavedViews } from '@/lib/saved-views';
+import { Check, Columns3, Eye, ListFilter } from '@/lib/icons';
 
 const TRIGGER: React.CSSProperties = {
   height: '32px', padding: '0 10px', borderRadius: '10px', border: 0,
@@ -23,7 +24,7 @@ const SMALL: React.CSSProperties = {
  * right now; `dirty` says it differs from the open view, which is when
  * "Update" is offered.
  */
-export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'right', pill }: {
+export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'right', pill, hideList }: {
   sv: SavedViews<C>;
   current: C;
   dirty: boolean;
@@ -33,6 +34,9 @@ export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'rig
   align?: 'left' | 'right';
   /** Phone strip styling — soft tray chip instead of a hairline rectangle. */
   pill?: boolean;
+  /** Views unifier (PR V-A): the rail already lists the views, so this menu is
+   * just save/update/delete of the current look. Drops the duplicate picker. */
+  hideList?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState(false);
@@ -86,9 +90,7 @@ export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'rig
           ...tray,
           ...(a && !pill ? { background: CZ.mintSoft, color: CZ.mint, fontWeight: 600, boxShadow: '0 0 0 1px rgba(10,133,96,.28), 0 1px 2px -1px rgba(10,133,96,.12)' } : null),
         }}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" /><circle cx="12" cy="12" r="3" />
-        </svg>
+        <Eye aria-hidden size={13} />
         <span style={{ maxWidth: '150px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{label}</span>
         {dirty && a ? <span title="Changed since this view was saved" style={{ width: '6px', height: '6px', borderRadius: '999px', background: '#d97706' }} /> : null}
         <Chevron size={11} color={a ? CZ.mint : CZ.faint} dir={open ? 'up' : 'down'} />
@@ -97,7 +99,8 @@ export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'rig
         <>
           <div onClick={close} style={{ position: 'fixed', inset: 0, zIndex: 44 }} />
           <div ref={keepInView} role="menu" aria-label="Saved views" className={`cz-menu cz-menu--${align}`} style={{ ...menuPanel, [align]: 0, width: '280px' }}>
-            <div className="cz-menu-head">Views</div>
+            <div className="cz-menu-head">{hideList ? 'This view' : 'Views'}</div>
+            {hideList ? null : (
             <div style={{ maxHeight: 'min(300px, 44vh)', overflow: 'auto', padding: '0 0 2px' }}>
               {[{ id: null as string | null, name: 'Default view', shared: false, mine: true }, ...sv.views].map((v) => {
                 const on = (a?.id ?? null) === v.id;
@@ -110,6 +113,7 @@ export function ViewMenu<C>({ sv, current, dirty, onApply, onToast, align = 'rig
                 );
               })}
             </div>
+            )}
             <div className="cz-menu-sep" />
             <div style={{ padding: '4px 4px 2px', display: 'grid', gap: '8px' }}>
               {naming ? (
@@ -185,7 +189,7 @@ export function ColumnPicker({ all, value, onChange, defaults, title = 'Fields i
       <button type="button" aria-label={(on ? 'Hide ' : 'Show ') + c.label} disabled={c.locked}
         onClick={() => onChange(on ? shown.filter((k) => k !== c.key) : reorder ? [...shown, c.key] : all.map((x) => x.key).filter((k) => k === c.key || shown.includes(k)))}
         style={{ width: '18px', height: '18px', padding: 0, borderRadius: '5px', display: 'grid', placeItems: 'center', background: on ? (c.locked ? 'var(--subtle, #a1a1aa)' : CZ.mint) : 'var(--surface, #fff)', border: 0, boxShadow: on ? 'none' : SHADOW.ring, cursor: c.locked ? 'default' : 'pointer' }}>
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--surface, #fff)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+        <Check aria-hidden size={10} color="var(--surface, #fff)" />
       </button>
       <span style={{ fontSize: '12.5px', color: c.locked ? CZ.faint : on ? CZ.ink : CZ.muted, fontWeight: on ? 500 : 400 }}>{c.label}</span>
       {reorder && on && !c.locked ? (
@@ -199,9 +203,7 @@ export function ColumnPicker({ all, value, onChange, defaults, title = 'Fields i
   return (
     <div style={{ position: 'relative', flex: 'none' }}>
       <button type="button" className={`dc9 cz-menu-trigger${open ? ' is-on' : ''}`} aria-expanded={open} aria-haspopup="menu" onClick={() => setOpen(!open)} style={TRIGGER}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" /><line x1="15" y1="3" x2="15" y2="21" />
-        </svg>
+        <Columns3 aria-hidden size={13} />
         {label}
         <span style={{ fontSize: '11px', color: CZ.faint, fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}>{shown.length}/{all.length}</span>
         <Chevron size={11} dir={open ? 'up' : 'down'} />
@@ -259,9 +261,7 @@ export function SortMenu({ options, value, resetId, onChange, pill }: {
           ...tray,
           ...(dirty && !pill ? { background: CZ.mintSoft, color: CZ.mint, fontWeight: 600, boxShadow: '0 0 0 1px rgba(10,133,96,.28), 0 1px 2px -1px rgba(10,133,96,.12)' } : null),
         }}>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 6h18" /><path d="M6 12h12" /><path d="M10 18h4" />
-        </svg>
+        <ListFilter aria-hidden size={13} />
         <span style={{ maxWidth: '160px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{dirty ? label : 'Sort'}</span>
         <Chevron size={11} color={dirty ? CZ.mint : CZ.faint} dir={open ? 'up' : 'down'} />
       </button>

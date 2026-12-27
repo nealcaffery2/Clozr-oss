@@ -1,0 +1,4 @@
+# LF on every checkout, Windows included: the tools/*.test.ts guards and the
+# agent-guide generator match "\n", and a CRLF checkout failed four of them.
+* text=auto eol=lf
+*.cmd text eol=crlf

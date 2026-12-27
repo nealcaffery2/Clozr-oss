@@ -81,7 +81,7 @@ const READ_FUNCTIONS: Record<string, true | ((b: Record<string, unknown>) => boo
   contracts: (b) => ['render', 'links', 'pdf', 'fields'].includes(String(b.action)),
   pandadoc: (b) => ['templates', 'template', 'preview', 'pdf'].includes(String(b.action)),
   // Estimates and portfolios spend credits and log them; the address lookup does not.
-  'genius-discover': (b) => b.action === 'autocomplete',
+  'property-search': (b) => b.action === 'autocomplete',
   offers: (b) => b.action === 'price',
   'podio-import': (b) => ['status', 'test', 'inspect'].includes(String(b.action)),
   'jotform-import': (b) => b.action === 'forms',

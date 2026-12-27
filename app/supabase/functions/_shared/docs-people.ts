@@ -3,6 +3,8 @@
 // No I/O: tools/docs-people.test.ts covers it; esign, contracts, docs-remind
 // and the app's recipient picker use it.
 
+import { type MailBrand, smsText } from './branding.ts';
+
 export type Delivery = 'email' | 'sms' | 'both';
 
 /** Anything else (null, a typo) is email, which is what every recipient had before. */
@@ -56,17 +58,15 @@ const first = (name: string | null | undefined) => (name ?? '').trim().split(/\s
  * link allows it, and nothing a carrier would read as marketing.
  *   "Acme Homes: Karen, please review and sign Purchase Agreement: https://…"
  */
-export function signingText(p: { company: string | null | undefined; name?: string | null; doc: string; url: string; reminder?: boolean; approve?: boolean }): string {
-  const who = first(p.name);
-  const co = (p.company ?? '').trim() || 'CLOZR';
-  const verb = p.approve ? 'review and approve' : 'review and sign';
-  const lead = p.reminder ? `Reminder${who ? `, ${who}` : ''}: please` : `${who ? `${who}, please` : 'Please'}`;
-  return `${co}: ${lead} ${verb} ${short(p.doc.trim() || 'your document', 60)}: ${p.url}`;
+export function signingText(p: { company: string | null | undefined; name?: string | null; doc: string; url: string; reminder?: boolean; approve?: boolean; brand?: MailBrand | null }): string {
+  return smsText(p.brand, p.approve ? 'approval' : p.reminder ? 'reminder' : 'request', {
+    company: (p.company ?? '').trim() || 'CLOZR', first_name: first(p.name), document: short(p.doc.trim() || 'your document', 60), link: p.url,
+  });
 }
 
 /** The access code by text. */
-export const codeText = (company: string | null | undefined, doc: string, code: string) =>
-  `${(company ?? '').trim() || 'CLOZR'}: your code to open ${short(doc.trim() || 'the document', 50)} is ${code}. It expires in 10 minutes.`;
+export const codeText = (company: string | null | undefined, doc: string, code: string, brand?: MailBrand | null) =>
+  smsText(brand, 'code', { company: (company ?? '').trim() || 'CLOZR', document: short(doc.trim() || 'the document', 50), code });
 
 /**
  * Which side of the deal a template role is on, for "save as a new Person or

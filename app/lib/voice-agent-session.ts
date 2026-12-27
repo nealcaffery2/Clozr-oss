@@ -162,6 +162,55 @@ async function connect(session: TestSession, ev: CallEvents): Promise<CallHandle
   };
 }
 
+export type ChatHandle = { send: (text: string) => void; end: () => Promise<void>; conversationId: () => string | null };
+
+/**
+ * A test as text: the same agent, prompt and tools with no microphone and no
+ * audio. The session asks ElevenLabs for text only, which the agent allows once
+ * it has been published with the text_only override (SESSION_OVERRIDES).
+ */
+export async function startTextChat(session: TestSession, ev: CallEvents): Promise<ChatHandle> {
+  ev.onStatus('connecting');
+  const { Conversation } = await import('@elevenlabs/client');
+  let ended = false;
+  const finish = () => { if (!ended) { ended = true; ev.onStatus('ended'); } };
+  const convo = await Conversation.startSession({
+    signedUrl: session.signed_url,
+    textOnly: true,
+    dynamicVariables: session.dynamic_variables,
+    overrides: { ...sessionOverrides(session), conversation: { textOnly: true } },
+    onConnect: () => ev.onStatus('connected'),
+    onDisconnect: (d) => {
+      if (d.reason === 'error') ev.onError(`ElevenLabs ended the chat: ${d.closeReason || d.message || 'no reason given'}.`);
+      else if (d.reason === 'agent' && d.closeReason && d.closeCode !== 1000) ev.onError(`ElevenLabs ended the chat: ${d.closeReason}.`);
+      finish();
+    },
+    onError: (message) => ev.onError(typeof message === 'string' && message ? message : 'The chat hit an error.'),
+    onMessage: ({ role, message }) => { if (role !== 'user') ev.onLine('agent', message); },
+    onAgentToolRequest: (t) => ev.onTool(t.tool_name, 'start'),
+    onAgentToolResponse: (t) => ev.onTool(t.tool_name, t.is_error ? 'error' : 'done'),
+  });
+  return {
+    send: (text) => convo.sendUserMessage(text),
+    end: async () => { try { await convo.endSession(); } finally { finish(); } },
+    conversationId: () => { try { return convo.getId() || null; } catch { return null; } },
+  };
+}
+
+/** /demo: a chat that answers from a short script, so the screen can be tried with no agent behind it. */
+export function startDemoChat(session: TestSession, ev: CallEvents): ChatHandle {
+  const replies = ['Got it. Is this about a house you own?', 'Thanks. What has you thinking about selling?', 'That makes sense. When would you want to have it done?', 'Okay. I can get you on a call with someone from our team. Does tomorrow morning work?'];
+  let i = 0; let alive = true;
+  const timers: ReturnType<typeof setTimeout>[] = [];
+  ev.onStatus('connecting');
+  timers.push(setTimeout(() => { if (!alive) return; ev.onStatus('connected'); ev.onLine('agent', session.first_message || 'Hi, who am I speaking with?'); }, 500));
+  return {
+    send: () => { timers.push(setTimeout(() => { if (alive) ev.onLine('agent', replies[Math.min(i++, replies.length - 1)]!); }, 700)); },
+    end: async () => { alive = false; timers.forEach(clearTimeout); ev.onStatus('ended'); },
+    conversationId: () => 'conv_demo_chat01',
+  };
+}
+
 /** /demo: the same events on a timer. No microphone, no network, no model. */
 export function startDemoCall(session: TestSession, ev: CallEvents): CallHandle {
   const timers: ReturnType<typeof setTimeout>[] = [];

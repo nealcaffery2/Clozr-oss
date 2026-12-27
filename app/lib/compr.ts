@@ -22,9 +22,12 @@ const DEFAULT_REPORT_BODY: Record<ReportAudience, string> = {
  * shares the deal's saved Compr report, or underwrites the property first
  * when there is none (that run is billed like any other).
  */
-export async function comprReportLink(workspaceId: number, sellerId: number, audience: ReportAudience): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
+export async function comprReportLink(workspaceId: number, sellerId: number, audience: ReportAudience, opts?: { dealId?: number | null; existingOnly?: boolean }): Promise<{ ok: true; url: string } | { ok: false; message: string }> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const { data, error } = await supabase.functions.invoke('compr-underwrite', { body: { workspace_id: workspaceId, seller_id: sellerId, action: 'share', audience } });
+  const { data, error } = await supabase.functions.invoke('compr-underwrite', { body: {
+    workspace_id: workspaceId, seller_id: sellerId, action: 'share', audience,
+    deal_id: opts?.dealId ?? undefined, existing_only: opts?.existingOnly ?? undefined,
+  } });
   if (error) {
     let message = error.message;
     try {

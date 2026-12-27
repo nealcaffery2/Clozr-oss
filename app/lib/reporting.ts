@@ -36,7 +36,8 @@ export type ReportRaw = {
    */
   partial?: 'loading' | 'failed';
   offers: { id: number; deal_id: number | null; seller_id: number | null; buyer_id: number | null; direction: string; amount: number | null; status: string; sent_at: string; responded_at: string | null; created_by: string | null }[];
-  contracts: { id: number; deal_id: number | null; kind: string; status: string; provider: string | null; sent_at: string | null; viewed_at: string | null; completed_at: string | null; created_at: string }[];
+  /** name and created_by: only the floor board reads them, for signed contracts with no deal (loadFloorBoard). */
+  contracts: { id: number; deal_id: number | null; kind: string; status: string; provider: string | null; sent_at: string | null; viewed_at: string | null; completed_at: string | null; created_at: string; name?: string | null; created_by?: string | null }[];
   matches: { deal_id: number; buyer_id: number; status: string; sent_at: string | null; viewed_at: string | null; replied_at: string | null }[];
   buyers: { id: number; name: string; vip: boolean; created_at: string; last_activity_at: string | null; blacklisted_at: string | null; created_by?: string | null }[];
   transactions: { deal_id: number | null; close_date: string | null; status: string; title_company: string | null }[];
@@ -600,11 +601,9 @@ function tabBlocks(tab: string, rangeLabel: string, raw: ReportRaw, opts: Report
       const counts: Record<string, string> = {
         talkr: `${n(comms.filter(isCall).length, 'call')} · ${n(comms.filter((c) => c.channel === 'sms').length, 'text')}`,
         gmail: n(comms.filter((c) => c.channel === 'email').length, 'email'),
-        dealmachine: n(leadsFrom(/deal\s*machine/i), 'row') + ' imported',
         podio: n(leadsFrom(/podio/i), 'row') + ' imported',
         compr: raw.partial === 'loading' ? 'loading…' : raw.partial === 'failed' ? 'not loaded' : n(underwritten, 'deal') + ' underwritten',
         clozr: `${n(newLeads.length, 'lead')} · ${n(raw.deals.filter((d) => cur(d.created_at)).length, 'deal')}`,
-        buyr: n(raw.matches.filter((m) => cur(m.sent_at)).length, 'deal send'),
         esign: n(raw.contracts.filter((c) => cur(c.sent_at)).length, 'contract') + ' sent',
         ads: 'no spend on file',
         reports: `${REPORT_TABS.length} tabs`,

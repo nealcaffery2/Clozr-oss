@@ -1,4 +1,4 @@
-// The small pieces every Genius Mode panel shares: the palette, the money and
+// The small pieces the buyer panels share: the palette, the money and
 // date formatters, the score and %-of-ARV rings, pills, badges, buttons, icons
 // and the modal. The rules they follow are written down in app/DESIGN.md:
 // sentence-case labels (no tracked-out capitals), one purple primary per view,
@@ -8,6 +8,7 @@
 
 import React from 'react';
 import { heat } from '@/lib/heat';
+import { BarChart3, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Download, Layers, List, Mail, Map as MapGlyph, MessageSquare, Phone, Plus, Search, SlidersHorizontal, Sparkles, User, X, type AppIcon } from '@/lib/icons';
 
 export const INK = 'var(--ink, #18181b)';
 export const MUTED = 'var(--meta, #71717a)';
@@ -15,8 +16,9 @@ export const FAINT = 'var(--subtle, #a1a1aa)';
 export const LINE = 'var(--divider, #e4e4e7)';
 export const HAIR = 'var(--divider-2, #f0f0f1)';
 export const GREEN = '#0A8560';
-export const PURPLE = '#0A8560';
-export const PURPLE_TINT = 'var(--c-action-soft, #e7f5ef)';
+/** The one primary colour. Clozr green, unless a screen sets --gx-accent. */
+export const PURPLE = 'var(--gx-accent, #0A8560)';
+export const PURPLE_TINT = 'var(--gx-accent-soft, var(--c-action-soft, #e7f5ef))';
 export const RED = 'var(--tx-red, #b91c1c)';
 export const INK_2 = 'var(--ink-3, #3f3f46)';
 
@@ -28,7 +30,7 @@ export const SHADOW = {
 };
 
 /**
- * Press, hover and focus for everything inside Genius Mode. Inline styles
+ * Press, hover and focus for everything inside them. Inline styles
  * can't express :active / :hover / :focus-visible, so the root renders this
  * once and every button under [data-gx] picks it up. Hover is a brightness
  * shift so it works on any inline background; press is a 0.97 scale; only
@@ -38,10 +40,10 @@ export const GX_CSS = `
 [data-gx] button{transition:transform 140ms cubic-bezier(.23,1,.32,1),filter 140ms ease,box-shadow 140ms ease;-webkit-tap-highlight-color:transparent}
 [data-gx] button:not(:disabled):active{transform:scale(.97)}
 [data-gx] button:disabled{cursor:default!important;opacity:.5}
-[data-gx] :is(button,a,input,select,[role=button],[tabindex]):focus-visible{outline:2px solid ${'#0A8560'};outline-offset:2px}
-[data-gx] label:has(>input[type=checkbox]:focus-visible)>span[aria-hidden]{outline:2px solid ${'#0A8560'};outline-offset:2px}
+[data-gx] :is(button,a,input,select,[role=button],[tabindex]):focus-visible{outline:2px solid var(--gx-accent, #0A8560);outline-offset:2px}
+[data-gx] label:has(>input[type=checkbox]:focus-visible)>span[aria-hidden]{outline:2px solid var(--gx-accent, #0A8560);outline-offset:2px}
 [data-gx] input::placeholder{color:${'var(--subtle, #a1a1aa)'}}
-[data-gx] input:focus-visible,[data-gx] select:focus-visible{outline-offset:0;box-shadow:0 0 0 3px ${'#0A8560'}26}
+[data-gx] input:focus-visible,[data-gx] select:focus-visible{outline-offset:0;box-shadow:0 0 0 3px var(--gx-accent-soft, #0A856026)}
 @media (hover:hover) and (pointer:fine){
   [data-gx] button:not(:disabled):hover{filter:brightness(.96)}
   [data-gx] [data-gx-row]:hover{background:var(--canvas, #fafafa)}
@@ -54,34 +56,32 @@ export const GX_CSS = `
 @media (prefers-reduced-motion:reduce){[data-gx] button,[data-gx] label>span[aria-hidden],[data-gx] label>span[aria-hidden]>span{transition:none}[data-gx] button:not(:disabled):active{transform:none}}
 `;
 
-/** Icons: one stroke family (Lucide geometry), currentColor, 2px next to semibold text. */
+/** Icons: the app's one family (lib/icons, Phosphor Bold); `Icon` draws one of these. */
 export const ICON = {
-  phone: 'M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1.9.4 1.8.7 2.7a2 2 0 0 1-.5 2.1L8 9.8a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.7.7a2 2 0 0 1 1.7 2z',
-  mail: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM22 6l-10 7L2 6',
-  check: 'M20 6 9 17l-5-5',
-  x: 'M18 6 6 18M6 6l12 12',
-  chevronDown: 'm6 9 6 6 6-6',
-  chevronUp: 'm18 15-6-6-6 6',
-  chevronRight: 'm9 18 6-6-6-6',
-  chevronLeft: 'm15 18-6-6 6-6',
-  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM21 21l-4.3-4.3',
-  sparkle: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z',
-  user: 'M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
-  plus: 'M12 5v14M5 12h14',
-  download: 'M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3',
-  layers: 'm12 2 10 5-10 5L2 7zM2 17l10 5 10-5M2 12l10 5 10-5',
-  sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
-  chart: 'M3 3v18h18M8 17v-6M13 17V7M18 17v-4',
-  map: 'm9 4-6 2v14l6-2 6 2 6-2V4l-6 2zM9 4v14M15 6v14',
-  list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01',
+  phone: Phone,
+  text: MessageSquare,
+  mail: Mail,
+  check: Check,
+  x: X,
+  chevronDown: ChevronDown,
+  chevronUp: ChevronUp,
+  chevronRight: ChevronRight,
+  chevronLeft: ChevronLeft,
+  search: Search,
+  sparkle: Sparkles,
+  user: User,
+  plus: Plus,
+  download: Download,
+  layers: Layers,
+  sliders: SlidersHorizontal,
+  chart: BarChart3,
+  map: MapGlyph,
+  list: List,
 };
 
-export function Icon({ d, size = 14, stroke = 2, style }: { d: string; size?: number; stroke?: number; style?: React.CSSProperties }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none', ...style }}>
-      <path d={d} />
-    </svg>
-  );
+/** `stroke` is accepted for old callers and ignored: a Phosphor glyph has one weight. */
+export function Icon({ d: Glyph, size = 14, style }: { d: AppIcon; size?: number; stroke?: number; style?: React.CSSProperties }) {
+  return <Glyph size={size} aria-hidden="true" style={style} />;
 }
 
 export const money = (n: number | null | undefined) => (n == null ? '—' : '$' + Math.round(n).toLocaleString('en-US'));
@@ -187,7 +187,7 @@ export const btn = (kind: 'ghost' | 'solid' | 'purple' = 'ghost', small = false)
   background: kind === 'solid' ? INK : kind === 'purple' ? PURPLE : 'var(--surface, #fff)',
   color: kind === 'ghost' ? INK : 'var(--surface, #fff)',
   boxShadow: kind === 'ghost' ? SHADOW.ring
-    : kind === 'purple' ? '0 0 0 1px #08694C, 0 1px 2px rgba(8,105,76,.3), inset 0 1px 0 rgba(255,255,255,.16)'
+    : kind === 'purple' ? '0 0 0 1px var(--gx-accent-2, #08694C), 0 1px 2px rgba(0,0,0,.18), inset 0 1px 0 rgba(255,255,255,.16)'
       : '0 0 0 1px #000, 0 1px 2px rgba(0,0,0,.25), inset 0 1px 0 rgba(255,255,255,.1)',
 });
 

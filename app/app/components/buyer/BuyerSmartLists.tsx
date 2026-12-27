@@ -13,6 +13,7 @@ import { useFocusTrap } from '@/app/components/record/useModal';
 import { useConfirm } from '@/components/ds/Confirm';
 import { RailRow, type RailItem } from '@/components/ds/ListRail';
 import { deleteSmartList, insertSmartList, loadSmartLists, smartListVisible, type SmartList } from '@/lib/smart-lists';
+import { Plus, X } from '@/lib/icons';
 
 export type BuyerSmartList = SmartList<Record<string, string>>;
 
@@ -50,15 +51,11 @@ export function useBuyerSmartLists(workspaceId: number | null, me: string | null
 }
 
 const XIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M18 6 6 18" /><path d="m6 6 12 12" />
-  </svg>
+  <X aria-hidden size={14} />
 );
 
 export const PlusIcon = () => (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-    <path d="M12 5v14M5 12h14" />
-  </svg>
+  <Plus aria-hidden size={14} />
 );
 
 /** Ask, then delete. The rail's button and the phone strip's both come here. */

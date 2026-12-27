@@ -1,4 +1,5 @@
 'use client';
+import { ThinkingOrb } from 'thinking-orbs';
 
 /**
  * The coaching card under a call's transcript (docs/coaching.md §5): the
@@ -66,7 +67,7 @@ export function CoachingCard({
     // Scoring is enqueued by the transaction that finishes the transcript, so
     // while that is still running the honest state is "waiting on it".
     body = waiting ? (
-      <Working>Waiting for the transcript…</Working>
+      <Working state="listening">Waiting for the transcript…</Working>
     ) : (
       <p style={MUTED}>A score is read from the transcript, so this call needs one first.</p>
     );
@@ -353,15 +354,11 @@ function Mini({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Working({ children }: { children: React.ReactNode }) {
+function Working({ children, state = 'solving' }: { children: React.ReactNode; state?: 'listening' | 'solving' }) {
   return (
     <span className="inline-flex items-center gap-2" style={MUTED}>
-      <span
-        aria-hidden
-        style={{ width: 6, height: 6, background: 'var(--accent)', animation: 'talkr-blink 1.2s ease-in-out infinite' }}
-      />
+      <ThinkingOrb state={state} size={20} aria-hidden />
       {children}
-      <style>{`@keyframes talkr-blink { 0%,100% { opacity: .25 } 50% { opacity: 1 } }`}</style>
     </span>
   );
 }

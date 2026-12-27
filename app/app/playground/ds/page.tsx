@@ -16,6 +16,7 @@ import { EmptyState } from '@/components/ds/Empty';
 import { D as SAMPLE } from '@/lib/clozr-types';
 import { leadStagePicks } from '@/lib/stages';
 import '../../clozr/chrome.css';
+import { Plus, Search as SearchGlyph } from '@/lib/icons';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -50,7 +51,7 @@ export default function DsPlayground() {
             <InlineField showLabel recordId="s1" field="stage" label="Stage" type="select" options={stageOptions} value={vals.stage} onSave={save('stage')} />
             <InlineField showLabel recordId="s1" field="phone" label="Phone (save fails)" type="phone" value={vals.phone} onSave={save('phone', true)} />
             <InlineField showLabel recordId="s1" field="email" label="Email" type="email" value={vals.email} onSave={save('email')} />
-            <InlineField showLabel recordId="s1" field="owner" label="Owner (read-only)" type="text" value="Taylor Reed" readOnly="Only admins can change the owner" onSave={save('owner')} />
+            <InlineField showLabel recordId="s1" field="owner" label="Owner (read-only)" type="text" value="Dana Ruiz" readOnly="Only admins can change the owner" onSave={save('owner')} />
           </div>
           <div style={{ marginTop: '12px' }}>
             <InlineField showLabel recordId="s1" field="notes" label="Notes" type="textarea" value={vals.notes} onSave={save('notes')} width="100%" />
@@ -95,8 +96,8 @@ export default function DsPlayground() {
 }
 
 const PlusIcon = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+  <Plus aria-hidden size={13} />
 );
 const SearchIcon = () => (
-  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="m21 21-4.3-4.3" /></svg>
+  <SearchGlyph aria-hidden size={15} />
 );

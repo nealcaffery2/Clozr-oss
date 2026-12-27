@@ -8,16 +8,18 @@
 import React, { useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { TypeChip } from '@/components/TypeChip';
+import { CopyButton } from '@/app/components/talkr/CopyPhone';
 import { DEAL_TYPES } from '@/lib/deal-types';
 import { ghostBtn, hint, label } from './ui';
 import { Button } from '@/components/ds/Button';
-import { OfferHistory, OfferVsAsking, UnderwriterStages } from './OfferCard';
+import { DeclineLine, OfferHistory, OfferVsAsking, UnderwriterStages } from './OfferCard';
 import { PropertyPhoto } from '@/components/PropertyPhoto';
 import { ComprIcon } from '@/components/ds/ComprIcon';
 import { nextOfferBand } from './record-logic';
 import { InlineField } from '@/components/ds/InlineField';
 import { RepPicker } from '@/components/ds/RepPicker';
-import { Mail, MapPin, Phone } from 'lucide-react';
+import { Mail, MapPin, Phone } from '@/lib/icons';
+import { OfferBadge } from './InstantOfferEntry';
 
 export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
   return (
@@ -33,6 +35,7 @@ export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
             {V.P.market}
           </div>
           <div style={{ marginTop: '3px', fontSize: '12px', color: 'var(--muted, #52525b)' }}>Last communication <span style={{ color: 'var(--ink-2, #27272a)' }}>{V.lastTouch}</span></div>
+          {V.P.tags.some((x) => /^instant offer/i.test(x.t)) ? <div style={{ marginTop: '6px', display: 'flex' }}><OfferBadge tags={V.P.tags.map((x) => x.t)} /></div> : null}
         </div>
       </div>}
       {compact ? null : (
@@ -41,7 +44,8 @@ export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
             <Phone size={13} aria-hidden />
             {V.P.phone && V.P.phone !== '—' ? (
               <>
-                <button type="button" className="rec-contact-link" onClick={V.callPerson} title="Call (C)">{V.P.phone}</button>
+                <button type="button" className="rec-contact-link" onClick={V.callPerson} title="Call (C)" style={{ whiteSpace: 'nowrap' }}>{V.P.phone}</button>
+                <CopyButton value={V.P.phone} label={`Copy ${V.P.phone}`} size={22} />
                 <button type="button" className="rec-contact-act" onClick={() => V.openQuickReach('text')} title="Text (T)">Send text</button>
               </>
             ) : <span className="rec-contact-none">No phone</span>}
@@ -49,7 +53,10 @@ export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
           <div className="rec-contact-row">
             <Mail size={13} aria-hidden />
             {V.P.email.includes('@') ? (
-              <button type="button" className="rec-contact-link" onClick={() => V.openQuickReach('email')} title="Email (E)" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{V.P.email}</button>
+              <>
+                <button type="button" className="rec-contact-link" onClick={() => V.openQuickReach('email')} title="Email (E)" style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{V.P.email}</button>
+                <CopyButton value={V.P.email} label={`Copy ${V.P.email}`} size={22} />
+              </>
             ) : <span className="rec-contact-none">No email</span>}
           </div>
           <div className="rec-contact-row" style={{ alignItems: 'flex-start' }}>
@@ -57,10 +64,13 @@ export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
             {V.P.addr && V.P.addr !== '—' ? (() => {
               const full = [V.P.addr, V.P.cityLine.replace(/^,\s*|\s+$/g, '').replace(/,\s*$/, '')].filter((x) => x && x.trim() && x.trim() !== ',').join(', ');
               return (
+                <>
                 <a className="rec-contact-link" href={'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(full)} target="_blank" rel="noopener noreferrer"
                   title="Open in Google Maps" style={{ minWidth: 0, lineHeight: 1.35, padding: '4px 0', color: 'var(--ink-2, #27272a)' }}>
                   {full}
                 </a>
+                <CopyButton value={full} label="Copy address" size={22} />
+              </>
               );
             })() : V.canEditAddress ? <button type="button" className="rec-contact-act" onClick={V.editAddress}>Add address</button> : <span className="rec-contact-none">No address</span>}
           </div>
@@ -85,7 +95,15 @@ export function Identity({ V, compact }: { V: ClozrView; compact?: boolean }) {
   );
 }
 
-export function BandField({ testId, title, amount, setByHand, onSave }: { testId: string; title: string; amount: number | null; setByHand?: boolean; onSave: (n: number | null) => boolean | Promise<boolean> }) {
+/**
+ * Low or high offer on the record. A side a person typed shows "Hand Held"
+ * (click to follow COMPR's offer again); the tooltip says what it is held at,
+ * and a held figure above the MAO is allowed but shown red.
+ */
+export function BandField({ testId, title, amount, setByHand, heldAt, overMao, onSave }: {
+  testId: string; title: string; amount: number | null; setByHand?: boolean; heldAt?: string | null; overMao?: boolean;
+  onSave: (n: number | null) => boolean | Promise<boolean>;
+}) {
   const shown = amount == null ? '' : amount.toLocaleString('en-US');
   const [text, setText] = useState(shown);
   const [shownSnap, setShownSnap] = useState(shown);
@@ -100,10 +118,10 @@ export function BandField({ testId, title, amount, setByHand, onSave }: { testId
       <div style={{ ...label, display: 'flex', alignItems: 'baseline', gap: '6px' }}>
         {title}
         {setByHand ? (
-          <button type="button" data-testid={testId + '-by-hand'} onClick={() => void onSave(null)}
-            title="Set by hand, so COMPR leaves it alone. Click to follow COMPR's offer again."
-            style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: 'var(--tx-amber, #b45309)', fontWeight: 600, cursor: 'pointer' }}>
-            by hand, reset
+          <button type="button" data-testid={testId + '-by-hand'} data-over-mao={overMao ? 'true' : undefined} onClick={() => void onSave(null)}
+            title={`${heldAt ?? 'Hand Held: typed on the record.'}${overMao ? ' Above the MAO.' : ''} Click to reset it to COMPR's offer.`}
+            style={{ border: 0, background: 'none', padding: 0, font: 'inherit', color: overMao ? 'var(--tx-red, #b91c1c)' : 'var(--tx-amber, #b45309)', fontWeight: 600, cursor: 'pointer' }}>
+            {overMao ? 'Hand Held · over MAO' : 'Hand Held'}
           </button>
         ) : null}
       </div>
@@ -258,6 +276,7 @@ export function PropertyCard({ V, side = false, offerOnly = false }: { V: ClozrV
 
       </>}
       <section data-testid="record-underwrite" aria-label="Underwriting" style={{ ...(offerOnly ? null : rule), padding: '12px' }}>
+        <DeclineLine V={V} />
         <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px' }}>
           <span style={label}>{o.basis}</span>
           <span style={{ ...label, whiteSpace: 'nowrap' }}>{o.status}</span>
@@ -272,9 +291,9 @@ export function PropertyCard({ V, side = false, offerOnly = false }: { V: ClozrV
           ))}
         </div>
         <div data-testid="compr-offer-band" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', marginTop: '12px', paddingTop: '10px', borderTop: '1px solid var(--divider-2, #f0f0f1)' }}>
-          <BandField testId="offer-low" title="Low offer" amount={o.low} setByHand={o.lowSet} onSave={(n) => V.saveOfferBand('low', n)} />
+          <BandField testId="offer-low" title="Low offer" amount={o.low} setByHand={o.lowSet} heldAt={o.heldAt} overMao={o.lowOverMao} onSave={(n) => V.saveOfferBand('low', n)} />
           <div style={{ paddingLeft: '12px', borderLeft: '1px solid var(--divider-2, #f0f0f1)' }}>
-            <BandField testId="offer-high" title="High offer" amount={o.high} setByHand={o.highSet} onSave={(n) => V.saveOfferBand('high', n)} />
+            <BandField testId="offer-high" title="High offer" amount={o.high} setByHand={o.highSet} heldAt={o.heldAt} overMao={o.highOverMao} onSave={(n) => V.saveOfferBand('high', n)} />
           </div>
         </div>
         {V.showUnderwriterChips ? <UnderwriterStages V={V} /> : null}

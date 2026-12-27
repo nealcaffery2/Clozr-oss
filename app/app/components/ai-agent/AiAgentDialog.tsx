@@ -11,7 +11,8 @@
 // windows, gaps between touches and the touch cap.
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, Ban, CalendarCheck, Clock, Mail, MessageSquare, Phone, Power, Sparkles, Voicemail, X } from 'lucide-react';
+import { ThinkingOrb } from 'thinking-orbs';
+import { ArrowRight, ArrowUp, Ban, CalendarCheck, Clock, Mail, MessageSquare, Phone, Power, Sparkles, Voicemail, X } from '@/lib/icons';
 import {
   CHANNEL_LABEL, CHANNEL_ORDER, QUICK_ASKS, RVM_HELP, actionText, agoLabel, whenLabel,
   type AiAgentApi, type AgentAction, type Channel, type ChatTurn, type Contact, type RecordKind, type RecordStatus, type Result,
@@ -19,7 +20,8 @@ import {
 import { AgentAvatar } from './AgentAvatar';
 import { AiaStyles } from './styles';
 
-const GREEN = '#0A8560';
+/** CLOZR green, unless the page around it sets its own accent. */
+const GREEN = 'var(--va-accent, #0A8560)';
 const RED = '#dc2626';
 const INK = 'var(--ink, #18181b)';
 const MUTED = 'var(--meta, #71717a)';
@@ -74,7 +76,8 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
     const opener = document.activeElement as HTMLElement | null;
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
-    setTimeout(() => area.current?.focus(), 30);
+    // The textarea only exists once the agent's status loads; until then the dialog itself takes focus, so Escape works at once.
+    setTimeout(() => (area.current ?? box.current)?.focus(), 30);
     return () => { document.body.style.overflow = prev; opener?.focus?.(); };
   }, []);
   const onKey = (e: React.KeyboardEvent) => {
@@ -145,11 +148,11 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
     <div className="aia-back" onMouseDown={(ev) => { if (ev.target === ev.currentTarget && !busy) onClose(); }} onKeyDown={onKey}
       style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(15,23,42,.48)', backdropFilter: 'blur(5px)', WebkitBackdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <AiaStyles />
-      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="aia-title" className="aia-modal"
+      <div ref={box} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="aia-title" className="aia-modal"
         style={{ width: 'min(100%, 940px)', height: 'min(100%, 760px)', background: 'var(--surface, #fff)', borderRadius: 20, boxShadow: '0 30px 80px -20px rgba(15,23,42,.45), 0 0 0 1px rgba(15,23,42,.06)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
 
         {/* Header */}
-        <div style={{ position: 'relative', padding: '16px 18px', background: on ? '#08694C' : '#27272a', color: '#fff', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
+        <div style={{ position: 'relative', padding: '16px 18px', background: on ? 'var(--va-fill-2, #08694C)' : '#27272a', color: '#fff', display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
           <AgentAvatar name={agentName} src={agent?.avatar_url} size={54} live={on} ring="rgba(255,255,255,.85)" />
           <div style={{ minWidth: 0, flex: '1 1 220px', position: 'relative' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -243,7 +246,7 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
                       <button key={c} type="button" aria-pressed={sel} disabled={locked || !!busy || (!can && !sel)} onClick={() => toggleChannel(c)}
                         title={can ? (c === 'rvm' ? RVM_HELP : `${sel ? 'Stop using' : 'Use'} ${CHANNEL_LABEL[c].toLowerCase()}`) : c === 'call' ? 'Calls need a published agent with an ElevenLabs number and a phone on the record' : `No ${c === 'email' ? 'email' : 'phone'} on this record`}
                         style={{ height: 28, padding: '0 10px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, cursor: can ? 'pointer' : 'not-allowed', fontFamily: 'inherit',
-                          border: `1px solid ${sel ? 'rgba(10,133,96,.35)' : LINE}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', color: sel ? GREEN : can ? 'var(--muted, #52525b)' : 'var(--meta, #71717a)', textDecoration: !can ? 'line-through' : 'none' }}>
+                          border: `1px solid ${sel ? 'color-mix(in srgb, var(--va-accent, #0A8560) 35%, transparent)' : LINE}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', color: sel ? GREEN : can ? 'var(--muted, #52525b)' : 'var(--meta, #71717a)', textDecoration: !can ? 'line-through' : 'none' }}>
                         {CH_ICON[c]}{CHANNEL_LABEL[c]}
                       </button>
                     );
@@ -267,7 +270,7 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
                     </button>
                     {chat.length ? (
                       <button type="button" disabled={locked || !!busy} onClick={() => void run('auto', null)} className="aia-link"
-                        style={{ border: 0, background: 'none', color: 'var(--tx-mint, #0a8560)', fontWeight: 600, fontSize: 12.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
+                        style={{ border: 0, background: 'none', color: 'var(--va-accent, var(--tx-mint, #0a8560))', fontWeight: 600, fontSize: 12.5, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 5, fontFamily: 'inherit' }}>
                         <Sparkles size={14} aria-hidden /> Let AI decide and turn on
                       </button>
                     ) : null}
@@ -293,7 +296,7 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
                   {plan.steps.map((s, i) => (
                     <li key={i} style={{ display: 'grid', gridTemplateColumns: '28px 1fr', gap: 8, paddingBottom: 10, position: 'relative' }}>
                       {i < plan.steps.length - 1 ? <span aria-hidden style={{ position: 'absolute', left: 13, top: 26, bottom: 0, width: 2, background: 'var(--hairline, #eef0f3)' }} /> : null}
-                      <span style={{ width: 28, height: 28, borderRadius: 9, display: 'grid', placeItems: 'center', background: i < (e?.touches ?? 0) ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface-2, #f4f4f5)', color: i < (e?.touches ?? 0) ? GREEN : 'var(--muted, #52525b)', border: `1px solid ${i < (e?.touches ?? 0) ? 'rgba(10,133,96,.25)' : LINE}` }}>{CH_ICON[s.channel]}</span>
+                      <span style={{ width: 28, height: 28, borderRadius: 9, display: 'grid', placeItems: 'center', background: i < (e?.touches ?? 0) ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface-2, #f4f4f5)', color: i < (e?.touches ?? 0) ? GREEN : 'var(--muted, #52525b)', border: `1px solid ${i < (e?.touches ?? 0) ? 'color-mix(in srgb, var(--va-accent, #0A8560) 25%, transparent)' : LINE}` }}>{CH_ICON[s.channel]}</span>
                       <span style={{ minWidth: 0 }}>
                         <span style={{ display: 'block', fontSize: 11, fontWeight: 700, color: 'var(--meta, #71717a)' }}>{s.day === 0 ? 'Today' : `Day ${s.day}`} · {CHANNEL_LABEL[s.channel]}</span>
                         <span style={{ display: 'block', fontSize: 12.5, color: 'var(--ink-3, #3f3f46)', lineHeight: 1.4 }}>{s.purpose}</span>
@@ -304,8 +307,8 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
                 {plan.stop_when ? <div style={{ fontSize: 11.5, color: MUTED, display: 'flex', gap: 6, alignItems: 'flex-start' }}><CalendarCheck size={13} aria-hidden style={{ flex: 'none', marginTop: 1 }} /> Stops when {lower(plan.stop_when)}</div> : null}
               </div>
             ) : (
-              <p style={{ margin: 0, fontSize: 12.5, color: MUTED, lineHeight: 1.5 }}>
-                {busy ? 'Drafting…' : `Once you tell ${agentName.split(' ')[0]} what you want, or let it decide, the plan shows here: when it reaches out, on which channel and why.`}
+              <p style={{ margin: 0, fontSize: 12.5, color: MUTED, lineHeight: 1.5, display: 'flex', alignItems: 'center', gap: 8 }}>
+                {busy ? <><ThinkingOrb state="weaving" size={20} aria-hidden />Drafting…</> : `Once you tell ${agentName.split(' ')[0]} what you want, or let it decide, the plan shows here: when it reaches out, on which channel and why.`}
               </p>
             )}
 
@@ -333,7 +336,7 @@ export function AiAgentDialog({ api, kind, recordId, recordName, canWrite, initi
                       {others.map((a) => <option key={a.agent_key} value={a.agent_key}>{a.name}{a.agent_key === nextAgent?.agent_key ? ' (next)' : ''}</option>)}
                     </select>
                     <button type="button" onClick={() => void handOff()} disabled={!!busy || !handPick}
-                      style={{ height: 32, padding: '0 10px', borderRadius: 9, border: '1px solid rgba(10,133,96,.3)', background: 'var(--c-genius-soft, #f0faf5)', color: 'var(--tx-mint-deep, #08694c)', fontWeight: 650, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
+                      style={{ height: 32, padding: '0 10px', borderRadius: 9, border: '1px solid color-mix(in srgb, var(--va-accent, #0A8560) 30%, transparent)', background: 'var(--c-genius-soft, #f0faf5)', color: 'var(--tx-mint-deep, #08694c)', fontWeight: 650, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap', fontFamily: 'inherit' }}>
                       {busy === 'handoff' ? 'Handing off…' : 'Hand off now'}
                     </button>
                   </div>
@@ -439,7 +442,7 @@ function Bubble({ t, name, src }: { t: ChatTurn; name: string; src?: string | nu
     const auto = t.text === AUTO_TEXT;
     return (
       <div className="aia-rise" style={{ display: 'flex', justifyContent: 'flex-end' }}>
-        <div style={{ maxWidth: '78%', padding: '10px 13px', borderRadius: '16px 16px 4px 16px', background: auto ? '#08694C' : GREEN, color: '#fff', fontSize: 13.5, lineHeight: 1.5, whiteSpace: 'pre-wrap', boxShadow: '0 6px 16px -10px rgba(10,133,96,.6)' }}>
+        <div style={{ maxWidth: '78%', padding: '10px 13px', borderRadius: '16px 16px 4px 16px', background: auto ? 'var(--va-fill-2, #08694C)' : GREEN, color: '#fff', fontSize: 13.5, lineHeight: 1.5, whiteSpace: 'pre-wrap', boxShadow: '0 6px 16px -10px color-mix(in srgb, var(--va-accent, #0A8560) 60%, transparent)' }}>
           {auto ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Sparkles size={14} aria-hidden /> Let AI decide from the history</span> : t.text}
         </div>
       </div>

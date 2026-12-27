@@ -14,7 +14,7 @@ assert.equal(submissionListMatch('Auction.com', 'Total Submissions'), true);
 assert.equal(submissionListMatch(null, 'Total Submissions'), false);
 assert.equal(submissionListMatch('New Submission', 'US'), false);
 assert.equal(submissionListMatch('  Offer Declined  ', 'Offer Declined'), true);
-// 405 Birchwood Ave: accepted, then Under Contract - Seller. On its own tab and on Total.
+// 405 Example Ave: accepted, then Under Contract - Seller. On its own tab and on Total.
 assert.equal(submissionListMatch('Under Contract - Seller', 'Under Contract - Seller'), true);
 assert.equal(submissionListMatch('Under Contract - Seller', 'Offer Accepted'), false);
 assert.equal(submissionListMatch('Under Contract - Seller', 'Total Submissions'), true);

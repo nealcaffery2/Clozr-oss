@@ -1,24 +1,20 @@
-// Contracts, in two engines.
+// Contracts.
 //
-// CLOZR's own is the default and the one Acme Homes runs on: the templates
+// CLOZR's own engine: the templates
 // below the fold live in `doc_templates`, the `contracts` edge function fills
 // one from the record and mints a signing link per signer, and `esign` takes
 // the signature on /sign. Nothing leaves the project and no vendor key is
 // needed.
-//
-// PandaDoc is opt-in. With a PANDADOC_API_KEY the `pandadoc` function drives
-// it properly and `pandadoc-webhook` writes status, recipients and tokens
-// back. Without a key all it can do is write a packet of fields for someone
-// to paste by hand, which is kept only so that work is not lost.
 
 import { VAR_HELP } from '../supabase/functions/_shared/doc-vars';
 import type { Contract } from './database.types';
-import { SUPABASE_URL, supabase } from './supabase';
+import { supabase } from './supabase';
 import { mailSignerLinks } from './google';
+import { type Recip, canSignNow } from '../supabase/functions/_shared/signing-order';
 
 export type ContractRow = Contract;
 export type Recipient = { email: string; first_name?: string; last_name?: string; role?: string; shared_link?: string; has_completed?: boolean };
-export type Template = { id: string; name: string; modified?: string };
+type Res<T> = { ok: true; data: T } | { ok: false; message: string };
 export type ContractKind = 'psa' | 'assignment' | 'amendment' | 'termination' | 'option' | 'novation' | 'jv' | 'disclosure' | 'addendum' | 'offer' | 'other';
 
 export const KIND_LABELS: Record<ContractKind, string> = {
@@ -42,7 +38,7 @@ export function guessKind(name: string): ContractKind {
   return 'other';
 }
 
-/** The PandaDoc status as a person reads it. */
+/** A contract's status as a person reads it. */
 export function statusLabel(s: string): { text: string; color: string; bg: string } {
   switch (s) {
     case 'completed': return { text: 'Signed', color: 'var(--tx-green, #15803d)', bg: 'var(--positive-soft, #dcfce7)' };
@@ -60,81 +56,6 @@ export function statusLabel(s: string): { text: string; color: string; bg: strin
   }
 }
 
-/** Where PandaDoc posts document events. Shown on Settings so the webhook can be created in PandaDoc. */
-export const pandadocWebhookUrl = () => (SUPABASE_URL ? `${SUPABASE_URL}/functions/v1/pandadoc-webhook` : '');
-
-type Res<T> = { ok: true; data: T } | { ok: false; message: string };
-
-async function call<T>(body: Record<string, unknown>): Promise<Res<T>> {
-  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const { data, error } = await supabase.functions.invoke('pandadoc', { body });
-  if (error) {
-    let message = error.message;
-    try {
-      const ctx = (error as { context?: Response }).context;
-      if (ctx) message = ((await ctx.json()) as { error?: string }).error ?? message;
-    } catch { /* keep the transport message */ }
-    return { ok: false, message };
-  }
-  if (data && typeof data === 'object' && 'error' in data && (data as { error?: string }).error) return { ok: false, message: String((data as { error: string }).error) };
-  return { ok: true, data: data as T };
-}
-
-export const listTemplates = (workspaceId: number, q?: string) =>
-  call<{ templates: Template[] }>({ workspace_id: workspaceId, action: 'templates', q });
-
-/** A PandaDoc template's signer roles and merge tokens. */
-export const templateDetails = (workspaceId: number, templateId: string) =>
-  call<{ id: string; name: string; roles: string[]; tokens: string[] }>({ workspace_id: workspaceId, action: 'template', template_id: templateId });
-
-/** Copy a PandaDoc template into CLOZR as a PDF template (owners and admins); PandaDoc is not used to send it. */
-export const importPandaTemplate = (workspaceId: number, templateId: string) =>
-  call<{ template: { id: number; name: string } }>({ workspace_id: workspaceId, action: 'import_template', template_id: templateId });
-
-/** Pull documents created or updated in PandaDoc into this workspace. */
-export const syncPandaDoc = (workspaceId: number) =>
-  call<{ upserted: number }>({ workspace_id: workspaceId, action: 'sync' });
-
-export type CreateInput = {
-  template: Template; kind: ContractKind; sellerId?: number | null; dealId?: number | null; buyerId?: number | null;
-  recipients: Recipient[]; tokens?: { name: string; value: string }[]; name?: string;
-  send?: { subject?: string; message?: string } | null;
-};
-
-/** Create the document from a template (and send it in the same call when `send` is set). */
-export const createContract = (workspaceId: number, i: CreateInput) =>
-  call<{ contract: ContractRow }>({
-    workspace_id: workspaceId, action: 'create', template_id: i.template.id, template_name: i.template.name, kind: i.kind,
-    seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null,
-    recipients: i.recipients, tokens: i.tokens ?? [], name: i.name, send: i.send ?? undefined,
-  });
-
-export const sendContract = (workspaceId: number, contractId: number, subject?: string, message?: string) =>
-  call<{ contract: ContractRow }>({ workspace_id: workspaceId, action: 'send', contract_id: contractId, subject, message });
-export const previewContract = (workspaceId: number, contractId: number, recipient?: string) =>
-  call<{ url: string; expires_at: string }>({ workspace_id: workspaceId, action: 'preview', contract_id: contractId, recipient });
-export const refreshContract = (workspaceId: number, contractId: number) =>
-  call<{ contract: ContractRow }>({ workspace_id: workspaceId, action: 'refresh', contract_id: contractId });
-export const voidContract = (workspaceId: number, contractId: number) =>
-  call<{ contract: ContractRow }>({ workspace_id: workspaceId, action: 'void', contract_id: contractId });
-
-/** The signed (or current) PDF, as a blob URL the browser can open. */
-export async function contractPdf(workspaceId: number, contractId: number): Promise<Res<string>> {
-  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const { data: sess } = await supabase.auth.getSession();
-  const token = sess.session?.access_token;
-  if (!token) return { ok: false, message: 'Sign in first.' };
-  const res = await fetch(`${SUPABASE_URL}/functions/v1/pandadoc`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workspace_id: workspaceId, action: 'pdf', contract_id: contractId }),
-  });
-  if (!res.ok) {
-    let message = `Could not fetch the PDF (${res.status}).`;
-    try { message = ((await res.json()) as { error?: string }).error ?? message; } catch { /* not json */ }
-    return { ok: false, message };
-  }
-  return { ok: true, data: URL.createObjectURL(await res.blob()) };
-}
 
 /**
  * Contracts on a seller, their deal, or a buyer, newest first — including
@@ -188,6 +109,8 @@ export type SignerLink = { id: number; role: string; label: string | null; name:
   recipient_type?: string | null };
 export type NotaryChoice = { needs: boolean; mode: 'digital' | 'wet' | 'vendor'; vendor?: string | null };
 export type SignerInput = { role: string; label?: string; name?: string | null; email?: string | null; phone?: string | null; optional?: boolean;
+  /** This template counterparty will sign outside Signr. */
+  signs_offline?: boolean;
   /** signer · cc (gets the signed copy) · viewer (read-only) · approver (signs off before it goes out). */
   recipient_type?: 'signer' | 'cc' | 'viewer' | 'approver';
   /** How the link goes out (migration 114): email, text, or both. */
@@ -197,7 +120,9 @@ export type SignerInput = { role: string; label?: string; name?: string | null; 
   /** Which record the template fills this role from (seller, seller2, buyer, company); set by render. */
   party?: string | null;
   /** Added by the sender beyond the template's roles; always cc or viewer. */
-  extra?: boolean };
+  extra?: boolean;
+  /** Their company, typed or from the picked buyer or vendor (migration 576). */
+  company?: string | null };
 export type RenderResult = { html: string; tokens: { name: string; value: string }[]; used: string[]; missing: string[]; signers: SignerInput[]; deal_id: number | null; seller_id: number | null; buyer_id: number | null;
   /** Reusable sections the template placed (migration 115), and any it points at that were deleted. */
   sections?: { id: number; name: string; locked: boolean }[]; missing_sections?: number[] };
@@ -261,8 +186,8 @@ export async function resetDocTemplate(workspaceId: number, key: string): Promis
   return error ? { ok: false, message: error.message } : { ok: true, data: null };
 }
 
-export const renderClozr = (workspaceId: number, i: { templateId: number; sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null; tokens?: { name: string; value: string }[] }) =>
-  engine<RenderResult>({ workspace_id: workspaceId, action: 'render', template_id: i.templateId, seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null, offer_id: i.offerId ?? null, tokens: i.tokens ?? [] });
+export const renderClozr = (workspaceId: number, i: { templateId: number; sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null; tokens?: { name: string; value: string }[]; offlineRoles?: string[] }) =>
+  engine<RenderResult>({ workspace_id: workspaceId, action: 'render', template_id: i.templateId, seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null, offer_id: i.offerId ?? null, tokens: i.tokens ?? [], offline_roles: i.offlineRoles });
 
 /**
  * Signing links go out from the sender's own Gmail when they have connected
@@ -292,18 +217,25 @@ export async function createClozr(workspaceId: number, i: { templateId: number; 
   /** Automatic reminders; zeros turn them off. */
   reminders?: { first_after_days: number; repeat_every_days: number } | null }) {
   const r = await engine<{ contract: ContractRow; signers: SignerLink[]; missing: string[]; emailed: number; texted?: number; awaiting_approval?: boolean; failed?: Delivered['failed'] }>({
-    workspace_id: workspaceId, action: 'create', template_id: i.templateId, seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null, offer_id: i.offerId ?? null,
+    workspace_id: workspaceId, action: i.signers.some((s) => s.signs_offline) ? 'create_with_offline_signers' : 'create', template_id: i.templateId, seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null, offer_id: i.offerId ?? null,
     signers: i.signers, tokens: i.tokens ?? [], name: i.name ?? null, message: i.message ?? null, expires_days: i.expiresDays ?? 14, send: i.send,
     notary: i.notary ?? null, order_mode: i.orderMode ?? 'parallel', reminders: i.reminders ?? null,
   });
   if (!r.ok || !i.send) return r;
+  announceSent(r.data.contract.id);
   return { ok: true as const, data: { ...r.data, emailed: await alsoByGmail(workspaceId, r.data.contract.id, i.message ?? null, r.data.emailed) } };
 }
+
+/** Tells SignPrompt a contract just went out from this screen, so a sender who is also a signer goes straight to signing. */
+export const CONTRACT_SENT = 'clozr-contract-sent';
+export const announceSent = (contractId: number) => { window.dispatchEvent(new CustomEvent(CONTRACT_SENT, { detail: contractId })); };
 
 export async function sendClozr(workspaceId: number, contractId: number, message?: string) {
   const r = await engine<{ contract: ContractRow; signers: SignerLink[]; emailed: number; texted?: number; awaiting_approval?: boolean; failed?: Delivered['failed'] }>({ workspace_id: workspaceId, action: 'send', contract_id: contractId, message });
   if (!r.ok) return r;
-  return { ok: true as const, data: { ...r.data, emailed: await alsoByGmail(workspaceId, contractId, message ?? null, r.data.emailed) } };
+  const emailed = await alsoByGmail(workspaceId, contractId, message ?? null, r.data.emailed);
+  announceSent(contractId); // last: the field editor sits above the signing window and closes when this returns
+  return { ok: true as const, data: { ...r.data, emailed } };
 }
 export const signerLinks = (workspaceId: number, contractId: number) =>
   engine<{ signers: SignerLink[] }>({ workspace_id: workspaceId, action: 'links', contract_id: contractId });
@@ -319,18 +251,6 @@ export const clozrPdfUrl = (workspaceId: number, contractId: number) =>
 export const setContractNotary = (workspaceId: number, contractId: number, mode: 'digital' | 'wet' | 'vendor', vendor?: string | null) =>
   engine<{ contract: ContractRow; emailed: number; note: string | null }>({ workspace_id: workspaceId, action: 'notary', contract_id: contractId, mode, vendor: vendor ?? null, needs: true });
 
-/** Tokens filled from the record, as a copy-paste block for the PandaDoc template. */
-export const contractFields = (workspaceId: number, ids: { sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null }) =>
-  engine<{ tokens: { name: string; value: string }[]; packet: string }>({
-    workspace_id: workspaceId, action: 'fields', seller_id: ids.sellerId ?? null, deal_id: ids.dealId ?? null, buyer_id: ids.buyerId ?? null, offer_id: ids.offerId ?? null,
-  });
-
-/** Save a PandaDoc packet (no API). The webhook attaches the document Casey sends. */
-export const savePandaPacket = (workspaceId: number, i: { kind: ContractKind; sellerId?: number | null; dealId?: number | null; buyerId?: number | null; recipients: Recipient[]; name?: string | null; message?: string | null; templateName?: string | null }) =>
-  engine<{ contract: ContractRow; tokens: { name: string; value: string }[]; packet: string }>({
-    workspace_id: workspaceId, action: 'packet', kind: i.kind, seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null,
-    recipients: i.recipients, name: i.name ?? null, message: i.message ?? null, template_name: i.templateName ?? null,
-  });
 
 /** Signers on a CLOZR contract, for the status line on the card (no tokens). */
 export async function listSigners(workspaceId: number, contractIds: number[]) {
@@ -343,7 +263,7 @@ export async function listSigners(workspaceId: number, contractIds: number[]) {
   return (data ?? []) as unknown as SignerSummary[];
 }
 
-/** Contracts waiting on the signed-in person, matched by the email on the signer row. */
+/** Contracts waiting on the signed-in person now (their turn, when signed in order), matched by the email on the signer row. */
 export type MineToSign = { signerId: number; contractId: number; name: string; label: string; url: string };
 
 export async function myContractsToSign(workspaceId: number, email: string): Promise<MineToSign[]> {
@@ -356,12 +276,17 @@ export async function myContractsToSign(workspaceId: number, email: string): Pro
   const mine = ((rows ?? []) as unknown as { id: number; contract_id: number; role: string; label: string | null; status: string; token: string; recipient_type?: string | null }[])
     .filter((r) => r.token && (!r.recipient_type || r.recipient_type === 'signer'));
   if (!mine.length) return [];
-  const { data: contracts } = await supabase.from('contracts').select('id, name, status').in('id', mine.map((r) => r.contract_id)).in('status', ['sent', 'viewed']);
-  const open = new Map((contracts ?? []).map((c) => [c.id, c.name]));
+  const ids = [...new Set(mine.map((r) => r.contract_id))];
+  const [{ data: contracts }, { data: people }] = await Promise.all([
+    supabase.from('contracts').select('id, name, status, signing_order_mode' as '*').in('id', ids).in('status', ['sent', 'viewed']),
+    supabase.from('contract_signers').select('id, contract_id, sort, status, recipient_type' as '*').eq('workspace_id', workspaceId).in('contract_id', ids),
+  ]);
+  const open = new Map(((contracts ?? []) as unknown as { id: number; name: string; signing_order_mode?: string | null }[]).map((c) => [c.id, c]));
+  const all = (people ?? []) as unknown as (Recip & { contract_id: number })[];
   return mine.flatMap((r) => {
-    const name = open.get(r.contract_id);
-    if (!name) return [];
-    return [{ signerId: r.id, contractId: r.contract_id, name, label: r.label || r.role, url: `/sign/?t=${r.token}` }];
+    const c = open.get(r.contract_id);
+    if (!c || !canSignNow(all.filter((p) => p.contract_id === r.contract_id), c.signing_order_mode, r.id)) return [];
+    return [{ signerId: r.id, contractId: r.contract_id, name: c.name, label: r.label || r.role, url: `/sign/?t=${r.token}` }];
   });
 }
 

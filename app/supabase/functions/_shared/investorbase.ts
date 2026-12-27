@@ -164,40 +164,56 @@ export type SearchInput = {
   hide_no_phone?: boolean | null;
 };
 
-/** The body InvestorBase accepts. Out-of-range filters are clamped to the API's limits. */
+/**
+ * null, undefined, and a blank string are "no filter".
+ * Number(null) and Number("") are 0, and InvestorBase reads a sent 0 as a real bound.
+ */
+export function optionalNumber(n: unknown): number | null {
+  if (n == null) return null;
+  if (typeof n === 'string' && n.trim() === '') return null;
+  const v = typeof n === 'number' ? n : Number(n);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** Whole-number filter. Blank stays null. A real 0 still passes, then the value is clamped. */
+function int(n: unknown, max: number): number | null {
+  const v = optionalNumber(n);
+  return v != null && v >= 0 ? Math.min(max, Math.round(v)) : null;
+}
+
+/**
+ * The body InvestorBase accepts. Out-of-range filters are clamped to the API's limits.
+ * A null numeric filter is left out. An omitted value means no filter.
+ */
 export function searchBody(input: SearchInput): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   const address = clean(input.address ?? '');
   if (address) body.address = address.slice(0, 300);
-  const lat = Number(input.latitude);
-  const lng = Number(input.longitude);
-  if (!body.address && Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+  const lat = optionalNumber(input.latitude);
+  const lng = optionalNumber(input.longitude);
+  if (!body.address && lat != null && lng != null && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
     body.latitude = lat;
     body.longitude = lng;
   }
-  const radius = Number(input.radius_miles);
-  if (Number.isFinite(radius) && radius > 0) body.radius_miles = Math.min(10, radius);
-  const years = Number(input.lookback_years);
-  if (Number.isFinite(years) && years > 0) body.lookback_years = Math.min(5, years);
+  const radius = optionalNumber(input.radius_miles);
+  if (radius != null && radius > 0) body.radius_miles = Math.min(10, radius);
+  const years = optionalNumber(input.lookback_years);
+  if (years != null && years > 0) body.lookback_years = Math.min(5, years);
   const types = (input.buyer_types ?? []).filter((t) => t === 'flipper' || t === 'landlord');
   if (types.length === 1) body.buyer_types = types;
   const props = (input.property_types ?? []).map((t) => t.toUpperCase()).filter((t) => PROP.has(t));
   if (props.length) body.property_types = props;
-  const int = (n: number | null | undefined, max: number) => {
-    const v = Number(n);
-    return Number.isFinite(v) && v >= 0 ? Math.min(max, Math.round(v)) : null;
-  };
   const beds = int(input.min_bedrooms, 20);
   const bedsMax = int(input.max_bedrooms, 20);
-  const baths = input.min_bathrooms;
-  const bathsMax = input.max_bathrooms;
+  const baths = optionalNumber(input.min_bathrooms);
+  const bathsMax = optionalNumber(input.max_bathrooms);
   if (beds != null) body.min_bedrooms = beds;
   if (bedsMax != null) body.max_bedrooms = bedsMax;
-  if (baths != null && Number.isFinite(Number(baths))) body.min_bathrooms = Number(baths);
-  if (bathsMax != null && Number.isFinite(Number(bathsMax))) body.max_bathrooms = Number(bathsMax);
-  const price = (n: number | null | undefined) => {
-    const v = Number(n);
-    return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+  if (baths != null) body.min_bathrooms = baths;
+  if (bathsMax != null) body.max_bathrooms = bathsMax;
+  const price = (n: unknown): number | null => {
+    const v = optionalNumber(n);
+    return v != null && v > 0 ? Math.round(v) : null;
   };
   const minP = price(input.min_purchase_price);
   const maxP = price(input.max_purchase_price);
@@ -207,4 +223,49 @@ export function searchBody(input: SearchInput): Record<string, unknown> {
   if (input.hide_hedge_fund != null) body.hide_hedge_fund = input.hide_hedge_fund;
   if (input.hide_no_phone != null) body.hide_no_phone = input.hide_no_phone;
   return body;
+}
+
+const PULL_NUMBERS = [
+  'radius_miles', 'lookback_years',
+  'min_bedrooms', 'max_bedrooms', 'min_bathrooms', 'max_bathrooms',
+  'min_purchase_price', 'max_purchase_price',
+] as const;
+
+/**
+ * The form's InvestorBase pull. Empty bed and bath inputs stay null.
+ * A blank string is empty. A typed 0 stays 0.
+ */
+export function investorBaseRequest(input: {
+  deal_id?: number | null;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  zip?: string | null;
+  buyer_types?: string[] | null;
+  property_types?: string[] | null;
+  hide_non_arms_length?: boolean | null;
+  hide_hedge_fund?: boolean | null;
+  hide_no_phone?: boolean | null;
+  radius_miles?: unknown;
+  lookback_years?: unknown;
+  min_bedrooms?: unknown;
+  max_bedrooms?: unknown;
+  min_bathrooms?: unknown;
+  max_bathrooms?: unknown;
+  min_purchase_price?: unknown;
+  max_purchase_price?: unknown;
+}): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (input.deal_id != null) out.deal_id = input.deal_id;
+  for (const k of ['address', 'city', 'state', 'zip'] as const) {
+    const v = input[k];
+    if (typeof v === 'string' && v.trim()) out[k] = v.trim();
+  }
+  for (const k of PULL_NUMBERS) out[k] = optionalNumber(input[k]);
+  if (input.buyer_types) out.buyer_types = input.buyer_types;
+  if (input.property_types) out.property_types = input.property_types;
+  if (input.hide_non_arms_length != null) out.hide_non_arms_length = input.hide_non_arms_length;
+  if (input.hide_hedge_fund != null) out.hide_hedge_fund = input.hide_hedge_fund;
+  if (input.hide_no_phone != null) out.hide_no_phone = input.hide_no_phone;
+  return out;
 }

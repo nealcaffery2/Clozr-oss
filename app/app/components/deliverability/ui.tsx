@@ -10,6 +10,7 @@
 
 import React, { useState } from 'react';
 import { SHADOW, btn } from '@/components/kit/parts';
+import { AlertCircle, Check, ChevronRight, Clock, Minus, X } from '@/lib/icons';
 
 export const card: React.CSSProperties = { background: 'var(--surface, #fff)', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '12px', padding: '16px 18px', marginBottom: '12px', minWidth: 0 };
 const h2: React.CSSProperties = { margin: '0 0 4px', fontSize: '13.5px', fontWeight: 650, color: 'var(--ink, #18181b)' };
@@ -88,21 +89,11 @@ export function relDays(iso: string | null | undefined, now = Date.now()): strin
 }
 export const fullDate = (iso: string | null | undefined) => (iso ? new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso)) : '');
 
-/** Lucide-geometry icons, 2px stroke, currentColor. Decorative, so hidden from screen readers. */
-export function Icon({ name, size = 14 }: { name: 'chevron' | 'check' | 'x' | 'alert' | 'clock' | 'minus'; size?: number }) {
-  const paths: Record<typeof name, React.ReactNode> = {
-    chevron: <path d="m9 18 6-6-6-6" />,
-    check: <path d="M20 6 9 17l-5-5" />,
-    x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
-    alert: <><circle cx="12" cy="12" r="10" /><path d="M12 8v4" /><path d="M12 16h.01" /></>,
-    clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
-    minus: <path d="M5 12h14" />,
-  };
-  return (
-    <svg className={name === 'chevron' ? 'dlv-chev' : undefined} aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
-      {paths[name]}
-    </svg>
-  );
+/** The app's icon family, currentColor. Decorative, so hidden from screen readers. */
+const GLYPHS = { chevron: ChevronRight, check: Check, x: X, alert: AlertCircle, clock: Clock, minus: Minus };
+export function Icon({ name, size = 14 }: { name: keyof typeof GLYPHS; size?: number }) {
+  const Glyph = GLYPHS[name];
+  return <Glyph className={name === 'chevron' ? 'dlv-chev' : undefined} aria-hidden="true" size={size} />;
 }
 
 /**

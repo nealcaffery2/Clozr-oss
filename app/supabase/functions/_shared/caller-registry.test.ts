@@ -137,12 +137,15 @@ eq('reputation rows: verdicts lower-cased, unchecked numbers left out', reputati
   { phone_number: 'nope', reputation_data: { spam_risk: 'low' } },
 ] }), [{ phone_e164: '+18035550122', spam_risk: 'high', spam_category: 'Telemarketing', checked_at: '2026-10-08T00:00:00Z' }]);
 eq('CNAM goes on live pool lines Talkr does not hold and that have none', cnamTargets([
+  { phone_e164: '+12105550122', pool: 'rvm' },
+  { phone_e164: '+18305550122', pool: 'rvm' },
   { phone_e164: '+18035550122', pool: 'rvm' },
+  { phone_e164: '+15125550122', pool: 'rvm' },
   { phone_e164: '+18035550133', pool: 'rvm', talkr_number_id: 't' },
   { phone_e164: '+18035550144', pool: 'rvm', cnam_listed: true },
   { phone_e164: '+18035550155', pool: 'rvm', retired_at: 'x' },
   { phone_e164: '+18035550166', pool: null },
-]), ['+18035550122']);
+]), ['+12105550122', '+18305550122', '+18035550122', '+15125550122']);
 eq('CNAM name is 15 characters, cut at a word', cnamFrom('Acme Homes Of Springfield, LLC'), 'Acme Homes Of');
 eq('a short name is kept', cnamFrom('Acme Homes'), 'Acme Homes');
 

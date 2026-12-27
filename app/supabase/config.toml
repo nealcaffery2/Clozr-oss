@@ -10,12 +10,6 @@ verify_jwt = false
 [functions.talkr-webhook]
 verify_jwt = false
 
-[functions.cal-webhook]
-verify_jwt = false
-
-[functions.pandadoc-webhook]
-verify_jwt = false
-
 # iVueit's VueCompleted webhook: the workspace's ivueit_hook_token in the URL.
 [functions.ivueit-webhook]
 verify_jwt = false
@@ -56,14 +50,8 @@ verify_jwt = false
 [functions.email-track]
 verify_jwt = false
 
-# Deal Machine's control channel: settings, groups and commands out, heartbeat,
-# runs, log and opt-ins in. Authenticated by the same Deal Machine ingest key
-# as /ingest, because a Chrome extension has no Supabase session.
-[functions.deal-machine]
-verify_jwt = false
-
 # The TV board's feed. Read-only, authenticated by a `dashboard` ingest key
-# (or a member's JWT); the Acme Homes dashboard's cron pulls it every 3 minutes.
+# (or a member's JWT).
 [functions.leaderboard]
 verify_jwt = false
 
@@ -89,6 +77,14 @@ verify_jwt = true
 # comments, verify. No CLOZR login; each action checks its own credential
 # (form slug, signing token + access code) and is rate limited inside.
 [functions.docs-public]
+verify_jwt = false
+
+# The website's "Accept my offer": an ingest key (checked inside) creates the
+# workspace's purchase agreement for a seller and returns their signing link.
+[functions.site-contract]
+verify_jwt = false
+
+[functions.site-document]
 verify_jwt = false
 
 # Clozr Docs sender actions (void with notice, extend, correct and resend,
@@ -121,4 +117,7 @@ verify_jwt = true
 # Google Calendar push notifications: Google posts with no Supabase JWT; the
 # channel token stored by google-sync's watch.ts is the credential.
 [functions.google-calendar-push]
+verify_jwt = false
+
+[functions.clozr-api]
 verify_jwt = false

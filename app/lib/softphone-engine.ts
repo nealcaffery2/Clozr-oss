@@ -25,7 +25,7 @@
 
 import type { Call as TwilioCall, Device as TwilioDevice } from '@twilio/voice-sdk';
 import type { TelnyxRTC } from '@telnyx/webrtc';
-import { BrowserLegError, browserLegSipKind, socketHeardRecently } from './browser-leg';
+import { BrowserLegError, LATE_INVITE_MS, browserLegSipKind, isServerLegInvite, socketHeardRecently } from './browser-leg';
 import { adoptRemoteCallElement, carrierHeard, isTouchPhone, remoteCallElement } from './phone-audio';
 import { applyCallRoute, getCallRoute } from './call-route';
 import { peerFromCall } from './vm-playback';
@@ -108,7 +108,14 @@ export interface ConnectOptions {
   ringServer: () => Promise<unknown>;
   /** Our caller ID on the call; the server leg arrives *from* it. */
   expectFrom?: string | null;
+  /** The whole wait, from the ask to the invite. Default 30 s. */
   timeoutMs?: number;
+  /**
+   * Once the server has agreed to ring this browser, how long the invite may
+   * take (a leg this browser answers by itself). Unset: `timeoutMs` covers it
+   * all, as for a batch, where a person has to answer before the invite comes.
+   */
+  inviteTimeoutMs?: number;
 }
 
 /** The mic the next call opens, and its processing (from lib/phone-audio.ts). */
@@ -123,8 +130,12 @@ export interface SoftphoneEngine {
   isRegistered(): boolean;
   /** Open the media leg for a Talkr call the server already created. */
   connect(callId: string, opts: ConnectOptions): Promise<EngineCall>;
-  /** Stop waiting for a leg `connect` armed: its promise rejects with `code: 'cancelled'`. */
-  cancelConnect?(): void;
+  /**
+   * Stop waiting for a leg `connect` armed: its promise rejects with `code: 'cancelled'`.
+   * `dropLate`: the server was already asked to ring this browser, so hang up
+   * that invite if it still lands, instead of offering it as an incoming call.
+   */
+  cancelConnect?(opts?: { dropLate?: boolean }): void;
   /** The org's own numbers: a server leg can present any of them, a customer never does. */
   setOwnNumbers?(numbers: string[]): void;
   /** getUserMedia constraints for calls from here on (device, echo cancellation, noise suppression, auto gain). */
@@ -563,6 +574,8 @@ class TelnyxEngine implements SoftphoneEngine {
   private readonly calls = new Map<string, TelnyxEngineCall>();
   private active: TelnyxEngineCall | null = null;
   private pending: PendingLeg | null = null;
+  /** A wait that was cancelled after the server was asked to ring: its invite, if it comes by `until`, is hung up. */
+  private late: { expectFrom: string | null; until: number } | null = null;
   /** Last ten digits of every org number. */
   private ownNumbers = new Set<string>();
   private readonly remoteElement: HTMLAudioElement | null;
@@ -602,7 +615,14 @@ class TelnyxEngine implements SoftphoneEngine {
   }
 
   private build(): TelnyxRTC {
-    const client = new this.Ctor({ login_token: this.token });
+    const client = new this.Ctor({
+      login_token: this.token,
+      // A socket that drops mid-call (wifi blip, laptop lid) must not take the
+      // media with it: the SDK reconnects and re-attaches the call.
+      keepConnectionAliveOnSocketClose: true,
+      // Per-call quality stats to Telnyx, for their side of a bad-audio report.
+      enableCallReports: true,
+    });
     // No session-wide remoteElement. The live call's element is handed to
     // that call at answer (TelnyxEngineCall.accept), so no other call object
     // the SDK creates for an invite can detach it.
@@ -662,12 +682,16 @@ class TelnyxEngine implements SoftphoneEngine {
       // customer never calls from one of ours, so any of those is the leg we
       // asked for. Treating it as inbound while openingRef is set used to
       // reject it with SipHangupCause=486 and kill the outbound call.
-      const key = digits(from).slice(-10);
-      const exact = (expectFrom: string | null) =>
-        !expectFrom || key === digits(expectFrom).slice(-10);
-      const isOurLeg =
-        pending !== null &&
-        (exact(pending.expectFrom) || key.length < 10 || this.ownNumbers.has(key));
+      const isOurLeg = pending !== null && (!pending.expectFrom || isServerLegInvite(from, pending.expectFrom, this.ownNumbers));
+      const late = this.late;
+      if (late && Date.now() >= late.until) this.late = null;
+      else if (late && !pending && isServerLegInvite(from, late.expectFrom, this.ownNumbers)) {
+        // The leg for a dial the rep already ended. Answering it rings the
+        // seller; offering it would ring the rep with their own call.
+        this.late = null;
+        void call.hangup().catch(() => undefined);
+        return;
+      }
       wrapped = new TelnyxEngineCall(call, isOurLeg ? pending!.callId : null, this.remoteElement);
       this.calls.set(call.id, wrapped);
       wrapped.on('accept', () => void this.onLegUp(wrapped!));
@@ -792,6 +816,16 @@ class TelnyxEngine implements SoftphoneEngine {
   }
 
   reapplyOutput(): void {
+    // A phone's device list changes when the mic comes up, which is when an
+    // iPhone first lists its receiver. Pick the route again from that list.
+    if (isTouchPhone()) {
+      if (!this.active || this.active.isEnded()) return;
+      const wanted = getCallRoute();
+      void applyCallRoute(wanted, []).then((sink) => {
+        if (getCallRoute() === wanted) void this.applyOutput(sink);
+      });
+      return;
+    }
     const want = this.speakerId;
     if (!want || want === 'default') return;
     void this.setSink(this.audio.availableOutputDevices.has(want) ? want : '');
@@ -898,6 +932,9 @@ class TelnyxEngine implements SoftphoneEngine {
       slot = { callId, expectFrom: opts.expectFrom ?? null, resolve, reject, timer };
       this.pending = slot;
     });
+    // Cancelled or shut down while the server is still being asked: the caller
+    // hears it from the return below, not as an unhandled rejection.
+    leg.catch(() => undefined);
     try {
       await opts.ringServer();
     } catch (err) {
@@ -907,14 +944,23 @@ class TelnyxEngine implements SoftphoneEngine {
       }
       throw err;
     }
+    if (opts.inviteTimeoutMs && slot && this.pending === slot) {
+      const waiting = slot as PendingLeg;
+      clearTimeout(waiting.timer);
+      waiting.timer = setTimeout(() => {
+        if (this.pending === waiting) this.pending = null;
+        waiting.reject(new BrowserLegError('lost'));
+      }, opts.inviteTimeoutMs);
+    }
     return leg;
   }
 
-  cancelConnect() {
+  cancelConnect(opts?: { dropLate?: boolean }) {
     const pending = this.pending;
     if (!pending) return;
     clearTimeout(pending.timer);
     this.pending = null;
+    if (opts?.dropLate) this.late = { expectFrom: pending.expectFrom, until: Date.now() + LATE_INVITE_MS };
     pending.reject(Object.assign(new Error('The wait for the call was cancelled.'), { code: 'cancelled' as const }));
   }
 

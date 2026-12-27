@@ -294,5 +294,5 @@ export const sameHouse = (a: string | null | undefined, b: string | null | undef
 
 /** Where a buyer prospect came from, for tags and campaign filters. */
 export type Method = 'contract' | 'dealmachine' | 'facebook';
-export const METHOD_LABEL: Record<Method, string> = { contract: 'Contract', dealmachine: 'Deal Machine', facebook: 'Facebook' };
+export const METHOD_LABEL: Record<Method, string> = { contract: 'Contract', dealmachine: 'Lead import', facebook: 'Facebook' };
 export const METHOD_TAG: Record<Method, string> = { contract: 'contract-buyer', dealmachine: 'deal-machine', facebook: 'fb-comment' };

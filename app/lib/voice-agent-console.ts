@@ -10,12 +10,13 @@ export const MAX_AGENTS = 10;
 
 // ---- Tabs and paths ---------------------------------------------------------------------------------
 
-export const TAB_IDS = ['identity', 'voice', 'personality', 'script', 'rules', 'offer', 'handling', 'transfer', 'tools', 'knowledge', 'test', 'calls', 'history'] as const;
+export const TAB_IDS = ['identity', 'voice', 'personality', 'script', 'rules', 'offer', 'handling', 'analysis', 'transfer', 'tools', 'knowledge', 'flow', 'test', 'calls', 'history'] as const;
 export type TabId = (typeof TAB_IDS)[number];
 
 const ROOT_TAB: Record<string, TabId> = {
   identity: 'identity', voice: 'voice', personality: 'personality', script: 'script', rules: 'rules', offer_authority: 'offer',
   call_handling: 'handling', channels: 'handling', live_transfer: 'transfer', tools: 'tools', knowledge: 'knowledge',
+  analysis: 'analysis', variables: 'script', packs: 'rules',
 };
 
 /** The tab a settings path is edited on, or null for a path that is not a setting (a general error, `script` alone maps to Script). */
@@ -118,6 +119,12 @@ export const PROMPT_VARIABLES: { name: string; hint: string; empty?: boolean }[]
   { name: 'offer_low', hint: 'Bottom of the approved range. Empty when the agent may not quote.' },
   { name: 'offer_high', hint: 'Top of the approved range (the deal\'s MAO).' },
   { name: 'seller_asking_price', hint: 'What the seller has said they want.' },
+  { name: 'call_goal', hint: 'Why we are calling, on a call the AI follow-up placed. Empty otherwise.' },
+  { name: 'rep_available', hint: '"yes" when the rep a transfer rings is free right now, else "no".' },
+  { name: 'covering_for', hint: 'The rep the caller rang and did not reach, when the agent picked up for them.' },
+  { name: 'opening_line', hint: 'The first line on a call we placed, said once they answer.' },
+  { name: 'attempt_number', hint: 'Which call to them this is, counting the ones we placed before. Empty on an inbound call.' },
+  { name: 'prior_calls', hint: 'The last three calls with them, newest first, one line each.' },
   { name: 'property_facts', hint: 'Beds, baths and condition notes. Always empty for now.', empty: true },
   { name: 'mortgage_payoff_estimate', hint: 'Estimated payoff. Always empty for now.', empty: true },
 ];
@@ -125,13 +132,23 @@ export const PROMPT_VARIABLES: { name: string; hint: string; empty?: boolean }[]
 const VARIABLE_NAMES = new Set(PROMPT_VARIABLES.map((v) => v.name));
 
 /** `{{names}}` in a text that are not variables the agent has: the server strips their braces, so the text would read wrong. */
-export function unknownVariables(text: string): string[] {
+export function unknownVariables(text: string, own: readonly string[] = []): string[] {
   const out: string[] = [];
   for (const m of text.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)) {
     const name = m[1] ?? '';
-    if (!VARIABLE_NAMES.has(name) && !/^system__[a-z_]+$/.test(name) && !out.includes(name)) out.push(name);
+    if (!VARIABLE_NAMES.has(name) && !own.includes(name) && !/^system__[a-z_]+$/.test(name) && !out.includes(name)) out.push(name);
   }
   return out;
+}
+
+/** Every text in the settings that ends up in the prompt, for finding the variables it uses. */
+export function settingsTexts(s: AgentSettings): string[] {
+  return [
+    ...s.script.sections.filter((x) => x.enabled).flatMap((x) => [x.title, x.body]), s.script.raw_prompt_override ?? '', s.script.master_script_text,
+    ...s.rules.dos.map((r) => r.text), ...s.rules.donts.map((r) => r.text), ...s.rules.required_phrases.map((r) => r.text),
+    s.call_handling.voicemail.message_template, s.live_transfer.whisper_message_template,
+    ...s.knowledge.faqs.map((f) => f.a), ...s.knowledge.company_facts,
+  ].filter(Boolean);
 }
 
 // ---- Hours ---------------------------------------------------------------------------------------------------

@@ -12,6 +12,8 @@
 // being an AI is refused (see deniesAi).
 import { toE164 } from './voice-agent.ts';
 import { DYNAMIC_VARIABLES, TOOL_ONLY_VARIABLES } from './voice-agent.ts';
+import { normalizePacks } from './voice-agent-packs.ts';
+import { defaultAnalysisFields, normalizeAnalysisFields, type AnalysisField } from './voice-agent-analysis.ts';
 
 // ---- Keys, tools, variables ---------------------------------------------------
 
@@ -49,10 +51,32 @@ export const TOOL_LABELS: Record<ToolKey, string> = {
 /** Variables the personalize webhook returns on every call; the only {{names}} a prompt may use besides system__*. */
 export const PROMPT_VARIABLES: readonly string[] = DYNAMIC_VARIABLES.filter((v) => !TOOL_ONLY_VARIABLES.includes(v));
 
+/**
+ * An agent's own variables (settings.variables): a name the prompt and the flow may use, where its
+ * value comes from on a real call, and the value a test uses. `fixed` always sends `test`.
+ */
+export const VARIABLE_SOURCES = [
+  'fixed', 'seller.name', 'seller.email', 'seller.phone', 'seller.property_address', 'seller.asking_price', 'seller.motivation', 'seller.timeline',
+  'seller.condition', 'seller.occupancy', 'seller.mortgage', 'seller.decision_makers', 'seller.lead_stage', 'seller.lead_source',
+] as const;
+export type VariableSource = (typeof VARIABLE_SOURCES)[number];
+export type CustomVariable = { name: string; source: VariableSource; test: string };
+export const MAX_CUSTOM_VARIABLES = 20;
+const VAR_NAME_RE = /^[a-z][a-z0-9_]{1,39}$/;
+
+/** Names sanitizeVars keeps besides the built-in ones, while one agent's settings are being normalized. */
+let extraVars: readonly string[] = [];
+/** Run `fn` with `names` allowed as {{variables}} in cleaned text. */
+export function withExtraVars<T>(names: readonly string[], fn: () => T): T {
+  const before = extraVars;
+  extraVars = names;
+  try { return fn(); } finally { extraVars = before; }
+}
+
 /** {{name}} stays when it is a variable the agent has; any other {{...}} loses its braces (ElevenLabs fails a call on a variable it does not know). */
 export function sanitizeVars(text: string): string {
   // Keep the real ones behind private markers while every other brace goes, then put them back.
-  const kept = text.replace(/\{\{\s*([^{}]*?)\s*\}\}/g, (_m, name: string) => (PROMPT_VARIABLES.includes(name) || /^system__[a-z_]+$/.test(name) ? `\u0001${name}\u0002` : name));
+  const kept = text.replace(/\{\{\s*([^{}]*?)\s*\}\}/g, (_m, name: string) => (PROMPT_VARIABLES.includes(name) || extraVars.includes(name) || /^system__[a-z_]+$/.test(name) ? `\u0001${name}\u0002` : name));
   return kept.replace(/\{\{|\}\}/g, '').replace(/\u0001([^\u0002]*)\u0002/g, '{{$1}}');
 }
 
@@ -133,7 +157,10 @@ export type AgentSettings = {
   call_handling: {
     max_call_seconds: number; silence_timeout_s: number; first_response_delay_ms: number; interruption_sensitivity: number;
     turn_eagerness: 'patient' | 'normal' | 'eager';
-    voicemail: { detect: boolean; action: 'leave_message' | 'hang_up'; message_template: string };
+    /** leave_message says `message_template` word for word; ai_message has the agent leave one in its own words for this lead. */
+    voicemail: { detect: boolean; action: 'leave_message' | 'hang_up' | 'ai_message'; message_template: string };
+    /** A phone's call screening ("say your name and why you're calling"): announce and wait for the person, or hang up. */
+    call_screening: 'announce' | 'hang_up';
     call_hours: Hours; retry: { max_attempts: number; gap_hours: number };
     /** Pick up for reps on no answer: Talkr sends a covered rep's unanswered calls to this agent after `ring_seconds`. */
     overflow: { enabled: boolean; ring_seconds: number };
@@ -146,6 +173,12 @@ export type AgentSettings = {
   tools: Record<ToolKey, ToolSetting>;
   knowledge: { faqs: { id: string; q: string; a: string }[]; company_facts: string[] };
   channels: { phone_number_id: string | null; inbound: boolean; outbound: boolean };
+  /** Post-call analysis: what ElevenLabs extracts from every call (voice-agent-analysis.ts). */
+  analysis: { fields: AnalysisField[] };
+  /** The agent's own {{variables}}, on top of the ones every call has. */
+  variables: CustomVariable[];
+  /** Prompt packs that are switched on (voice-agent-packs.ts ids). */
+  packs: string[];
 };
 
 const ALL_DAYS = [...DAYS];
@@ -168,9 +201,10 @@ export function defaultSettings(): AgentSettings {
     call_handling: {
       max_call_seconds: 600, silence_timeout_s: 30, first_response_delay_ms: 0, interruption_sensitivity: 3, turn_eagerness: 'normal',
       voicemail: { detect: true, action: 'leave_message', message_template: 'Hi, this is {{agent_name}} with {{company}}. Please call us back when you can. Thank you.' },
+      call_screening: 'announce',
       call_hours: { days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'], start: '08:00', end: '21:00', tz: 'America/Chicago' },
       retry: { max_attempts: 0, gap_hours: 24 },
-      overflow: { enabled: false, ring_seconds: 20 },
+      overflow: { enabled: false, ring_seconds: 30 },
     },
     live_transfer: {
       // A positive call is warm-transferred to the rep working the lead; booking is the fallback.
@@ -185,6 +219,9 @@ export function defaultSettings(): AgentSettings {
     },
     knowledge: { faqs: [], company_facts: [] },
     channels: { phone_number_id: null, inbound: true, outbound: false },
+    analysis: { fields: defaultAnalysisFields() },
+    variables: [],
+    packs: [],
   };
 }
 
@@ -328,7 +365,7 @@ function ruleList(c: Ctx, o: Rec | undefined, k: 'dos' | 'donts', base: Rule[], 
 // ---- Normalize ----------------------------------------------------------------
 
 const LEGACY_KEYS = ['agent_name', 'company', 'voice_id', 'tts_model', 'voice_stability', 'voice_similarity', 'voice_speed', 'tone', 'opening_style', 'extra_instructions', 'max_call_seconds', 'transfer_number', 'never_mention', 'call_hours'];
-const V2_KEYS = ['identity', 'voice', 'personality', 'script', 'rules', 'offer_authority', 'call_handling', 'live_transfer', 'tools', 'knowledge', 'channels'];
+const V2_KEYS = ['identity', 'voice', 'personality', 'script', 'rules', 'offer_authority', 'call_handling', 'live_transfer', 'tools', 'knowledge', 'channels', 'analysis', 'variables', 'packs'];
 
 /** The flat v1 settings shape, mapped onto v2, so a client that has not moved yet still saves. */
 export function legacyToV2(o: Rec): Rec {
@@ -363,6 +400,31 @@ export function legacyToV2(o: Rec): Rec {
  * cut to its cap).
  */
 export function normalizeSettings(input: unknown, base: AgentSettings = defaultSettings()): NormalizeResult {
+  // The agent's own variables are read first: every text cleaned after this may use them.
+  const errs: string[] = [];
+  const variables = readVariables(isObj(input) ? input.variables : undefined, base.variables ?? [], errs);
+  const r = withExtraVars(variables.map((v) => v.name), () => normalizeWith(input, base));
+  r.settings.variables = variables;
+  return { ...r, errors: [...errs, ...r.errors] };
+}
+
+function readVariables(input: unknown, base: CustomVariable[], errs: string[]): CustomVariable[] {
+  if (input === undefined) return base;
+  if (!Array.isArray(input)) { errs.push('variables must be a list'); return base; }
+  const out: CustomVariable[] = [];
+  input.slice(0, MAX_CUSTOM_VARIABLES).forEach((x, i) => {
+    const o = isObj(x) ? x : {};
+    const name = String(o.name ?? '').trim();
+    if (!VAR_NAME_RE.test(name)) { errs.push(`variables[${i}].name must be lowercase letters, digits and underscores`); return; }
+    if ((DYNAMIC_VARIABLES as readonly string[]).includes(name) || name.startsWith('system__')) { errs.push(`variables[${i}]: ${name} is a variable every call already has`); return; }
+    if (out.some((v) => v.name === name)) { errs.push(`variables[${i}]: ${name} is listed twice`); return; }
+    const source = (VARIABLE_SOURCES as readonly string[]).includes(String(o.source)) ? o.source as VariableSource : 'fixed';
+    out.push({ name, source, test: cleanText(o.test, 200) });
+  });
+  return out;
+}
+
+function normalizeWith(input: unknown, base: AgentSettings): NormalizeResult {
   const c: Ctx = { errs: [], warns: [] };
   const s: AgentSettings = structuredClone(base);
   if (!isObj(input)) return { settings: s, errors: ['settings must be an object'], warnings: [] };
@@ -480,8 +542,9 @@ export function normalizeSettings(input: unknown, base: AgentSettings = defaultS
   chs.turn_eagerness = rEnum(c, ch, 'turn_eagerness', chs.turn_eagerness, 'call_handling.', ['patient', 'normal', 'eager'] as const);
   const vm = ch ? sub(c, ch, 'voicemail', 'call_handling.') : undefined;
   chs.voicemail.detect = rBool(c, vm, 'detect', chs.voicemail.detect, 'call_handling.voicemail.');
-  chs.voicemail.action = rEnum(c, vm, 'action', chs.voicemail.action, 'call_handling.voicemail.', ['leave_message', 'hang_up'] as const);
+  chs.voicemail.action = rEnum(c, vm, 'action', chs.voicemail.action, 'call_handling.voicemail.', ['leave_message', 'hang_up', 'ai_message'] as const);
   chs.voicemail.message_template = rStr(c, vm, 'message_template', chs.voicemail.message_template, 'call_handling.voicemail.', 500, { vars: true });
+  chs.call_screening = rEnum(c, ch, 'call_screening', chs.call_screening, 'call_handling.', ['announce', 'hang_up'] as const);
   chs.call_hours = rHours(c, ch ? sub(c, ch, 'call_hours', 'call_handling.') : undefined, chs.call_hours, 'call_handling.call_hours.');
   const rt = ch ? sub(c, ch, 'retry', 'call_handling.') : undefined;
   chs.retry.max_attempts = rNum(c, rt, 'max_attempts', chs.retry.max_attempts, 'call_handling.retry.', 0, 10);
@@ -555,6 +618,13 @@ export function normalizeSettings(input: unknown, base: AgentSettings = defaultS
   }
   s.channels.inbound = rBool(c, cn, 'inbound', s.channels.inbound, 'channels.');
   s.channels.outbound = rBool(c, cn, 'outbound', s.channels.outbound, 'channels.');
+
+  // analysis
+  const an = sub(c, raw, 'analysis', '');
+  s.analysis.fields = normalizeAnalysisFields(an?.fields, s.analysis?.fields ?? defaultAnalysisFields(), c.errs);
+
+  s.packs = normalizePacks(raw.packs, s.packs ?? []);
+  s.variables = s.variables ?? [];
 
   // Text that tells the agent to deny being an AI is refused wherever it is written.
   for (const [label, text] of freeTexts(s)) {

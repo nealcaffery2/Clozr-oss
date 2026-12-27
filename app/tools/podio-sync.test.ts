@@ -274,10 +274,10 @@ const tied = pickAnySourceDeal([
 ], { partner_key: null, phone: null, email: null });
 check('two live deals, nothing to choose by → ambiguous, nothing written', !!tied && 'ambiguous' in tied && tied.ambiguous.length === 2, tied);
 
-const south = parseAddress('3130 S Birchwood Ave, Durham, NC 27701');
-const plain = parseAddress('3130 Birchwood Ave, Durham, NC 27701');
-check('Podio "3130 S Birchwood Ave" is the property "3130 Birchwood Ave"', sameProperty(south, plain), [addressKey(south!), addressKey(plain!)]);
-const variants = addressVariants('3130 S Birchwood Ave, Durham, NC 27701');
+const south = parseAddress('3130 S Example Ave, Durham, NC 27701');
+const plain = parseAddress('3130 Example Ave, Durham, NC 27701');
+check('Podio "3130 S Example Ave" is the property "3130 Example Ave"', sameProperty(south, plain), [addressKey(south!), addressKey(plain!)]);
+const variants = addressVariants('3130 S Example Ave, Durham, NC 27701');
 check('every address variant includes the directional-stripped line', variants.some((v) => addressKey(v) === addressKey(plain!)), variants.map((v) => v.line1));
 
 check('only an archived duplicate → not recreated',

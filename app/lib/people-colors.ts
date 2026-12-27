@@ -68,6 +68,8 @@ const STATUS: Record<string, Tone> = {
   contacted: tone('#0f766e', '#ccfbf1', '#99f6e4'),
   interested: tone('var(--tx-green, #15803d)', 'var(--positive-soft, #dcfce7)', 'var(--tint-green-3, #bbf7d0)'),
   'not-interested': tone('var(--tx-red, #b91c1c)', 'var(--negative-soft, #fee2e2)', 'var(--tint-red-2, #fecaca)'),
+  // Migration 476: no good number or email left (lib/stages FLYING_DUTCHMAN_COLOR).
+  'flying-dutchman': tone('#4338ca', '#e0e7ff', '#c7d2fe'),
 };
 
 /** The pill colour for a buyer status (VIP, Vetted, Active, Follow-up …). */

@@ -85,12 +85,25 @@ export type MarketSource = {
   listedAt?: string | null;
   views?: unknown;
   allowOffers?: boolean;
+  media?: MarketMedia[];
 };
 
 export function isBuyerPhoto(url: unknown): url is string {
   if (typeof url !== 'string') return false;
   const u = url.trim();
   return /^https:\/\//i.test(u) && !BLOCKED.test(u);
+}
+
+/** A buyer-facing video or 3D tour link, by host or file type. Contracts and deeds never pass. */
+export type MarketMedia = { type: 'video' | 'tour'; url: string; name: string | null };
+const TOUR_HOST = /(matterport\.com|my\.matterport|asteroom\.com|kuula\.co|cloudpano\.com|zillow\.com\/view-imx|iguide|teliportme|ricoh360|eye-spy360)/i;
+const VIDEO_HOST = /(youtube\.com|youtu\.be|vimeo\.com|loom\.com|wistia|vidyard)/i;
+export function mediaKind(url: unknown, contentType?: unknown): 'video' | 'tour' | null {
+  if (!isBuyerPhoto(url)) return null;
+  const u = String(url);
+  if (TOUR_HOST.test(u)) return 'tour';
+  if (VIDEO_HOST.test(u) || /\.(mp4|mov|webm|m4v)(\?|#|$)/i.test(u) || /^video\//i.test(String(contentType ?? ''))) return 'video';
+  return null;
 }
 
 export function moneyAmount(n: unknown): number | null {
@@ -101,6 +114,18 @@ export function moneyAmount(n: unknown): number | null {
   }
   const v = Number(n);
   return Number.isFinite(v) && v > 0 ? Math.round(v) : null;
+}
+
+/**
+ * What a buyer pays: the marketed price, or when none is set the acquisition
+ * (contract) price plus $20,000. The bare contract price is never shown.
+ */
+export const BUYER_MARKUP = 20_000;
+export function buyerPrice(marketed: unknown, contract: unknown): number | null {
+  const m = moneyAmount(marketed);
+  if (m) return m;
+  const c = moneyAmount(contract);
+  return c ? c + BUYER_MARKUP : null;
 }
 
 export function moneyLabel(n: number | null): string | null {
@@ -199,7 +224,7 @@ export function fromFeed(row: Record<string, unknown>): Listing {
     beds: pair.beds,
     baths: countOf(row.bathsCount ?? row.baths) ?? pair.baths,
     sqft: countOf(row.sqft),
-    photos: unique.slice(0, 24),
+    photos: unique.slice(0, MARKET_PHOTOS),
     buyerReportUrl: publicHttps(row.buyerReportUrl ?? row.buyer_report_url),
     compsUrl: publicHttps(row.compsUrl ?? row.cma_url ?? row.cmaUrl),
     occupancy: row.occupancy ? String(row.occupancy) : null,
@@ -257,6 +282,8 @@ export function lockCard(card: Record<string, unknown>): Record<string, unknown>
     cma_url: null,
     hasReport: !!card.buyerReportUrl,
     hasComps: !!card.compsUrl,
+    media: [],
+    mediaCount: Number(card.mediaCount) || (Array.isArray(card.media) ? card.media.length : 0),
     slug: '',
     url: '',
     packageUrl: '',
@@ -319,12 +346,14 @@ export function toMarketCard(s: MarketSource): Record<string, unknown> {
   const address = reveal ? (s.line1 || s.headline || 'Investment property') : 'Address on request';
   const city = s.city || '';
   const state = s.state || '';
-  const price = moneyAmount(s.asking ?? s.marketed ?? s.offer);
+  const price = buyerPrice(s.marketed, s.offer);
   const arv = moneyAmount(s.arv);
   const repairs = moneyAmount(s.rehab);
   const beds = countOf(s.beds);
   const baths = countOf(s.baths);
-  const photos = [...new Set([s.heroUrl, ...s.photos].filter(isBuyerPhoto))].slice(0, 24);
+  const photos = [...new Set([s.heroUrl, ...s.photos].filter(isBuyerPhoto))].slice(0, MARKET_PHOTOS);
+  // Video and 3D tours: full cards only (a tour can show the street).
+  const media = (s.media ?? []).filter((m) => isBuyerPhoto(m.url) && (m.type === 'video' || m.type === 'tour')).slice(0, 12);
   const place = reveal
     ? [s.line1, [city, state].filter(Boolean).join(', ')].filter(Boolean).join(' · ')
     : [city, state].filter(Boolean).join(', ') || 'Address on request';
@@ -376,6 +405,8 @@ export function toMarketCard(s: MarketSource): Record<string, unknown> {
     hasReport: !!publicHttps(s.buyerReportUrl),
     hasComps: !!publicHttps(s.cmaUrl),
     allowOffers: s.allowOffers !== false,
+    media,
+    mediaCount: media.length,
     locked: false,
   };
 }
@@ -385,4 +416,21 @@ export function daysSince(iso: string | null, now = Date.now()): number | null {
   if (!iso) return null;
   const t = Date.parse(iso);
   return Number.isFinite(t) ? Math.max(0, Math.floor((now - t) / 86_400_000)) : null;
+}
+
+/** Most photos one deal shows on the marketplace. */
+export const MARKET_PHOTOS = 100;
+
+/**
+ * One photo set per deal. COMPR keeps its own copy of the deal's photos
+ * ("COMPR photo N"), so a deal with its own uploads holds every picture twice;
+ * the marketplace showed both, interleaved. Our uploads win; the COMPR copies
+ * stand in only when a deal has nothing else.
+ */
+export function buyerPhotoSet(rows: { url: string; name?: string | null }[], max = MARKET_PHOTOS): string[] {
+  const ok = rows.filter((r) => isBuyerPhoto(r.url));
+  const own = ok.filter((r) => !/^COMPR photo \d+$/i.test(String(r.name ?? '')));
+  const out: string[] = [];
+  for (const r of own.length ? own : ok) if (out.length < max && !out.includes(r.url)) out.push(r.url);
+  return out;
 }

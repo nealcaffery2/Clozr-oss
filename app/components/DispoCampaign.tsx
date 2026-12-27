@@ -35,7 +35,7 @@ type Props = {
   buyer?: (id: number) => BuyerInfo | null;
   onCall?: (name: string, phone: string) => void;
   onOpenBuyer?: (id: number) => void;
-  onQueue?: (buyerIds: number[]) => void | Promise<void>;
+  onQueue?: (buyerIds: number[], dealId?: number | null) => void | Promise<void>;
   onAgent?: (buyerIds: number[]) => void | Promise<void>;
   /** Where a blank {{beds}} gets fixed: the deal's property facts, and a quick fill that saves there. */
   factFix?: FactFix;
@@ -56,6 +56,7 @@ function Campaigns({ workspaceId, dealId, canWrite, isMobile, dealFields, textCt
   workspaceId: number; dealId: number; dealFields: Record<string, string>; textCtx: { repName: string; company: string }; demo: DemoMarketing | null;
 }) {
   const [results, setResults] = useState<CampaignResults | null>(() => (demo ? demo.results : null));
+  const [resultsError, setResultsError] = useState<string | null>(null);
   const [building, setBuilding] = useState(false);
   // The full builder opens first; the one-screen quick send is a click away.
   const [advanced, setAdvanced] = useState(true);
@@ -64,12 +65,19 @@ function Campaigns({ workspaceId, dealId, canWrite, isMobile, dealFields, textCt
   const [prefill] = useState(() => (demo ? [] : takePrefill(dealId, false)));
   useEffect(() => { if (!demo) takePrefill(dealId); }, [dealId, demo]);
   const [tick, setTick] = useState(0);
-  const refresh = useCallback(() => setTick((t) => t + 1), []);
+  const refresh = useCallback(() => {
+    setResultsError(null);
+    setTick((t) => t + 1);
+  }, []);
 
   useEffect(() => {
     if (demo) return;
     let live = true;
-    void loadResults(workspaceId, dealId).then((r) => { if (live && r.ok) setResults(r.data); });
+    void loadResults(workspaceId, dealId).then((r) => {
+      if (!live) return;
+      if (r.ok) setResults(r.data);
+      else setResultsError(r.message);
+    });
     return () => { live = false; };
   }, [workspaceId, dealId, tick, demo]);
 
@@ -119,6 +127,11 @@ function Campaigns({ workspaceId, dealId, canWrite, isMobile, dealFields, textCt
           </div>
           {composer}
         </>
+      ) : resultsError ? (
+        <div className="mk-card" style={{ padding: '16px', display: 'grid', gap: '10px', justifyItems: 'start' }}>
+          <span role="alert">Could not load campaign history. {resultsError}</span>
+          <Btn size="sm" onClick={refresh}>Retry</Btn>
+        </div>
       ) : results ? (
         <Results workspaceId={workspaceId} dealId={dealId} results={results} canWrite={canWrite} isMobile={isMobile} onToast={onToast}
           onChanged={demo ? () => onToast('Results refreshed (demo)') : refresh} onNew={() => setBuilding(true)}

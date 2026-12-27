@@ -57,6 +57,8 @@ export interface DesktopNotice {
   body?: string;
   /** Repeats of the same tag replace rather than stack — five texts, one toast. */
   tag?: string;
+  /** No operating-system sound: the page plays its own tone on the alert speaker (lib/phone-audio playEvent). */
+  silent?: boolean;
 }
 
 /**
@@ -73,7 +75,7 @@ export function showDesktopNotification(notice: DesktopNotice): void {
       icon: '/favicon.svg',
       // A focused tab already plays the in-page tone. In the background that
       // tone is often blocked, so the operating system sound is the one heard.
-      silent: looking(),
+      silent: looking() || !!notice.silent,
     });
     n.onclick = () => {
       try {
@@ -83,7 +85,7 @@ export function showDesktopNotification(notice: DesktopNotice): void {
       }
       n.close();
     };
-    // Gone after 5 s, so they never pile up in the corner (Sam 2026-11-05).
+    // Gone after 5 s, so they never pile up in the corner.
     window.setTimeout(() => n.close(), 5000);
   } catch {
     /* quota, an origin that lost permission mid-session, a headless context */

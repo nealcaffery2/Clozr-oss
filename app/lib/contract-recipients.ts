@@ -110,7 +110,7 @@ export type ContractIds = { sellerId: number | null; dealId: number | null; buye
  * The company's own signer and CC rows are left alone.
  */
 export async function tieContractToCrm<T extends Row>(
-  workspaceId: number, rows: T[], ids: ContractIds, userId: string | null,
+  workspaceId: number, rows: T[], ids: ContractIds, userId: string | null, saveUnlinked = true,
 ): Promise<{ ok: true; rows: T[]; ids: ContractIds; saved: string[] } | { ok: false; message: string }> {
   const out = { ...ids };
   const saved: string[] = [];
@@ -118,7 +118,7 @@ export async function tieContractToCrm<T extends Row>(
   for (const r of rows) {
     const kind = r.party === 'seller' || r.party === 'seller2' ? 'seller' : r.party === 'buyer' ? 'buyer' : null;
     const linked = !!(r.seller_id || r.buyer_id || r.vendor_id || r.user_id);
-    if (!kind || linked || !(r.name ?? '').trim()) { next.push(r); continue; }
+    if (!saveUnlinked || !kind || linked || !(r.name ?? '').trim()) { next.push(r); continue; }
     const s = await saveRecipientToCrm(workspaceId, { name: String(r.name), email: r.email, phone: r.phone }, kind, userId);
     if (!s.ok) return { ok: false, message: `${r.name}: ${s.message}` };
     if (!s.existing) saved.push(String(r.name));

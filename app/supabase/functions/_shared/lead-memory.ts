@@ -6,7 +6,7 @@
 // The shapes, the cleaning and the no-model fallback live in lib/lead-memory.ts
 // so the browser card reads the same definition.
 import { WRITING_RULE } from './no-ai-slop.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { CLAUDE_HAIKU_MODEL, cachedSystem } from './models.ts';
 import { recordUsage } from './ai-usage.ts';

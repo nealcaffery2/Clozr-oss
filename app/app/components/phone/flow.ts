@@ -93,9 +93,9 @@ export function blankNode(type: StepType): FlowNode {
       const day: Array<[string, string]> = [['09:00', '17:00']];
       return { type, timezone: 'America/Chicago', schedule: { mon: day, tue: day, wed: day, thu: day, fri: day }, holidays: [], open: null, closed: null };
     }
-    case 'ring': return { type, strategy: 'all', targets: [{ kind: 'everyone' }], timeout_seconds: 20, no_answer: null };
+    case 'ring': return { type, strategy: 'all', targets: [{ kind: 'everyone' }], timeout_seconds: 30, no_answer: null };
     case 'menu': return { type, greeting: { tts: 'Thanks for calling. Press 1 to reach our team.' }, options: { '1': null }, timeout_seconds: 6, repeat: 1, no_input: null };
-    case 'forward': return { type, to: { kind: 'e164', e164: '' }, timeout_seconds: 25, no_answer: null };
+    case 'forward': return { type, to: { kind: 'e164', e164: '' }, timeout_seconds: 30, no_answer: null };
     case 'number_flow': return { type, phone_number_id: '' };
     case 'voicemail': return { type, greeting: null, user_id: null };
     case 'hangup': return { type, message: null };

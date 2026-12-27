@@ -171,8 +171,12 @@ async function main() {
   assert.equal(preflight(m, 'bulk', tue10pm)!.code, 'window');
   assert.equal(preflight(m, 'one_to_one', tue10pm), null, '1:1 mail is not held to the window');
   assert.equal(preflight({ ...m, paused: true, paused_reason: 'bounces' }, 'transactional', tue10pm), null, 'signing links still go out');
+  assert.equal(preflight({ ...m, paused: true, paused_reason: 'bounces' }, 'one_to_one', tue10pm), null, "a rep's own 1:1 mail is never held by a pause");
+  assert.equal(preflight({ ...m, paused: true, paused_reason: 'bounces' }, 'bulk', tue10pm)!.code, 'paused', 'a pause still holds bulk');
   assert.equal(limitsFor(m, 'one_to_one', fri4pm).gap, 0);
-  const r = refusal(m, 'one_to_one', { today: 34, last_hour: 3, hour_oldest: null, last_sent_at: null }, 1, new Date('2026-09-04T20:00:00Z'));
+  assert.ok(limitsFor(m, 'one_to_one', fri4pm).daily >= 1_000_000 && limitsFor(m, 'one_to_one', fri4pm).hourly >= 1_000_000, "a rep's own 1:1 mail is never capped");
+  assert.ok(limitsFor(m, 'bulk', fri4pm).hourly < 1_000_000, 'bulk is still capped');
+  const r = refusal(m, 'bulk', { today: 34, last_hour: 3, hour_oldest: null, last_sent_at: null }, 1, new Date('2026-09-04T20:00:00Z'));
   assert.equal(r.code, 'daily_cap');
   assert.ok(r.message.includes('34 of 34') && r.message.includes('warm-up day 4'), r.message);
 

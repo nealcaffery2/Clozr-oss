@@ -52,9 +52,10 @@ test('an email is not marked down for carrying several links, but a text is', ()
   assert.ok(reviewMessage('Text', 'brief-sms', 'sms', two));
 });
 
-test('a link shortener blocks with no suggestion to apply', () => {
+// #731: a text never refuses a link; a shortened one warns.
+test('a link shortener warns, never blocks', () => {
   const r = reviewMessage('Text', 'brief-sms', 'sms', 'See it: https://bit.ly/abc');
-  assert.ok(r?.check.blocked);
+  assert.ok(r && !r.check.blocked && r.check.findings.some((f) => f.severity === 'warn' && f.found.includes('bit.ly')));
 });
 
 test('the suggested wording lands in a designed email without touching a tag', () => {

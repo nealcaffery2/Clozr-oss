@@ -149,6 +149,7 @@ assert.deepEqual(parseCalled(null, day), {});
 const todayRows = ['a', 'b', 'c', 'd'].map((id) => ({ done: id === 'c', target: { personId: id } }));
 assert.deepEqual(uncalled(todayRows, called).map((r) => r.target.personId), ['d'], 'restart skips the dialed and the done');
 assert.deepEqual(uncalled([{ done: false, target: {} }], called).length, 1, 'a row with no record is kept');
+assert.equal(uncalled(todayRows, {}).length, todayRows.filter((r) => !r.done).length, 'reset offers everyone still open again');
 
 // ---- run it again
 const origin = [row('a', '1'), row('b', '2'), row('c', '3'), row('d', '4'), row('e', '5'), vendor('6')];

@@ -1,26 +1,29 @@
 'use client';
 
-// The deal page's blocks (Settings › Try new design, desktop): the hero with
+// The deal page's blocks (desktop): the hero with
 // the house and the toolbar, Key Numbers, Property Details beside Deal Info,
 // the summary feed (Activity, Notes, Tasks, Files), and the right rail of
 // Photos, Comps & Valuation and Files & Documents. SellerRecord.tsx lays
 // them out; "View all" there swaps the summary feed for the full tabs and
 // the composer.
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { RepPicker } from '@/components/ds/RepPicker';
 import { PropertyPhoto } from '@/components/PropertyPhoto';
-import { UserAvatar } from '@/components/UserAvatar';
-import { Icon } from '@/app/components/talkr/Icon';
-import { CheckSquare, ChevronDown, Copy, ExternalLink, MessageSquare, Pencil, Phone } from 'lucide-react';
-import { Mark } from '@/components/ds/mark';
-import { factValue } from './PropertyCard';
-import { parseMoney } from './record-logic';
+import { CheckSquare, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, MessageSquare, Pencil, Phone } from '@/lib/icons';
+import { CopyButton } from '@/app/components/talkr/CopyPhone';
+import { EditableName, factValue } from './PropertyCard';
 import { MoreMenu, type MoreItem } from './MoreMenu';
-import { FilesBlock } from './RecordBlocks';
+import { ContractsBlock, FilesBlock } from './RecordBlocks';
+import { SubmissionsPanel } from './SubmissionsPanel';
+import { ActivityStream } from './ActivityStream';
+import { Composer } from './Composer';
+import { DialerTexts } from '@/app/components/talkr/DialerTexts';
+import { AiAgentToggle } from '@/app/components/ai-agent/AiAgentToggle';
+import { PortalListingAction } from './PortalListingAction';
+import { dbId } from '@/lib/crm';
 
-const money = (n: number | null | undefined) => (n == null ? '—' : (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('en-US'));
 const has = (v: string | null | undefined) => !!v && !!v.trim() && v.trim() !== '—';
 
 /** Every stage the record can move to, grouped the way the stage picker groups them. */
@@ -50,7 +53,10 @@ export function StageSelect({ V, pill, selectRef }: { V: ClozrView; pill?: boole
 }
 
 /** Photo, address, the house in one line, its source; the stage and the toolbar on the right. */
-export function DealHero({ V, moreItems, onText, stageRef }: { V: ClozrView; moreItems: MoreItem[]; onText: () => void; stageRef?: React.Ref<HTMLSelectElement> }) {
+export function DealHero({ V, moreItems, onText, stageRef, filesOpen, onAddLink }: {
+  V: ClozrView; moreItems: MoreItem[]; onText: () => void; stageRef?: React.Ref<HTMLSelectElement>;
+  filesOpen: boolean; onAddLink: () => void;
+}) {
   const f = (k: string) => factValue(V.propFacts, k);
   const beds = f('Beds'), baths = f('Baths');
   const facts = [
@@ -75,14 +81,27 @@ export function DealHero({ V, moreItems, onText, stageRef }: { V: ClozrView; mor
               <Pencil size={16} aria-hidden />
             </button>
           ) : null}
+          {has(V.P.addr) ? <CopyButton value={V.P.merge.full_address || V.P.addr} label="Copy the full address" size={28} /> : null}
         </div>
         <div className="rec3-hero-facts">
           {facts.map((x, i) => <React.Fragment key={i}>{i ? <span aria-hidden className="rec3-sep">·</span> : null}<span>{x}</span></React.Fragment>)}
           {has(V.P.source) ? <span className="rec3-source">Source: {V.P.source}</span> : null}
         </div>
+        {/* Who to reach, each one press to copy; and the partner's own portal on an institutional submission. */}
+        <div className="rec3-hero-contact" data-testid="record-contact">
+          <span className="rec3-contact-name"><EditableName as="span" V={V} style={{ font: 'inherit', letterSpacing: 'inherit' }} /></span>
+          {has(V.P.phone) ? <span className="rec3-contact-chip"><button type="button" className="rec3-contact-link rec-press" onClick={V.callPerson} title="Call (C)">{V.P.phone}</button><CopyButton value={V.P.phone} label={`Copy ${V.P.phone}`} size={24} /></span> : null}
+          {V.P.email.includes('@') ? <span className="rec3-contact-chip"><span className="rec3-contact-text" title={V.P.email}>{V.P.email}</span><CopyButton value={V.P.email} label={`Copy ${V.P.email}`} size={24} /></span> : null}
+          <PortalListingAction portal={V.recordPortal} filesOpen={filesOpen} onAddLink={onAddLink} />
+        </div>
       </div>
       <div className="rec3-actions" role="toolbar" aria-label={'Act on ' + V.P.addr}>
         <StageSelect V={V} pill selectRef={stageRef} />
+        {V.can.dealSheet ? (
+          <button type="button" data-testid="open-deal-sheet" className="rec3-btn rec-press" onClick={() => V.openDealSheet()} title="This deal's sheet">
+            Deal sheet
+          </button>
+        ) : null}
         {V.comprLinked ? (
           <button type="button" data-testid="open-in-compr" className="rec3-btn rec-press" onClick={V.openCompr} title="The COMPR report in its own window">
             Open in COMPR <ExternalLink size={15} aria-hidden />
@@ -93,6 +112,8 @@ export function DealHero({ V, moreItems, onText, stageRef }: { V: ClozrView; mor
             {V.comprRunning ? 'Running COMPR…' : 'Run COMPR'} <ExternalLink size={15} aria-hidden />
           </button>
         )}
+        <AiAgentToggle workspaceId={V.liveIds?.workspaceId} kind="seller" recordId={V.liveIds && V.P.id ? dbId(V.P.id) : null}
+          recordName={V.P.name} canWrite={!!V.liveIds?.canWrite} />
         <button type="button" className="rec3-btn rec3-btn-call rec-press" onClick={V.callPerson} title="Call (C)">
           <Phone size={16} aria-hidden /> Call
         </button>
@@ -111,33 +132,6 @@ function CardHead({ title, action }: { title: React.ReactNode; action?: React.Re
       <h2 className="rec3-title">{title}</h2>
       {action}
     </div>
-  );
-}
-
-/** Asking, ARV, rehab, MAO and the spread (MAO over asking), in one strip. */
-export function KeyNumbersCard({ V, onEdit }: { V: ClozrView; onEdit: () => void }) {
-  const o = V.offerCard;
-  const asking = parseMoney(V.P.asking || '');
-  const spread = asking != null && o.mao != null ? o.mao - asking : null;
-  const cells = [
-    { k: 'Asking Price', v: money(asking) },
-    { k: 'ARV', v: o.arvLabel },
-    { k: 'Est. Rehab', v: o.rehabLabel },
-    { k: 'Max Allowable Offer', v: o.maoLabel },
-    { k: 'Est. Spread', v: money(spread), tone: spread == null ? undefined : spread >= 0 ? 'var(--tx-green, #15803d)' : 'var(--tx-red, #b91c1c)', hint: 'MAO minus asking' },
-  ];
-  return (
-    <section aria-labelledby="rec3-num-title" className="rec3-card" data-testid="key-numbers">
-      <CardHead title={<span id="rec3-num-title">Key Numbers</span>} action={<button type="button" className="rec3-link rec-press" aria-label="Edit key numbers" onClick={onEdit}>Edit</button>} />
-      <div className="rec3-numbers">
-        {cells.map((c) => (
-          <div key={c.k} className="rec3-number" title={c.hint}>
-            <div className="rec3-label">{c.k}</div>
-            <div className="rec3-num rec-money" style={{ color: c.v === '—' ? 'var(--ink, #18181b)' : c.tone }}>{c.v}</div>
-          </div>
-        ))}
-      </div>
-    </section>
   );
 }
 
@@ -198,7 +192,7 @@ export function DealInfoCard({ V, onEdit }: { V: ClozrView; onEdit: () => void }
     <section aria-labelledby="rec3-deal-title" className="rec3-card" data-testid="deal-info">
       <CardHead title={<span id="rec3-deal-title">Deal Info</span>} action={<button type="button" className="rec3-link rec-press" aria-label="Edit deal info" onClick={onEdit}>Edit</button>} />
       <dl className="rec3-list rec3-info">
-        <Row k="Seller"><span className="rec3-plain" title={V.P.name}>{V.P.name}</span></Row>
+        <Row k="Seller"><span className="rec3-plain" title={V.P.name}><EditableName as="span" V={V} style={{ font: 'inherit', letterSpacing: 'inherit' }} /></span></Row>
         <Row k="Stage"><StageSelect V={V} /></Row>
         <Row k="Deal Type">
           {V.can.dealSheet ? (
@@ -260,6 +254,7 @@ function NextAction({ V }: { V: ClozrView }) {
             <>
               <div onClick={() => setMenu(false)} style={{ position: 'fixed', inset: 0, zIndex: 44 }} />
               <div role="menu" className="rec3-menu">
+                <button type="button" role="menuitem" className="cz-menu-item" onClick={() => { setMenu(false); V.editNextTask(); }} title="Change the title, type, due time, owner or note; or delete it">Edit task</button>
                 <button type="button" role="menuitem" className="cz-menu-item" onClick={() => { setMenu(false); V.rescheduleNext('tomorrow'); }}>Reschedule to tomorrow 9 AM</button>
                 <button type="button" role="menuitem" className="cz-menu-item" onClick={() => { setMenu(false); V.scheduleNext(); }}>Schedule another task</button>
               </div>
@@ -271,75 +266,107 @@ function NextAction({ V }: { V: ClozrView }) {
   );
 }
 
-type FeedTab = 'Activity' | 'Notes' | 'Tasks' | 'Files';
 
 /** When a feed row happened, in full: "Oct 11, 2026, 1:02 AM". */
-function fullStamp(at: string | null | undefined) {
-  const t = at ? Date.parse(at) : NaN;
-  return Number.isFinite(t) ? new Date(t).toLocaleString('en-US', { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : null;
+
+/** The centre card's tabs. Email, Activity and Notes are the record's own stream (filtered) with the composer under it. */
+export type CenterTab = 'Email' | 'SMS' | 'Activity' | 'Notes' | 'Tasks' | 'Files' | 'Submissions' | 'Contracts';
+const CENTER_TABS: CenterTab[] = ['Email', 'SMS', 'Activity', 'Notes', 'Tasks', 'Files', 'Submissions', 'Contracts'];
+/** The stream filter (useClozr typeFilter reads personTab) and the composer channel for each stream tab. */
+const STREAM: Partial<Record<CenterTab, { personTab: string; channel: 'Email' | 'Text' | 'Note' }>> = {
+  Email: { personTab: 'Emails', channel: 'Email' },
+  Activity: { personTab: 'Activity', channel: 'Text' },
+  Notes: { personTab: 'Notes', channel: 'Note' },
+};
+/** The tab a record opens on: Email, unless another screen handed over texts, notes or a call. */
+const centerOf = (personTab: string): CenterTab => (personTab === 'Texts' ? 'SMS' : personTab === 'Notes' ? 'Notes' : personTab === 'Calls' ? 'Activity' : 'Email');
+
+/** Its children one beat after the card paints, so the record opens on the email box without waiting on a feed. */
+function Later({ children }: { children: React.ReactNode }) {
+  const [on, setOn] = useState(false);
+  useEffect(() => { const t = setTimeout(() => setOn(true), 250); return () => clearTimeout(t); }, []);
+  return on ? <>{children}</> : <p className="rec3-feed-empty" role="status">Loading…</p>;
 }
 
 /**
- * The summary feed: Activity and Notes as one line each, the open tasks, the
- * deal's files. View all opens the full tabs with the composer.
+ * The centre of the deal page: Email (the record's emails with the email box,
+ * the subject starting as the full address), SMS (the inbox's own thread and
+ * composer for this number), Activity (the classic record's full timeline:
+ * calls with recordings and insights, texts, emails, pins, notes, the
+ * composer), Notes, Tasks, Files, Submissions (every form post that landed
+ * on this person, with its answers) and Contracts. View all opens every tab
+ * the classic record has.
  */
-export function SummaryFeed({ V, onViewAll }: { V: ClozrView; onViewAll: () => void }) {
-  const [tab, setTab] = useState<FeedTab>(V.personTab === 'Notes' ? 'Notes' : 'Activity');
-  const pick = (t: FeedTab) => {
-    setTab(t);
-    // The feed's rows filter on personTab (useClozr typeFilter).
-    if (t === 'Activity' || t === 'Notes') V.setPersonTab(t);
+export function RecordCenter({ V, me, inputRef, onViewAll }: { V: ClozrView; me: string | null; inputRef: React.MutableRefObject<HTMLTextAreaElement | null>; onViewAll: () => void }) {
+  const [tab, setTab] = useState<CenterTab>(() => centerOf(V.personTab));
+  const sync = (t: CenterTab) => {
+    const st = STREAM[t];
+    if (!st) return;
+    // The stream's filter reads personTab (useClozr typeFilter); Activity and Notes also set the composer's channel.
+    if (V.personTab !== st.personTab) V.setPersonTab(st.personTab);
+    if (t !== 'Email') V.composerTabs.find((c) => c.label === st.channel)?.go();
   };
-  const rows = (V.timelineItems || []).slice(0, 8);
+  const pick = (t: CenterTab) => { setTab(t); sync(t); };
+  // On open, the filter follows the tab the card starts on. Only the open tab is ever mounted: nothing else loads until it is clicked.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { sync(tab); }, []);
+  const phone = V.P.phone && V.P.phone !== '—' ? V.P.phone : '';
+  const stream = STREAM[tab];
   return (
-    <section aria-label="Activity" className="rec3-card rec3-feed">
+    <section aria-label="Messages and activity" className="rec3-card rec3-feed">
       <div className="rec3-feed-head">
-        <div role="tablist" aria-label="Record feed" className="rec3-tabs">
-          {(['Activity', 'Notes', 'Tasks', 'Files'] as const).map((t) => (
+        <div role="tablist" aria-label="Record" className="rec3-tabs">
+          {CENTER_TABS.map((t) => (
             <button key={t} type="button" role="tab" id={`rec3-tab-${t}`} aria-selected={tab === t} aria-controls="rec3-feed-panel" className="rec3-tab" onClick={() => pick(t)}>{t}</button>
           ))}
         </div>
-        <button type="button" className="rec3-btn rec3-btn-sm rec-press" onClick={onViewAll} title="Every tab, with the composer">
-          View all <ExternalLink size={13} aria-hidden />
+        <button type="button" className="rec3-btn rec3-btn-sm rec-press" onClick={onViewAll} title="Every tab: calls, automations, history, details">
+          All tabs <ExternalLink size={13} aria-hidden />
         </button>
       </div>
-      <div role="tabpanel" id="rec3-feed-panel" aria-labelledby={`rec3-tab-${tab}`}>
-        {tab === 'Tasks' ? (
+      <div role="tabpanel" id="rec3-feed-panel" aria-labelledby={`rec3-tab-${tab}`} className="rec3-center-body">
+        {stream ? (
+          <>
+            {/* Email: the box first, so it is ready to write; Activity and Notes: the stream, the box under it. */}
+            {tab === 'Email' ? <div className="rec2-composer"><Composer V={V} inputRef={inputRef} only="Email" /></div> : null}
+            <div className="rec2-feed-scroll rec3-center-stream">
+              <Later key={tab}><ActivityStream V={V} me={me} empty={tab === 'Email' ? 'No emails with them yet.' : tab === 'Notes' ? 'No notes yet.' : undefined} /></Later>
+            </div>
+            {tab !== 'Email' ? <div className="rec2-composer"><Composer V={V} inputRef={inputRef} /></div> : null}
+          </>
+        ) : tab === 'SMS' ? (
+          phone ? (
+            <div className="talkr-dialer rec3-center-sms"><DialerTexts V={V} phone={phone} fill textOnly /></div>
+          ) : <p className="rec3-feed-empty">No phone number on this record to text.</p>
+        ) : tab === 'Tasks' ? (
           <ul className="rec3-feed-list">
             {V.hasNextTask ? (
               <li className="rec3-feed-row">
                 <span className="rec3-feed-icon" aria-hidden><CheckSquare size={16} /></span>
                 <span className="rec3-feed-body"><span className="rec3-feed-title">{V.nextTaskLabel}</span><span className="rec3-feed-meta">{V.nextTaskDue} · {V.nextTaskAssignee}</span></span>
+                <button type="button" className="rec3-link rec-press" onClick={V.editNextTask} aria-label={`Edit task: ${V.nextTaskLabel}`}>Edit</button>
               </li>
             ) : null}
             {V.personTasks.map((t, i) => (
               <li key={i} className="rec3-feed-row">
                 <input type="checkbox" checked={t.done} onChange={t.toggle} aria-label={`Done: ${t.title}`} className="rec3-check" />
                 <span className="rec3-feed-body"><span className="rec3-feed-title" style={t.done ? { textDecoration: 'line-through', color: 'var(--meta, #71717a)' } : undefined}>{t.title}</span>{t.due ? <span className="rec3-feed-meta">{t.due}</span> : null}</span>
+                <button type="button" className="rec3-link rec-press" onClick={t.edit} aria-label={`Edit task: ${t.title}`}>Edit</button>
               </li>
             ))}
             {!V.hasNextTask && !V.personTasks.length ? <li className="rec3-feed-empty">No tasks on this record.</li> : null}
           </ul>
         ) : tab === 'Files' ? (
-          <div style={{ padding: '4px 20px 20px' }}><FilesBlock V={V} compact hideTitle /></div>
+          <div style={{ padding: '4px 20px 20px' }}><FilesBlock V={V} hideTitle /></div>
+        ) : tab === 'Submissions' ? (
+          <SubmissionsPanel workspaceId={V.liveIds?.workspaceId ?? null} sellerId={V.liveIds?.sellerId ?? null}
+            saved={[
+              // What Details and the Submission tab draw as the form's answers and its notes (sellers.intake).
+              ...(V.personFields || []).filter((f) => f.section === 'form' && has(f.v)).map((f) => ({ q: f.k, a: f.v })),
+              ...(V.recordSubmission?.notes ? [{ q: 'Submission notes', a: V.recordSubmission.notes }] : []),
+            ]} />
         ) : (
-          <ul className="rec3-feed-list">
-            {rows.map((t) => {
-              const stamp = fullStamp(t.at);
-              return (
-                <li key={t.id} className="rec3-feed-row">
-                  {t.avatar ? <UserAvatar name={t.who} src={t.avatar} size={36} radius="999px" border="0" />
-                    : <span className="rec3-feed-icon" aria-hidden style={{ color: t.color, background: `color-mix(in srgb, ${t.color} 12%, var(--surface, #fff))` }}>{t.icon ? <Icon name={t.icon} size={17} /> : <Mark label={t.chan} />}</span>}
-                  <span className="rec3-feed-body">
-                    <span className="rec3-feed-title">{t.title}</span>
-                    <span className="rec3-feed-meta">{[stamp, `by ${t.actor || t.who}`].filter(Boolean).join(' · ')}</span>
-                  </span>
-                  <span className="rec3-feed-time rec-money">{t.time}</span>
-                </li>
-              );
-            })}
-            {!rows.length ? <li className="rec3-feed-empty">{tab === 'Notes' ? 'No notes yet.' : 'No activity yet.'}</li> : null}
-          </ul>
+          <div style={{ padding: '4px 20px 20px' }}><ContractsBlock V={V} /></div>
         )}
       </div>
     </section>
@@ -416,13 +443,22 @@ export function CompsCard({ V }: { V: ClozrView }) {
   );
 }
 
-/** The deal's documents (DealFiles), under the mockup's heading. */
-export function FilesCard({ V, onViewAll }: { V: ClozrView; onViewAll: () => void }) {
+/** Back to the list, then Previous and Next through it (the arrow keys do the same). */
+export function RecordNav({ V, children }: { V: ClozrView; children: React.ReactNode }) {
+  const [at, of] = V.recordListPos ? V.recordListPos.split(' of ').map(Number) : [0, 0];
   return (
-    <section aria-labelledby="rec3-files-title" className="rec3-card" data-testid="record-files">
-      <CardHead title={<span id="rec3-files-title">Files &amp; Documents</span>}
-        action={<button type="button" className="rec3-link rec-press" onClick={onViewAll}>View all</button>} />
-      <FilesBlock V={V} compact hideTitle />
-    </section>
+    <div className="rec3-nav">
+      {children}
+      {V.recordListPos ? (
+        <span className="rec3-nav-step" role="group" aria-label="Move through the list">
+          <button type="button" className="rec3-btn rec3-btn-sm rec-press" onClick={() => V.moveOpenRecord(-1)} disabled={at <= 1} title="Previous in the list (Left arrow)" data-testid="record-prev">
+            <ChevronLeft size={14} aria-hidden /> Previous
+          </button>
+          <button type="button" className="rec3-btn rec3-btn-sm rec-press" onClick={() => V.moveOpenRecord(1)} disabled={at >= of} title="Next in the list (Right arrow)" data-testid="record-next">
+            Next <ChevronRight size={14} aria-hidden />
+          </button>
+        </span>
+      ) : null}
+    </div>
   );
 }

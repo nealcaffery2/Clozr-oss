@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-26T00:00:00Z",
+  "title": "Design System: Signr",
+  "scope": "Signr surface only (.sg in components/signr/signr.css). Not the rest of Clozr.",
+  "extensions": {
+    "colorMeta": {
+      "blue":       { "role": "primary", "displayName": "Ballpoint Blue", "dark": "#7088ff", "tonalRamp": ["oklch(20% 0.12 266)", "oklch(30% 0.19 266)", "oklch(40% 0.25 266)", "oklch(48% 0.29 266)", "oklch(60% 0.2 266)", "oklch(72% 0.13 266)", "oklch(84% 0.07 266)", "oklch(95% 0.02 266)"] },
+      "blue-ink":   { "role": "primary", "displayName": "On Blue", "dark": "#0b0b0c" },
+      "blue-soft":  { "role": "primary", "displayName": "Blue Wash", "dark": "#1a2044" },
+      "blue-line":  { "role": "primary", "displayName": "Blue Edge", "dark": "#3a4aa0" },
+      "ink":        { "role": "neutral", "displayName": "Signr Ink", "dark": "#f2f2f3", "tonalRamp": ["oklch(15% 0.003 285)", "oklch(25% 0.004 285)", "oklch(35% 0.006 285)", "oklch(47% 0.008 285)", "oklch(60% 0.008 285)", "oklch(72% 0.006 285)", "oklch(85% 0.004 285)", "oklch(95% 0.002 285)"] },
+      "rule":       { "role": "neutral", "displayName": "Rule", "dark": "#d9d9de" },
+      "ink-2":      { "role": "neutral", "displayName": "Second Ink", "dark": "#d0d0d6" },
+      "meta":       { "role": "neutral", "displayName": "Meta Grey", "dark": "#a3a3ab" },
+      "hair":       { "role": "neutral", "displayName": "Hairline", "dark": "#2a2a30" },
+      "paper":      { "role": "neutral", "displayName": "Paper", "dark": "#121214" },
+      "ground":     { "role": "neutral", "displayName": "Ground", "dark": "#0b0b0c" },
+      "rail":       { "role": "neutral", "displayName": "Rail Black", "dark": "#000000" },
+      "rail-ink":   { "role": "neutral", "displayName": "Rail Ink", "dark": "#f2f2f3" },
+      "rail-meta":  { "role": "neutral", "displayName": "Rail Meta", "dark": "#a3a3ab" },
+      "warn":       { "role": "status", "displayName": "Late Amber", "dark": "#f5a35a", "tonalRamp": ["oklch(22% 0.06 50)", "oklch(32% 0.09 50)", "oklch(42% 0.12 50)", "oklch(52% 0.14 50)", "oklch(64% 0.13 55)", "oklch(76% 0.1 60)", "oklch(87% 0.05 65)", "oklch(97% 0.02 70)"] },
+      "warn-soft":  { "role": "status", "displayName": "Late Wash", "dark": "#2b1d0e" },
+      "bad":        { "role": "status", "displayName": "Broken Red", "dark": "#ff7b7f", "tonalRamp": ["oklch(22% 0.08 25)", "oklch(32% 0.13 25)", "oklch(42% 0.17 25)", "oklch(50% 0.19 25)", "oklch(62% 0.17 22)", "oklch(74% 0.12 20)", "oklch(86% 0.06 18)", "oklch(96% 0.02 15)"] },
+      "bad-soft":   { "role": "status", "displayName": "Broken Wash", "dark": "#2d1416" }
+    },
+    "typographyMeta": {
+      "display":  { "displayName": "Display", "purpose": "Composer sent confirmation." },
+      "headline": { "displayName": "Headline", "purpose": "List view title." },
+      "counter":  { "displayName": "Waiting Counter", "purpose": "The only large type in a row; ranks by size." },
+      "title":    { "displayName": "Title", "purpose": "Preview pane heading." },
+      "row-name": { "displayName": "Row Name", "purpose": "Address on each row." },
+      "body":     { "displayName": "Body", "purpose": "Buttons, signers, activity, rail." },
+      "meta":     { "displayName": "Meta", "purpose": "Party lines, timestamps, notes." },
+      "label":    { "displayName": "Label", "purpose": "Sticky column heads, sentence case." }
+    },
+    "shadows": [
+      { "name": "sheet-lift", "value": "0 1px 2px rgba(11, 11, 12, .06), 0 10px 30px -14px rgba(11, 11, 12, .28)", "dark": "0 1px 2px rgba(0, 0, 0, .5), 0 12px 30px -14px rgba(0, 0, 0, .8)", "purpose": "Document sheets and the floating preview drawer only." },
+      { "name": "focus-glow", "value": "0 0 0 3px var(--sg-blue-soft)", "purpose": "Text input focus." }
+    ],
+    "motion": [
+      { "name": "sg-ease", "value": "cubic-bezier(0.22, 1, 0.36, 1)", "purpose": "All state transitions, 100 to 150ms. Disabled under prefers-reduced-motion." },
+      { "name": "sg-shimmer", "value": "1.4s linear infinite", "purpose": "Loading skeleton rows." }
+    ],
+    "breakpoints": [
+      { "name": "wide", "value": "1600px" },
+      { "name": "drawer", "value": "1279px" },
+      { "name": "phone", "value": "767px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Ink Button", "kind": "button", "refersTo": "button-ink",
+      "description": "The one primary action per view.",
+      "html": "<button class=\"ds-btn ds-btn-ink\">Send for signature</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1.5px solid #0b0b0c; background: #fff; color: #0b0b0c; font: 700 13px Archivo, Inter, sans-serif; cursor: pointer; transition: background .15s cubic-bezier(0.22,1,0.36,1), transform .1s; } .ds-btn:hover { background: #f3f3f4; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 2px solid #1f3fff; outline-offset: 2px; } .ds-btn-ink { background: #1f3fff; border-color: #1f3fff; color: #fff; } .ds-btn-ink:hover { background: #1f3fff; filter: brightness(1.08); }"
+    },
+    {
+      "name": "Default Button", "kind": "button", "refersTo": "button",
+      "description": "Outlined secondary action with a black rule.",
+      "html": "<button class=\"ds-btn\">Remind</button>",
+      "css": ".ds-btn { display: inline-flex; align-items: center; height: 34px; padding: 0 14px; border-radius: 8px; border: 1.5px solid #0b0b0c; background: #fff; color: #0b0b0c; font: 700 13px Archivo, Inter, sans-serif; cursor: pointer; } .ds-btn:hover { background: #f3f3f4; } .ds-btn:active { transform: translateY(1px); } .ds-btn:focus-visible { outline: 2px solid #1f3fff; outline-offset: 2px; }"
+    },
+    {
+      "name": "Kind Chip", "kind": "chip", "refersTo": "chip",
+      "description": "Filter pill; pressed inverts to ink.",
+      "html": "<button class=\"ds-chip\" aria-pressed=\"true\">PSA</button> <button class=\"ds-chip\" aria-pressed=\"false\">Amendments</button>",
+      "css": ".ds-chip { height: 30px; padding: 0 12px; border-radius: 999px; border: 1.5px solid #e3e3e7; background: #fff; color: #34343a; font: 600 12.5px Archivo, Inter, sans-serif; cursor: pointer; } .ds-chip:hover { border-color: #0b0b0c; color: #0b0b0c; } .ds-chip:focus-visible { outline: 2px solid #1f3fff; outline-offset: 2px; } .ds-chip[aria-pressed=\"true\"] { background: #0b0b0c; border-color: #0b0b0c; color: #fff; }"
+    },
+    {
+      "name": "Text Input", "kind": "input", "refersTo": "input",
+      "description": "Hairline field; blue focus with wash glow; amber when a required blank is empty.",
+      "html": "<input class=\"ds-input\" placeholder=\"Type an amount…\" />",
+      "css": ".ds-input { width: 240px; height: 36px; border: 1.5px solid #e3e3e7; border-radius: 8px; padding: 0 10px; background: #fff; color: #0b0b0c; font: 500 13.5px Archivo, Inter, sans-serif; } .ds-input:hover { border-color: #5d5d65; } .ds-input:focus { outline: none; border-color: #1f3fff; box-shadow: 0 0 0 3px #eef1ff; } .ds-input::placeholder { color: #5d5d65; }"
+    },
+    {
+      "name": "Views Rail", "kind": "nav", "refersTo": "rail",
+      "description": "Black rail; current view is a white block; a view that needs you carries a blue count.",
+      "html": "<nav class=\"ds-rail\"><button class=\"ds-rail-btn\" aria-current=\"true\">Needs you <b class=\"ds-hot\">3</b></button><button class=\"ds-rail-btn\">Waiting <b>12</b></button><button class=\"ds-rail-btn\">Signed <b>48</b></button></nav>",
+      "css": ".ds-rail { width: 216px; background: #0b0b0c; padding: 18px 12px; display: flex; flex-direction: column; gap: 2px; font-family: Archivo, Inter, sans-serif; } .ds-rail-btn { display: flex; align-items: center; min-height: 34px; padding: 0 10px; border: 0; border-radius: 7px; background: none; color: #a6a6ad; font-size: 13px; font-weight: 500; text-align: left; cursor: pointer; transition: background .15s, color .15s; } .ds-rail-btn:hover { color: #f4f4f5; background: rgba(255,255,255,.07); } .ds-rail-btn:focus-visible { outline: 2px solid #1f3fff; outline-offset: 2px; } .ds-rail-btn[aria-current=\"true\"] { background: #fff; color: #0b0b0c; font-weight: 700; } .ds-rail-btn b { margin-left: auto; font-size: 12px; font-weight: 700; } .ds-rail-btn b.ds-hot { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: #1f3fff; color: #fff; display: inline-grid; place-items: center; }"
+    },
+    {
+      "name": "Stage Track", "kind": "custom", "refersTo": "stage-cell",
+      "description": "Signature component: five same-scale cells (Drafted, Sent, Opened, Signing, Signed) on every row.",
+      "html": "<div class=\"ds-track\"><i data-s=\"done\"></i><i data-s=\"done\"></i><i data-s=\"done\"></i><i data-s=\"now\"></i><i></i></div><div class=\"ds-track\" style=\"margin-top:8px\"><i data-s=\"done\"></i><i data-s=\"done\"></i><i data-s=\"done\"></i><i data-s=\"done\"></i><i data-s=\"ink\"></i></div>",
+      "css": ".ds-track { display: grid; grid-template-columns: repeat(5, 1fr); gap: 3px; width: 250px; height: 22px; } .ds-track i { border: 1.5px solid #0b0b0c; border-radius: 3px; } .ds-track i[data-s=\"done\"] { background: #0b0b0c; } .ds-track i[data-s=\"ink\"] { background: #1f3fff; border-color: #1f3fff; } .ds-track i[data-s=\"now\"] { background: repeating-linear-gradient(-45deg, #0b0b0c 0 2px, transparent 2px 6px); }"
+    },
+    {
+      "name": "Signer Marks and Waiting Counter", "kind": "custom", "refersTo": "counter",
+      "description": "Fixed circle per signer; the counter ranks rows by size and turns amber when late.",
+      "html": "<div class=\"ds-row\"><span class=\"ds-marks\"><i data-s=\"signed\"></i><i data-s=\"viewed\"></i><i></i></span><span class=\"ds-wait\" data-tone=\"warn\"><b>9</b><small>days waiting</small></span></div>",
+      "css": ".ds-row { display: flex; align-items: center; gap: 24px; font-family: Archivo, Inter, sans-serif; font-variant-numeric: tabular-nums; } .ds-marks { display: flex; gap: 5px; } .ds-marks i { width: 13px; height: 13px; border-radius: 50%; border: 2px solid #0b0b0c; box-sizing: border-box; } .ds-marks i[data-s=\"signed\"] { background: #1f3fff; border-color: #1f3fff; } .ds-marks i[data-s=\"viewed\"] { background: linear-gradient(90deg, #0b0b0c 50%, transparent 50%); } .ds-wait { text-align: right; line-height: 1; } .ds-wait b { display: block; font-size: 25px; font-weight: 800; letter-spacing: -0.03em; } .ds-wait small { display: block; margin-top: 4px; font-size: 11.5px; font-weight: 600; color: #5d5d65; } .ds-wait[data-tone=\"warn\"] b, .ds-wait[data-tone=\"warn\"] small { color: #a14a05; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Swiss Grid, Blue Ink",
+    "overview": "Signr is a black-and-white desk on a strict grid. Structure is drawn with black rules, type is one neo-grotesk set heavy and tight, numbers are tabular, and the only colour on the page is the ballpoint blue of a wet signature. That blue marks three things and nothing else: a signature that happened, the one primary action, and \"your turn\". Amber and red appear only when something is late or broken.\n\nThe screen reads like a ledger. A black rail holds the views; the list column carries rows that all share the same five-cell stage track at the same scale, so status is read by alignment down the column rather than by labels. Rank comes from size: the waiting counter is the only large type in a row, so the most overdue document is the one that looks heaviest. Documents themselves stay paper: white sheets with a soft lift, set in serif, sitting on a grey ground.\n\nDensity is operational. Rows are 13px tall-padded, controls 30 to 36px, and everything snaps to the same column tracks. Light is the default (a TC at a desk in daylight); dark follows Clozr's theme switch and the OS preference, re-tinting every token in place.",
+    "keyCharacteristics": [
+      "1.5px black rules for structure, 1px hairlines for row separation",
+      "One face (Archivo), heavy weights (700/800) with negative tracking, tabular numerals everywhere",
+      "One accent: ballpoint blue; amber and red reserved for late and broken",
+      "Black rail; the current view is a white block on it",
+      "Status encoded by shape and fill (solid, hatched, hollow, dashed, struck), not by coloured pills"
+    ],
+    "rules": [
+      { "name": "The One Ink Rule", "body": "Blue means signed, primary, or your turn. If a blue element is none of those, it is wrong. Never use blue for decoration, links to nowhere, or categories.", "section": "colors" },
+      { "name": "The Late And Broken Rule", "body": "Amber and red appear only for late and broken states. They are never categories, never brand, never a second accent.", "section": "colors" },
+      { "name": "The Rank By Size Rule", "body": "Importance is shown with size and weight, not colour. The waiting counter is the biggest thing in a row because waiting is what the TC acts on.", "section": "typography" },
+      { "name": "The Tabular Rule", "body": ".sg sets font-variant-numeric: tabular-nums on the whole surface. Never turn it off; aligned digits are part of the grid.", "section": "typography" },
+      { "name": "The Sentence Case Rule", "body": "Labels and column heads are sentence case at 11.5px bold. The only uppercase in Signr is a contract's own title inside a document preview, and the three-letter kind tags (PSA, AMD, TRM), which are abbreviations.", "section": "typography" },
+      { "name": "The Same Scale Rule", "body": "Every row's stage track is the same width and the same five cells (Drafted, Sent, Opened, Signing, Signed), so status is read down the column. Never size a track to its content.", "section": "layout" },
+      { "name": "The Paper Only Rule", "body": "Only documents (and the drawer that holds one) lift. Buttons, rows, chips and cards stay flat.", "section": "elevation" }
+    ],
+    "dos": [
+      "Do scope every Signr style under .sg and use the --sg-* tokens; dark mode works only through them.",
+      "Do draw structure with 1.5px rule lines and separate rows with 1px hair.",
+      "Do reserve blue for signed, primary and your turn; one ink button per view.",
+      "Do encode status with the shared shapes (solid, hatched, hollow, dashed, struck) so it reads without colour.",
+      "Do keep every row's stage track at the same width and five cells.",
+      "Do set documents on white sheets with the sheet lift, in the serif, regardless of theme.",
+      "Do use Lucide icons (as the hub's close button does) for interface icons."
+    ],
+    "donts": [
+      "Don't use coloured status pills or an envelope table; status lives in the track and marks.",
+      "Don't introduce a second accent colour or use amber/red for anything but late and broken.",
+      "Don't put shadows on buttons, rows, chips or cards; only paper lifts.",
+      "Don't uppercase labels or add small labels above headings.",
+      "Don't apply these rules outside the Signr surface; the rest of Clozr has its own system."
+    ]
+  }
+}

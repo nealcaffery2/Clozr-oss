@@ -44,7 +44,7 @@
   --canvas:      #fafafa;   /* the screens' off-white page and quiet buttons */
   --line:        #d4d4d8;   /* a stronger hairline, icon strokes, unchecked boxes */
   --ink-3:       #3f3f46;   /* DESIGN.md ink-2: secondary row text */
-  --ink-deep:    #1c1d1f;   /* the deepest ink the screens use: Genius figures, the TV board */
+  --ink-deep:    #1c1d1f;   /* the deepest ink the screens use: big figures, the TV board */
   --ink-4:       #3c4043;   /* the calendar's ink */
   --surface-1:   #fcfcfd;   /* an open row, a hair above the card */
   --nav-bg:      #fcfcfc;   /* the main menu (sidenav.css); very dark green in dark */
@@ -117,8 +117,8 @@
        teal    texts / SMS
        sky     phone numbers and email addresses, and new leads
        pink    Lane
-     Product marks (COMPR blue, Talkr red, Deal Machine orange) stay their
-     own; Genius uses CLOZR green. Retune the whole chrome from here. */
+     Product marks (COMPR blue, Talkr red) stay their
+     own; the buyer side uses CLOZR green. Retune the whole chrome from here. */
   /* The action accent is CLOZR green (DESIGN.md §2: one accent for actions,
      focus and the selected state). It was purple for a while in 2026-10;
      it moved back to green. */
@@ -151,7 +151,7 @@
   --c-talkr:         #FF233B;   /* Talkr: calling, the dialer, texts */
   --c-talkr-2:       #c20f26;
   --c-talkr-soft:    #ffe9ec;
-  --c-genius:        #0A8560;   /* Genius and the buyer side */
+  --c-genius:        #0A8560;   /* the buyer side */
   --c-genius-2:      #08694C;
   --c-genius-soft:   #F0FAF5;
   --c-money:         #15803d;

@@ -8,7 +8,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { Bot, Plus } from 'lucide-react';
+import { Bot, Plus } from '@/lib/icons';
 import { useSession } from '@/lib/session';
 import { isAdmin, type Role } from '@/lib/team';
 import { useCanWrite } from '@/lib/read-only-context';
@@ -30,11 +30,11 @@ const DEMO_ROLE = {
 
 type Load = { at: 'loading' } | { at: 'ready' } | { at: 'error'; error: string };
 
-export function VoiceAgentSettings({ isMobile, onOpenRecord }: { isMobile: boolean; onOpenRecord?: (kind: 'seller' | 'buyer', id: number) => void }) {
+export function VoiceAgentSettings({ isMobile, onOpenRecord, demo: forceDemo }: { isMobile: boolean; onOpenRecord?: (kind: 'seller' | 'buyer', id: number) => void; /** Sample data even when signed in (/workr/demo). */ demo?: boolean }) {
   const s = useSession();
   const canWrite = useCanWrite();
   const workspaceId = s.workspace?.id ?? null;
-  const demo = s.demo || workspaceId == null;
+  const demo = !!forceDemo || s.demo || workspaceId == null;
   const demoRole = useSyncExternalStore(DEMO_ROLE.subscribe, DEMO_ROLE.getSnapshot, DEMO_ROLE.getServerSnapshot);
   const admin = demo && demoRole ? isAdmin(demoRole as Role) : demo || isAdmin((s.workspace?.role as Role | undefined) ?? null);
   const workspaceName = s.workspace?.name || 'Acme Homes';
@@ -132,13 +132,13 @@ export function VoiceAgentSettings({ isMobile, onOpenRecord }: { isMobile: boole
           ) : <div style={{ textAlign: 'center', paddingBottom: 12, color: 'var(--meta, #71717a)' }}><Bot size={22} aria-hidden="true" /></div>}
         </section>
       ) : (
-        <AgentList agents={agents} stats={stats} selected={selected} dirtyKeys={forms.dirtyKeys} canEdit={canEdit} isMobile={isMobile}
+        <AgentList api={api} onImported={(k) => { void fetchAll().then(apply).then(() => { if (k) setSelected(k); }); }} agents={agents} stats={stats} selected={selected} dirtyKeys={forms.dirtyKeys} canEdit={canEdit} isMobile={isMobile}
           switching={switching} switchErrors={switchErrors} onToggle={(a, on) => void toggleEnabled(a, on)}
           onSelect={setSelected} onNew={() => setDialog({ kind: 'new' })} onDuplicate={(a) => setDialog({ kind: 'duplicate', agent: a })} onDelete={(a) => setDialog({ kind: 'delete', agent: a })} />
       )}
 
       {current ? (
-        <AgentEditor key={current.agent_key} api={api} workspaceId={workspaceId} summary={current} form={forms.view(current.agent_key)} seeded={forms.has(current.agent_key)} admin={admin}
+        <AgentEditor key={current.agent_key} api={api} workspaceId={demo ? null : workspaceId} summary={current} form={forms.view(current.agent_key)} seeded={forms.has(current.agent_key)} admin={admin}
           canWrite={canWrite} isMobile={isMobile} onOpenRecord={onOpenRecord} onChanged={() => void readAll()}
           switching={switching.includes(current.agent_key)} switchError={switchErrors[current.agent_key]} onToggle={(on) => void toggleEnabled(current, on)} />
       ) : null}

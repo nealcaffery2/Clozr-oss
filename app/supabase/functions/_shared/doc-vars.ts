@@ -293,5 +293,9 @@ export const VAR_HELP: Array<[string, string]> = [
   ['rep.acq_email', 'Acquisitions rep email'], ['rep.acq_phone', 'Acquisitions rep phone'], ['rep.acq_license', 'Acquisitions rep license'],
   ['company.brokerage_name', 'Brokerage'], ['company.brokerage_address', 'Brokerage address'], ['company.brokerage_license', 'Brokerage license'],
   ['company.supervisor_name', 'Supervising broker'], ['company.supervisor_phone', 'Supervisor phone'], ['company.supervisor_license', 'Supervisor license'],
-  ['offer.amount', 'Offer amount'], ['offer.expires', 'Offer expires'], ['doc.date', 'Date sent'], ['doc.ref', 'Contract reference number'],
+  ['offer.amount', 'Offer amount'], ['offer.emd', 'Earnest money'], ['offer.expires', 'Offer expires'],
+  // Offer Bot (offer-bot.ts): filled from a listing and the rep's signing profile.
+  ['listing.address', 'Listing address'], ['listing.price', 'List price'], ['listing.days_on_market', 'Days on market'], ['listing.mls_number', 'MLS number'],
+  ['listing.legal_description', 'Legal description'], ['listing.agent_name', 'Listing agent'], ['listing.agent_email', 'Listing agent email'], ['listing.agent_phone', 'Listing agent phone'],
+  ['offer.buyer_entity', 'Buying entity (signing profile)'], ['doc.date', 'Date sent'], ['doc.ref', 'Contract reference number'],
 ];

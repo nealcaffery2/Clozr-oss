@@ -129,7 +129,9 @@ for (const compr of [false, true]) {
   const rows = deskRowKeys(deskNav(ctxFor(DEMO_ROLE)));
   const lights = (k: string) => litKey(k, rows);
   check('Action plans lights its own row', lights('plans') === 'plans');
-  check('Automations lights its own row', lights('automations') === 'automations');
+  check('Campaigns lights its own row', lights('campaigns') === 'campaigns');
+  // Sequence unifier PR E: Automations is part of the Action plans destination, so it lights that row.
+  check('Automations lights the Action plans row', lights('automations') === 'plans');
   check('Leaderboard lights its own row', lights('leaderboard') === 'leaderboard');
   check('Import lights its own row', lights('import') === 'import');
   check('Settings lights its row', lights('settings') === 'settings');
@@ -154,9 +156,13 @@ for (const compr of [false, true]) {
   check('Tools start folded when never chosen', JSON.stringify(at('home', null)) === JSON.stringify({ open: false, forced: false }));
   check('Tools stay folded when folded', !at('deals', false).open);
   check('Tools open when opened', at('deals', true).open && !at('deals', true).forced);
-  for (const k of ['campaigns', 'dealMachine', 'liveLists', 'import', 'automations']) {
+  for (const k of ['liveLists', 'import']) {
     check(`${k} on view keeps Tools open, whatever was chosen`, at(k, false).open && at(k, false).forced && at(k, null).open);
   }
+  // Sequence unifier PR E: Campaigns moved to Pipeline, so a Pipeline row no longer forces Tools open.
+  check('Campaigns on view does not force Tools open', !at('campaigns', false).open && !at('campaigns', null).open);
+  // Find rows are their own group, not Tools, so they do not force the fold open.
+  for (const k of ['propertySearch']) check(`${k} is a Find row, not a Tool`, !at(k, false).forced);
   check('Lane open keeps Tools open', toolsOpen(false, 'lane', tools).open);
   check('a record under a list does not open Tools', !at('person', false).open && !at('buyer', null).open);
   check('Settings and Account do not open Tools', !at('settings', null).open && !at('account', false).open);
@@ -177,7 +183,7 @@ for (const compr of [false, true]) {
 // ---- the Compr workspace hides what it hid before ---------------------------------
 {
   const shown = visiblePlaces(ctxFor('owner', true)).map((p) => p.key);
-  for (const k of ['today', 'people', 'deals', 'contracts', 'dispo', 'lane', 'genius', 'dealMachine']) check(`Compr workspace hides ${k}`, !shown.includes(k));
+  for (const k of ['today', 'people', 'deals', 'contracts', 'dispo', 'lane']) check(`Compr workspace hides ${k}`, !shown.includes(k));
   for (const k of ['home', 'buyers', 'plans', 'inbox', 'tasks', 'reporting', 'compr', 'campaigns', 'settings']) check(`Compr workspace keeps ${k}`, shown.includes(k));
 }
 

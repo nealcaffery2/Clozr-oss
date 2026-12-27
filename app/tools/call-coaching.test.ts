@@ -110,7 +110,7 @@ test('recording pass replaces a live card, and a failure stays until forced', ()
 
 test('demo card is clean and uses the scripted names', () => {
   const demo = demoCoachingReview();
-  assert.equal(demo.rep_name, 'Taylor');
+  assert.equal(demo.rep_name, 'Dana');
   assert.equal(demo.prospect_name, 'Kara');
   assert.equal(copyIsClean(demo.text), true);
   assert.equal(demo.fix.length, 3);
@@ -151,9 +151,9 @@ console.log(passed + ' passed');
 
 test("isVoicemailDrop: a greeting and the rep's message is a voicemail; a real call is not", () => {
   const vm = "[0:00] Owner: The\n[0:01] Owner: person you're trying to reach is not available.\n[0:03] Owner: At the tone, please record your message. When you have finished recording, you may hang up.\n[0:09] Owner: This is Chris. Please give me a callback. Thanks. Bye.";
-  assert.equal(isVoicemailDrop({ transcript: vm, repName: 'Drew Collins', prospectName: 'Pat Lee', durationS: 38 }), true);
+  assert.equal(isVoicemailDrop({ transcript: vm, repName: 'Jordan Lee', prospectName: 'Pat Lee', durationS: 38 }), true);
   assert.equal(isVoicemailDrop({ outcome: 'Left voicemail' }), true);
   assert.equal(isVoicemailDrop({ outcome: 'Appointment set' }), false);
   const talk = Array.from({ length: 8 }, (_, i) => (i % 2 ? 'Seller: I have been thinking about selling the house on Oak this spring maybe.' : 'Chris: Thanks for picking up, can you tell me more about the property and your timeline?')).join('\n');
-  assert.equal(isVoicemailDrop({ transcript: talk, repName: 'Drew Collins', prospectName: 'Pat Lee', durationS: 180 }), false);
+  assert.equal(isVoicemailDrop({ transcript: talk, repName: 'Jordan Lee', prospectName: 'Pat Lee', durationS: 180 }), false);
 });

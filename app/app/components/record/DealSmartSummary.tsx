@@ -14,7 +14,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, FileText, Mail, MessageSquare, Phone, RefreshCw, Sparkles, StickyNote, X } from 'lucide-react';
+import { ChevronDown, FileText, Mail, MessageSquare, Phone, RefreshCw, Sparkles, StickyNote, X } from '@/lib/icons';
 import {
   TERM_LABEL, eventState, isStale, issueCounts, sourceLabel, type DealMemory, type SourceCite, type SourceEntry,
 } from '@/lib/deal-memory';

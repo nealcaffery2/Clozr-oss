@@ -59,6 +59,24 @@ export function vendorSellersByDeal(parties: SellerPartyRow[], vendors: VendorSe
   return out;
 }
 
+/**
+ * Everyone on each deal as one search string: name, company, email, phone
+ * (and its digits) of the buyer, title, lender, agents and the rest, so
+ * "Burgess" or "Rocket Mortgage" finds the deal they are on.
+ */
+export function partyFindByDeal(parties: SellerPartyRow[]): Map<number, string> {
+  const parts = new Map<number, Set<string>>();
+  for (const p of parties) {
+    const set = parts.get(p.deal_id) ?? new Set<string>();
+    for (const v of [p.name, p.company, p.email, p.phone, (p.phone ?? '').replace(/\D/g, '')]) {
+      const t = blank(v);
+      if (t) set.add(t);
+    }
+    parts.set(p.deal_id, set);
+  }
+  return new Map([...parts].map(([id, set]) => [id, [...set].join(' ')]));
+}
+
 export type SubmissionIdentity = {
   name: string;
   phone: string;

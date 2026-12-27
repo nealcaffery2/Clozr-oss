@@ -197,9 +197,7 @@ async function runDesk(browser, base, shots) {
   const side = (label) => () => page.click(`a.cz-side-link:has-text("${label}")`);
 
   // Sections from the side nav.
-  for (const [label, path] of [['People', '/demo/people'], ['Inbox', '/demo/inbox'], ['Tasks', '/demo/tasks'], ['Calendar', '/demo/calendar'], ['Reporting', '/demo/reporting'], ['Buyr', '/demo/buyr'], ['Buyers', '/demo/buyers']]) {
-    // Buyr is a tool: its rows start folded away.
-    if (label === 'Buyr') await openTools(page);
+  for (const [label, path] of [['People', '/demo/people'], ['Inbox', '/demo/inbox'], ['Tasks', '/demo/tasks'], ['Calendar', '/demo/calendar'], ['Reporting', '/demo/reporting'], ['Buyers', '/demo/buyers']]) {
     await go(`side nav ${label}`, side(label), path, `${label} · CLOZR`);
   }
   // Records from list rows.
@@ -361,7 +359,7 @@ async function runNavModel(browser, base, shots) {
   const rows = await page.locator('.cz-side .cz-side-link').allTextContents();
   const labels = rows.map((t) => t.replace(/\d+$/, '').trim());
   for (const want of ['Today', 'Home', 'People', 'Inbox', 'Dialer', 'Tasks', 'Calendar', 'Deals', 'Contracts', 'Dispo', 'Buyers',
-    'Action plans', 'Reporting', 'Coaching', 'Leaderboard', 'COMPR', 'Lane', 'Buyr', 'Campaigns', 'Deal Machine', 'Live database',
+    'Action plans', 'Reporting', 'Coaching', 'Leaderboard', 'COMPR', 'Lane', 'Campaigns', 'Live database',
     'Import', 'Automations', 'Settings', 'Ask CLOZR']) {
     check(`desk nav has ${want}`, labels.includes(want), labels);
   }

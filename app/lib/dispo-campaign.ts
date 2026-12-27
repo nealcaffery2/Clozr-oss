@@ -5,9 +5,12 @@
 // supabase/functions/_shared/dispo-rules.ts, shared with the edge functions.
 // Sending on a schedule is server-side (migration 53 + dispo-campaign-tick).
 
+import { isRealtor, realtorInMarket, realtorMarketBlock, type RealtorBuyer } from '../supabase/functions/_shared/dispo-realtor-market';
+export { isRealtor, realtorInMarket };
 import { BULK_BUYER_SOURCE, isBuyerProspect } from './prospect-lists';
 import { BLACKLIST_MESSAGE, loadBlocked, type BlacklistDb } from './blacklist';
 import { supabase } from './supabase';
+import { mirrorDispoPlan, setDispoPlanActive } from './plans';
 import { talkr, TalkrError, toE164, type MeDto } from './talkr';
 import { carrierCheck, carrierReport } from './carrier-safe';
 import { phoneTail } from './bell-events';
@@ -19,6 +22,8 @@ import {
   type BuyerFacts, type BuyerStats, type ClosedDealRow, type DealFacts, type GeniusRunRow, type PurchaseSource,
   buyerFacts, purchasesFor,
 } from '../supabase/functions/_shared/dispo-rules';
+import { type Rates, DEFAULT_RATES } from './dispo-funds';
+import { blastPrice, moneyOrNull } from './dispo-price';
 
 type Result<T> = { ok: true; data: T } | { ok: false; message: string };
 const NO_DB = { ok: false as const, message: 'Campaigns run on a signed-in workspace.' };
@@ -49,13 +54,20 @@ export type CampaignBuyer = {
   status: string; vip: boolean; vetted: boolean; blacklisted: boolean; preferredChannel: string; wantsFollowUps: boolean;
   tags: string[]; markets: string[]; strategies: string[]; priceMin: number | null; priceMax: number | null;
   cities: string[]; zips: string[]; buyerType: string | null; notes: string | null; source: string | null; lastActivityAt: string | null;
+  criteria?: RealtorBuyer['criteria'];
   /** An AI agent is working this buyer (active or paused): campaigns leave them out (migration 185). */
   onAgent?: boolean;
 };
 export type MatchLite = { deal_id: number; buyer_id: number; score: number; reasons: string[]; status: string; sent_at: string | null; replied_at: string | null; updated_at: string };
 
 export type CampaignData = {
-  deal: DealFacts & { id: number; price: number | null; updatedAt: string; sellerId: number | null; state?: string | null };
+  deal: DealFacts & {
+    id: number; price: number | null; updatedAt: string; sellerId: number | null; state?: string | null;
+    /** offer_amount. Null when the contract is not set. */
+    contract: number | null;
+    /** deals.marketed_price. Null when unset, in which case price is the contract plus the spread. */
+    marketedPrice: number | null;
+  };
   buyers: CampaignBuyer[];
   matches: MatchLite[];
   offers: { buyer_id: number; deal_id: number | null; amount: number | null; sent_at: string }[];
@@ -107,11 +119,32 @@ export function loadCampaignData(workspaceId: number, dealId: number): Promise<R
   return p;
 }
 
+/** Refresh this deal's scores without re-reading workspace-wide histories. */
+export async function refreshCampaignMatches(workspaceId: number, data: CampaignData): Promise<CampaignData> {
+  if (!supabase) return data;
+  const sb = supabase;
+  const dealId = data.deal.id;
+  const mine = data.matches.filter((m) => m.deal_id === dealId);
+  const newest = mine.reduce((max, m) => Math.max(max, Date.parse(m.updated_at)), 0);
+  if (mine.length && newest >= Date.parse(data.deal.updatedAt) && newest >= Date.now() - 86_400_000) return data;
+  const { matchDeal } = await import('./crm-write');
+  const result = await matchDeal(dealId);
+  if (!result.ok) return data;
+  try {
+    const matches = await all<MatchLite>(() => sb.from('deal_buyer_matches')
+      .select('deal_id, buyer_id, score, reasons, status, sent_at, replied_at, updated_at')
+      .eq('workspace_id', workspaceId).eq('deal_id', dealId).order('id'));
+    return { ...data, matches: [...data.matches.filter((m) => m.deal_id !== dealId), ...matches] };
+  } catch {
+    return data;
+  }
+}
+
 async function readCampaignData(workspaceId: number, dealId: number): Promise<Result<CampaignData>> {
   if (!supabase) return NO_DB;
   const sb = supabase;
   try {
-    const { data: d, error } = await sb.from('deals').select('id, seller_id, property_id, marketed_price, sold_price, offer_amount, assignment_fee, updated_at').eq('id', dealId).eq('workspace_id', workspaceId).maybeSingle();
+    const { data: d, error } = await sb.from('deals').select('id, seller_id, property_id, marketed_price, offer_amount, updated_at').eq('id', dealId).eq('workspace_id', workspaceId).maybeSingle();
     if (error || !d) return { ok: false, message: error?.message ?? 'Deal not found.' };
     const [propR, buyers, matches, offers, closedRaw, runsR, inbound, photosR, templatesR, gmailR, agentsR] = await Promise.all([
       d.property_id ? sb.from('properties').select('line1, city, state, zip, lat, lng, sqft, beds, baths, property_type').eq('id', d.property_id).maybeSingle() : Promise.resolve({ data: null }),
@@ -138,7 +171,8 @@ async function readCampaignData(workspaceId: number, dealId: number): Promise<Re
       data: {
         deal: {
           id: d.id, sellerId: d.seller_id, updatedAt: d.updated_at,
-          price: d.marketed_price ?? d.sold_price ?? (d.offer_amount != null ? d.offer_amount + (d.assignment_fee ?? 0) : null),
+          price: blastPrice(d.marketed_price, d.offer_amount),
+          contract: moneyOrNull(d.offer_amount), marketedPrice: moneyOrNull(d.marketed_price),
           address: p?.line1 ?? '', city: p?.city ?? null, state: p?.state ?? null, zip: p?.zip ?? null, lat: p?.lat ?? null, lng: p?.lng ?? null,
           sqft: p?.sqft ?? null, beds: p?.beds ?? null, baths: p?.baths ?? null, propertyType: p?.property_type ?? null,
         },
@@ -172,23 +206,11 @@ function toCampaignBuyer(b: Any): CampaignBuyer {
     strategies: Array.isArray(c.strategies) ? c.strategies : [], priceMin: c.price?.min ?? null, priceMax: c.price?.max ?? null,
     cities: [...prefs.filter((x) => x.type === 'city').map((x) => String(x.name)), ...(c.locations?.cities ?? [])],
     zips: [...prefs.filter((x) => x.type === 'zip').map((x) => String(x.name)), ...(c.locations?.zips ?? [])],
-    buyerType: b.buyer_type, notes: b.notes, source: b.source, lastActivityAt: b.last_activity_at,
+    buyerType: b.buyer_type, criteria: c, notes: b.notes, source: b.source, lastActivityAt: b.last_activity_at,
   };
 }
 
 // ---- realtors as a segment of a push -----------------------------------------------
-/** Tagged `realtors`, or buyer_type realtor(s): the Buyers › Realtors list. */
-export const isRealtor = (b: Pick<CampaignBuyer, 'tags' | 'buyerType'>) =>
-  /^realtors?$/i.test((b.buyerType ?? '').trim()) || b.tags.some((t) => /^realtors?$/i.test(t.trim()));
-
-/** Works the deal's city or zip, by market, city preference or zip. */
-export function realtorInMarket(b: Pick<CampaignBuyer, 'markets' | 'cities' | 'zips'>, deal: Pick<DealFacts, 'city' | 'zip'>): boolean {
-  const city = (deal.city ?? '').trim().toLowerCase();
-  const zip = (deal.zip ?? '').trim();
-  if (city && [...b.markets, ...b.cities].some((m) => m.toLowerCase().includes(city))) return true;
-  return !!zip && b.zips.some((z) => z.trim() === zip);
-}
-
 // ---- buyer prospects as a segment of a push ------------------------------------------
 /** The area-code buy-box list (a state from the phone's area code) and Buyers › Buyer Prospects. */
 export const isProspectBuyer = (b: Pick<CampaignBuyer, 'tags' | 'buyerType' | 'status' | 'source'>) =>
@@ -202,7 +224,10 @@ export const isProspectBuyer = (b: Pick<CampaignBuyer, 'tags' | 'buyerType' | 's
 export function prospectInMarket(b: Pick<CampaignBuyer, 'markets' | 'cities' | 'zips'>, deal: Pick<DealFacts, 'city' | 'zip'> & { state?: string | null }): boolean {
   const st = (deal.state ?? '').trim().toUpperCase();
   if (st && b.markets.some((m) => m.trim().toUpperCase() === st)) return true;
-  return realtorInMarket(b, deal);
+  const city = (deal.city ?? '').trim().toLowerCase();
+  const zip = (deal.zip ?? '').trim();
+  if (city && [...b.markets, ...b.cities].some((m) => m.toLowerCase().includes(city))) return true;
+  return !!zip && b.zips.some((z) => z.trim() === zip);
 }
 
 /** How many free-agent realtors one push reads at most. Pages of 100 through search_free_agent_buyers (migration 96). */
@@ -211,19 +236,20 @@ export const REALTOR_CAP = 500;
 /**
  * Realtors who work this deal's market: the workspace's own Realtors list
  * (already in `data.buyers`) plus the free-agent corpus, which the shell never
- * loads, searched by the deal's city. The corpus is capped at REALTOR_CAP.
+ * loads, searched by the deal's city and state. The corpus is capped at REALTOR_CAP.
  */
 export async function loadMarketRealtors(
   workspaceId: number, data: CampaignData,
 ): Promise<Result<{ realtors: CampaignBuyer[]; corpusTotal: number; capped: boolean }>> {
   const own = data.buyers.filter((b) => isRealtor(b) && realtorInMarket(b, data.deal));
   const city = (data.deal.city ?? '').trim();
-  if (!supabase || !city) return { ok: true, data: { realtors: own, corpusTotal: 0, capped: false } };
+  const state = (data.deal.state ?? '').trim().toUpperCase();
+  if (!supabase || !city || !state) return { ok: true, data: { realtors: own, corpusTotal: 0, capped: false } };
   const seen = new Set(own.map((b) => b.id));
   const found: CampaignBuyer[] = [];
   let total = 0;
   for (let offset = 0; offset < REALTOR_CAP; offset += 100) {
-    const { data: page, error } = await supabase.rpc('search_free_agent_buyers', { p_workspace_id: workspaceId, p_q: city, p_limit: 100, p_offset: offset });
+    const { data: page, error } = await supabase.rpc('search_free_agent_buyers_geo', { p_workspace_id: workspaceId, p_q: '', p_city: city, p_state: state, p_limit: 100, p_offset: offset });
     if (error) {
       if (!offset) return { ok: false, message: `Could not search the realtor list: ${error.message}` };
       break;
@@ -324,6 +350,9 @@ export async function writeWithAi(
 }
 
 // ---- launch -------------------------------------------------------------------------
+/** Maximum accepted by dispo_campaign_launch. */
+export const CAMPAIGN_RECIPIENT_LIMIT = 2000;
+
 export type PlannedMessage = {
   /** rvm and ai_call: migration 192, sent by the tick as a voicemail drop and an AI agent call. */
   channel: 'sms' | 'email' | 'rvm' | 'ai_call'; kind: 'intro' | 'brief' | 'followup'; seq: number;
@@ -341,7 +370,13 @@ export async function launchCampaign(
   const { data, error } = await supabase.rpc('dispo_campaign_launch', {
     p_workspace_id: workspaceId, p_deal_id: dealId, p_settings: settings, p_delivery: delivery as unknown as Json, p_recipients: recipients as unknown as Json,
   });
-  return error ? { ok: false, message: error.message } : { ok: true, data: Number(data) };
+  if (error) return { ok: false, message: error.message };
+  const id = Number(data);
+  // Sequence unifier PR C: mirror the blast into the canonical model. Delivery
+  // stays here on dispo-campaign-tick; the mirror plan is marked legacy so
+  // plan-tick never enrolls or sends it (no double-send). Best effort.
+  void mirrorDispoPlan(workspaceId, id, dealId, recipients.map((r) => r.buyer_id), recipients[0]?.messages.find((m) => m.channel === 'sms')?.body ?? '');
+  return { ok: true, data: id };
 }
 
 // ---- results --------------------------------------------------------------------------
@@ -351,30 +386,21 @@ export async function loadResults(workspaceId: number, dealId: number): Promise<
   if (!supabase) return NO_DB;
   const sb = supabase;
   try {
-    const campaigns = (await sb.from('dispo_campaigns').select('*').eq('workspace_id', workspaceId).eq('deal_id', dealId).order('created_at', { ascending: false })).data ?? [];
+    const campaigns = await all<DispoCampaignRow>(() => sb.from('dispo_campaigns').select('*')
+      .eq('workspace_id', workspaceId).eq('deal_id', dealId).order('created_at', { ascending: false }).order('id', { ascending: false }));
     if (!campaigns.length) return { ok: true, data: { campaigns: [], recipients: [], messages: [], offers: 0 } };
     const ids = campaigns.map((c) => c.id);
-    const recipients = await all<DispoRecipientRow>(() => sb.from('dispo_campaign_recipients').select('*').in('campaign_id', ids).order('id'));
-    const messages = await all<CampaignResults['messages'][number]>(() => sb.from('dispo_campaign_messages').select('id, campaign_id, recipient_id, buyer_id, channel, kind, status, send_at, sent_at, last_error, subject, body, media_urls, communication_id').in('campaign_id', ids).order('id'));
-    // Which address each email, and which line each text, went out from.
-    const commIds = messages.filter((m) => (m.channel === 'email' || m.channel === 'sms') && m.communication_id).map((m) => m.communication_id!);
-    if (commIds.length) {
-      const fromById = new Map<number, { from_email: string | null; from_phone: string | null }>();
-      for (let i = 0; i < commIds.length; i += 200) {
-        const { data } = await sb.from('communications').select('id, from_email, from_phone').in('id', commIds.slice(i, i + 200));
-        for (const c of (data ?? []) as { id: number; from_email: string | null; from_phone: string | null }[]) fromById.set(c.id, c);
-      }
-      for (const m of messages) {
-        const c = m.communication_id ? fromById.get(m.communication_id) : undefined;
-        if (c) { m.from_email = c.from_email; m.from_phone = c.from_phone; }
-      }
-    }
-    // Offers from anyone the campaigns reached. The deal's offers are few, so
-    // read them all and count here: an `in` list stopped at 500 recipients.
+    type MessageWithSender = CampaignResults['messages'][number] & { sender: { from_email: string | null; from_phone: string | null } | null };
+    const [recipients, rawMessages, dealOffers] = await Promise.all([
+      all<DispoRecipientRow>(() => sb.from('dispo_campaign_recipients').select('*').in('campaign_id', ids).order('id')),
+      all<MessageWithSender>(() => ({ range: (from, to) => sb.from('dispo_campaign_messages')
+        .select('id, campaign_id, recipient_id, buyer_id, channel, kind, status, send_at, sent_at, last_error, subject, body, media_urls, communication_id, sender:communications!dispo_campaign_messages_communication_id_fkey(from_email, from_phone)')
+        .in('campaign_id', ids).order('id').range(from, to).overrideTypes<MessageWithSender[], { merge: false }>() })),
+      all<{ buyer_id: number | null }>(() => sb.from('offers').select('buyer_id').eq('deal_id', dealId)
+        .eq('direction', 'inbound').not('buyer_id', 'is', null).order('id')),
+    ]);
+    const messages = rawMessages.map(({ sender, ...message }) => sender ? { ...message, ...sender } : message);
     const reached = new Set(recipients.map((r) => r.buyer_id));
-    const dealOffers = reached.size
-      ? await all<{ buyer_id: number | null }>(() => sb.from('offers').select('buyer_id').eq('deal_id', dealId).eq('direction', 'inbound').not('buyer_id', 'is', null).order('id'))
-      : [];
     const count = dealOffers.filter((o) => o.buyer_id != null && reached.has(o.buyer_id)).length;
     return { ok: true, data: { campaigns: campaigns as DispoCampaignRow[], recipients, messages, offers: count } };
   } catch (e) {
@@ -411,12 +437,41 @@ export async function loadPriorSends(workspaceId: number, dealId: number, me: st
   }
 }
 
+export type BlastBalance = {
+  available: number;
+  balance: number;
+  currency: string;
+  floor: number;
+  rates: Rates;
+};
+
+/** The Telnyx balance and the rates a blast is priced at. The key stays on the server. */
+export async function loadBlastBalance(workspaceId: number): Promise<Result<BlastBalance>> {
+  if (!supabase) return NO_DB;
+  const { data, error } = await supabase.functions.invoke('telnyx-billing', { body: { action: 'blast_balance', workspace_id: workspaceId } });
+  if (error) return { ok: false, message: error.message };
+  const d = (data ?? {}) as { error?: string; available?: number; balance?: number; currency?: string; floor?: number; rates?: Partial<Rates> };
+  if (d.error || typeof d.available !== 'number') return { ok: false, message: d.error || 'Telnyx balance unread' };
+  return {
+    ok: true,
+    data: {
+      available: d.available,
+      balance: typeof d.balance === 'number' ? d.balance : d.available,
+      currency: d.currency || 'USD',
+      floor: typeof d.floor === 'number' ? d.floor : 5,
+      rates: { ...DEFAULT_RATES, ...d.rates },
+    },
+  };
+}
+
 export async function setCampaignStatus(id: number, status: DispoCampaignRow['status']): Promise<Result<null>> {
   if (!supabase) return NO_DB;
   // A stop says who and when, so a campaign that went quiet can be traced.
   const by = status === 'cancelled' ? (await supabase.auth.getSession()).data.session?.user.id ?? null : null;
   const { error } = await supabase.from('dispo_campaigns').update(status === 'cancelled' ? { status, stopped_at: new Date().toISOString(), stopped_by: by } : { status }).eq('id', id);
   if (!error && status === 'cancelled') await supabase.from('dispo_campaign_messages').update({ status: 'cancelled', last_error: 'campaign cancelled' }).eq('campaign_id', id).eq('status', 'queued');
+  // Keep the canonical mirror plan (PR C) in step; running → active, else off.
+  if (!error) void setDispoPlanActive(id, status === 'running');
   return error ? { ok: false, message: error.message } : { ok: true, data: null };
 }
 
@@ -574,10 +629,27 @@ export async function markInterest(dealId: number, buyerId: number, recipientId:
 export async function sendDueTexts(workspaceId: number, campaign: DispoCampaignRow): Promise<Result<{ sent: number; failed: string[] }>> {
   if (!supabase) return NO_DB;
   const sb = supabase;
-  const { data: due } = await sb.from('dispo_campaign_messages').select('id, recipient_id, buyer_id, body, media_urls, only_if_no_reply')
+  if (campaign.status !== 'running') return { ok: false, message: 'Resume the campaign before sending texts.' };
+  const { data: due, error: dueError } = await sb.from('dispo_campaign_messages').select('id, recipient_id, buyer_id, body, media_urls, only_if_no_reply')
     .eq('campaign_id', campaign.id).eq('channel', 'sms').eq('status', 'queued').lte('send_at', new Date().toISOString()).order('send_at').limit(200);
+  if (dueError) return { ok: false, message: dueError.message };
+  if (!due?.length) return { ok: true, data: { sent: 0, failed: [] } };
+  const buyerIds = [...new Set(due.flatMap((m) => m.buyer_id == null ? [] : [m.buyer_id]))];
+  const [buyers, deal] = await Promise.all([
+    buyerIds.length ? sb.from('buyers').select('id, tags, buyer_type, source, markets, criteria').in('id', buyerIds) : { data: [], error: null },
+    sb.from('deals').select('property_id').eq('id', campaign.deal_id).maybeSingle(),
+  ]);
+  if (buyers.error || deal.error) return { ok: false, message: 'Could not verify the campaign market.' };
+  const location = deal.data?.property_id
+    ? await sb.from('properties').select('city, state, zip').eq('id', deal.data.property_id).maybeSingle()
+    : { data: null, error: null };
+  if (location.error) return { ok: false, message: 'Could not verify the campaign market.' };
+  const profiles = new Map((buyers.data ?? []).map((buyer) => [buyer.id, { ...buyer, buyerType: buyer.buyer_type } as RealtorBuyer]));
   let sent = 0; const failed: string[] = [];
   for (const m of due ?? []) {
+    const current = await sb.from('dispo_campaigns').select('status').eq('id', campaign.id).maybeSingle();
+    if (current.error) return { ok: false, message: current.error.message };
+    if (current.data?.status !== 'running') break;
     const { data: r } = await sb.from('dispo_campaign_recipients').select('id, phone, status, replied_at, offered_at').eq('id', m.recipient_id).maybeSingle();
     const claim = await sb.from('dispo_campaign_messages').update({ status: 'sending' }).eq('id', m.id).eq('status', 'queued').select('id');
     if (!claim.data?.length) continue;
@@ -588,6 +660,9 @@ export async function sendDueTexts(workspaceId: number, campaign: DispoCampaignR
     const gate = await loadBlocked(sb as unknown as BlacklistDb, { buyerIds: [m.buyer_id] });
     if (!gate.ok) { await sb.from('dispo_campaign_messages').update({ status: 'queued', last_error: gate.message }).eq('id', m.id); failed.push(gate.message); continue; }
     if (m.buyer_id != null && gate.blocked.buyers.has(m.buyer_id)) { await sb.from('dispo_campaign_messages').update({ status: 'skipped', last_error: BLACKLIST_MESSAGE }).eq('id', m.id); continue; }
+    const profile = m.buyer_id == null ? null : profiles.get(m.buyer_id);
+    const marketBlock = profile ? realtorMarketBlock(profile, location.data ?? {}) : null;
+    if (marketBlock) { await sb.from('dispo_campaign_messages').update({ status: 'skipped', last_error: marketBlock }).eq('id', m.id); continue; }
     const to = toE164(r.phone);
     if (!to) { await sb.from('dispo_campaign_messages').update({ status: 'failed', last_error: 'no textable number' }).eq('id', m.id); continue; }
     // The carrier check (lib/carrier-safe): reworded, or skipped with the reason when a carrier would block it.

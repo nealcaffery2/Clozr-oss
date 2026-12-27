@@ -112,7 +112,7 @@ import { clientIp, corsFor, jsonWith, rateLimit, serverError, tooMany, isService
 import { safeOrigin } from '../_shared/parity/security.ts';
 import { type Account, type BookCache, type MailFile, HTML_BODY_MAX, MAX_MESSAGE_BYTES, SCOPE, accessFor, addressesOf, configured, documentForGmail, ensureCalendar, ensureFeeds, fetchAttachment, gmailIdFor, gmailQuick, gmailSignature, has, htmlToText, knowPeople, loadBook, looksLikeHtml, messageIdOf, pullGmail, sendMail, textToHtml, threadOf, withSignature } from '../_shared/google.ts';
 import { googleSyncWorkspace } from '../_shared/google-scope.ts';
-import { type MailCompany, signingEmail } from '../_shared/emails.ts';
+import { type MailCompany, brandedEmail, signingEmail } from '../_shared/emails.ts';
 import { changedOnly } from '../_shared/google-writes.ts';
 import { type Lane, FAST_BEHIND_MS, FAST_LOCK_S, SLOW_LOCK_S, laneOf } from '../_shared/gmail-lanes.ts';
 import { dropTracking, linkTracking, startTracking } from '../_shared/email-track-store.ts';
@@ -189,7 +189,7 @@ async function syncAccount(admin: SupabaseClient, account: Account, opts: { orig
         // Bounce notices: suppress the address, mark the send, auto-pause past the thresholds.
         // Upkeep work, so the slow lane, and only when the mailbox changed (upkeep ran).
         const b = lane !== 'slow' || pulled.idle ? null : await scanBounces(admin, account, accessToken).catch((err) => { console.error('bounce scan failed', { account: account.id, err: String(err) }); return null; });
-        if (b) Object.assign(out.gmail, { bounces: b.bounces, paused: b.paused });
+        if (b) Object.assign(out.gmail, { bounces: b.bounces });
       }
       const pulled = { through, failed };
       // Not the time the run started: the edge of the mail it actually read.
@@ -585,6 +585,27 @@ Deno.serve(async (req) => {
   if (!account) return json({ connected: false });
   if (account.status !== 'active') return json({ connected: true, ok: false, status: account.status, message: 'Google needs this connection approved again.' });
 
+  // The rep's own Gmail signature (Settings, General, Signature in Gmail), so a
+  // 1:1 email from CLOZR signs exactly as one written in Gmail. sendAs.list
+  // takes gmail.readonly, which every mail connection holds. The address the
+  // connection sends as wins, then Gmail's default, then the primary.
+  if (b.action === 'signature') {
+    try {
+      if (!has(account, SCOPE.gmailRead)) return json({ connected: true, ok: false, signature: null });
+      const token = await accessFor(admin, account);
+      if (!token) return json({ connected: true, ok: false, status: 'needs_reauth', signature: null });
+      const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs', { headers: { Authorization: `Bearer ${token}` } });
+      if (!r.ok) return json({ connected: true, ok: false, signature: null });
+      const list = ((await r.json()).sendAs ?? []) as { sendAsEmail?: string; isDefault?: boolean; isPrimary?: boolean; signature?: string }[];
+      const me = String(account.email ?? '').toLowerCase();
+      const pick = list.find((x) => String(x.sendAsEmail ?? '').toLowerCase() === me) ?? list.find((x) => x.isDefault) ?? list.find((x) => x.isPrimary);
+      const sig = typeof pick?.signature === 'string' && pick.signature.trim() ? pick.signature : null;
+      return json({ connected: true, ok: true, signature: sig, email: pick?.sendAsEmail ?? account.email });
+    } catch (err) {
+      return serverError(cors, 'google-sync signature', err);
+    }
+  }
+
   // Only an allow-listed CLOZR origin, as esign does: `mail` puts each
   // signer's token in a `${origin}/sign/` link and the calendar push writes
   // `${origin}/app/...` links into events, so a body or header origin that
@@ -677,6 +698,13 @@ Deno.serve(async (req) => {
       if (b.signature !== false) {
         const sig = account.gmail_signature ?? await signatureNow(admin, account, token);
         ({ html: bodyHtml, text: bodyText } = withSignature(bodyHtml, bodyText, sig));
+      }
+      // Written from a template (the offer, the decline): the Acme Homes frame and
+      // logo the signing emails wear, from the workspace's company settings.
+      if (b.branded === true) {
+        const { data: w } = await admin.from('workspaces').select('name, settings').eq('id', ws).maybeSingle();
+        const c = ((w?.settings as Record<string, unknown> | null)?.company ?? {}) as MailCompany;
+        bodyHtml = brandedEmail({ ...c, name: c.name || w?.name || 'Acme Homes' }, bodyHtml, String(b.subject ?? ''));
       }
       let headers: Record<string, string> | undefined;
       if (kind === 'bulk') {

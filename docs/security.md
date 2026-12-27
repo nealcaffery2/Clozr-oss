@@ -1,7 +1,7 @@
 # CLOZR security architecture
 
 **Status:** implemented; migrations 23–26, `supabase/functions/_shared/security.ts`,
-`lib/session.tsx`, `lib/captcha.ts`, `vercel.json`, `.github/workflows/*`.
+`lib/session.tsx`, `app/cloudflare/worker.ts`, `.github/workflows/*`.
 **Audience:** acquisitions teams holding seller PII and deal economics. Designed to be
 audited against SOC 2-style controls.
 
@@ -17,7 +17,7 @@ platform setting. This document says which, and why.
 | Layer | What |
 |---|---|
 | Sign-in | Email + password, magic link, or password reset, all via Supabase Auth. `lib/session.tsx` is the single place that calls it. |
-| Bot protection | hCaptcha on all four auth forms when `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` is set at build time **and** hCaptcha is enabled under Authentication → Attack protection in the Supabase dashboard with the matching secret. GoTrue verifies the token; the app only passes it along. No key: no widget, forms unchanged. |
+| Bot protection | No captcha. Supabase's own auth rate limits apply. |
 | Two-factor | **TOTP** via Supabase MFA. Enrol on Account → Two-factor authentication (scan, type a code, done). With a verified factor the session signs in at `aal1` and Supabase reports `nextLevel = aal2`; the login page asks for the code, and the `/app` guard refuses to render until `getAuthenticatorAssuranceLevel()` says the step-up is done. Removing a factor requires an `aal2` session, which every in-app session is. |
 | Leaked passwords | Supabase's HaveIBeenPwned check is a dashboard toggle (Authentication → Attack protection → *Prevent use of leaked passwords*). The security advisor flags it until it is on. |
 | Teammates | Owners and admins add people from Settings → Team. The `add-teammate` function creates a confirmed user with a one-time password, emails a CLOZR-branded invite (password + sign-in link to the Clozr app origin — never Talkr) via Resend, shows the password once as a backup, records the invite, and the `handle_new_user` trigger joins them with the intended role. **Resend invite** mints a fresh password and re-mails it. Invite `loginUrl` prefers the admin's live browser origin, then `APP_URL` / `SITE_URL`, and rejects Talkr hosts (`talkr.example.com`, Talkr Vercel apps), falling back to `https://your-clozr-site.example.com`. |
@@ -166,7 +166,7 @@ integration opens hand the session back through `window.opener`, which
 `same-origin` would sever. Popups Clozr does not open stay
 isolated, and Clozr does not set COEP, so this is not a cross-origin-isolation
 regression. The
-Content-Security-Policy names every script origin (self, Google Maps, hCaptcha),
+Content-Security-Policy names every script origin (self, Google Maps),
 allows inline scripts only because the static export inlines its own
 hydration payload, blocks `object-src`, pins `base-uri` and `form-action` to
 self, and allows `connect-src https: wss:` because the Talkr API origin is a
@@ -179,11 +179,11 @@ and `no-store`.
 
 | Where | What |
 |---|---|
-| Browser bundle | Supabase URL and publishable key; hCaptcha site key (public by design). |
-| Supabase edge-function secrets | `SUPABASE_SERVICE_ROLE_KEY` (platform-provided), `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID`, `ALLOWED_ORIGINS`. Optional: `TYPESAFE_API_KEY` for the Jev lead-triage playground (`jev-triage`); until it is set the function answers 503 and the page uses a local stub. |
+| Browser bundle | Supabase URL and publishable key. |
+| Supabase edge-function secrets | `SUPABASE_SERVICE_ROLE_KEY` (platform-provided), `ANTHROPIC_API_KEY`, `ANTHROPIC_WORKSPACE_ID`, `COMPR_API_KEY`, `ALLOWED_ORIGINS`. Optional: `TYPESAFE_API_KEY` for the Jev lead-triage playground (`jev-triage`); until it is set the function answers 503 and the page uses a local stub. |
 | Database | Ingest key hashes; Talkr signing secrets (write-only from the client via `set_ingest_secret`, readable only by the webhook function). |
 | Talkr Platform | Twilio, Deepgram and Anthropic credentials for calling; never in CLOZR. |
-| Vercel | Nothing secret: the site is static and nothing runs server-side there. |
+| Cloudflare or Vercel | Nothing secret: the site is static. The Cloudflare Worker only serves files and applies `vercel.json`. |
 
 ---
 
@@ -211,7 +211,7 @@ required status checks on `main`.
 | Ingest key brute force | 30 failed lookups per address per 10 minutes, 192-bit keys |
 | Forged Talkr webhook | HMAC-SHA256 over `t.body`, constant-time compare, 5-minute window |
 | Guessed or leaked password | TOTP step-up; leaked-password check (dashboard) |
-| Credential stuffing / signup bots | hCaptcha when enabled; Supabase's own auth rate limits |
+| Credential stuffing / signup bots | Supabase's own auth rate limits |
 | Prompt injection through seller text | Fenced as untrusted data; structured tool output only |
 | Error messages mapping the schema | Generic bodies; details in function logs |
 | Clickjacking, MIME sniffing, injected scripts | CSP, `frame-ancestors 'none'`, `nosniff` |
@@ -222,10 +222,9 @@ required status checks on `main`.
 
 ## 10. Operator runbook
 
-**Turn on the two dashboard settings** (not expressible in migrations):
-Authentication → Attack protection → *Prevent use of leaked passwords*, and
-*Enable Captcha protection* (hCaptcha) with the secret, plus
-`NEXT_PUBLIC_HCAPTCHA_SITE_KEY` on the Vercel project.
+**Turn on the dashboard setting** (not expressible in migrations):
+Authentication → Attack protection → *Prevent use of leaked passwords*. Leave
+*Enable Captcha protection* off: the app sends no captcha token.
 
 **Lock CORS to the real origins:**
 ```sh

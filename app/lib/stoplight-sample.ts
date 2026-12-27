@@ -28,7 +28,7 @@ export function sampleStoplight(from: Date, to: Date, workdays: number, now = ne
 
   const people: StoplightPerson[] = [
     person({
-      user_id: 'taylor', name: 'Taylor Reed', role: 'acquisitions', is_tc: false, last_call_at: ago(0.1),
+      user_id: 'dana', name: 'Dana Ruiz', role: 'acquisitions', is_tc: false, last_call_at: ago(0.1),
       metrics: m({ calls: 290, talk_min: 520, conversations: 41, appointments: 6, offers: 9, contracts: 2, closed_acq: 1, revenue_acq: 32000, pipeline_acq: 214000 }, keep),
       gaps: { overdue_tasks: 3, overdue_unlinked: 1, untouched_leads: 0, no_next_step: 0 },
       items: {
@@ -41,7 +41,7 @@ export function sampleStoplight(from: Date, to: Date, workdays: number, now = ne
       },
     }),
     person({
-      user_id: 'diego', name: 'Diego Ortiz', role: 'acquisitions', is_tc: false, last_call_at: ago(6),
+      user_id: 'marco', name: 'Marco Ortiz', role: 'acquisitions', is_tc: false, last_call_at: ago(6),
       metrics: m({ calls: 64, talk_min: 41, conversations: 4, appointments: 1, pipeline_acq: 45000 }, keep),
       gaps: { overdue_tasks: 46, overdue_unlinked: 40, untouched_leads: 812, no_next_step: 1 },
       items: {
@@ -52,7 +52,7 @@ export function sampleStoplight(from: Date, to: Date, workdays: number, now = ne
         ],
         untouched_leads: [
           { id: 3, name: 'John Smith', address: '4410 Bluebonnet Trail', created_at: ago(3) },
-          { id: 15, name: 'Olivia Reyes', address: '2115 Alamo Heights Blvd', created_at: ago(5) },
+          { id: 15, name: 'Olivia Ortega', address: '2115 Alamo Heights Blvd', created_at: ago(5) },
           { id: 12, name: 'Harold Kim', address: '9021 Brookhollow Dr', created_at: ago(8) },
         ],
         no_next_step: [{ deal_id: 11, seller_id: 11, label: '7302 Sagebrush Ct', stage: 'Under Contract Seller' }],
@@ -64,7 +64,7 @@ export function sampleStoplight(from: Date, to: Date, workdays: number, now = ne
       gaps: { overdue_tasks: 0, overdue_unlinked: 0, untouched_leads: 0, no_next_step: 0 },
     }),
     person({
-      user_id: 'avery', name: 'Avery Nguyen', role: 'dispositions', is_tc: false, last_call_at: ago(3),
+      user_id: 'kay', name: 'Jamie Price', role: 'dispositions', is_tc: false, last_call_at: ago(3),
       metrics: m({ buyer_calls: 22, buyer_talk_min: 31, buyers_added: 2, buyer_offers: 1, buyer_texts: 36, deals_marketed: 2 }, keep),
       gaps: { overdue_tasks: 4, overdue_unlinked: 4, untouched_leads: 1, no_next_step: 2 },
       items: {

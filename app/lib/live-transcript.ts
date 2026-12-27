@@ -120,8 +120,12 @@ export type LiveTranscript = {
   sellerTurns: number;
   /** Wall-clock ms when audio started flowing to Deepgram; line.start is relative to it. */
   startedAt: number | null;
-  /** A getter is polled until the SDK has attached the streams. */
-  start: (streams: Streams | (() => Streams)) => Promise<void>;
+  /**
+   * A getter is polled until the SDK has attached the streams. `callKey`
+   * names the call: a different one starts clean (no earlier lines, and the
+   * conversation gate closed again).
+   */
+  start: (streams: Streams | (() => Streams), callKey?: string | null) => Promise<void>;
   stop: () => void;
   reset: () => void;
 };
@@ -325,8 +329,10 @@ export function useLiveTranscript(): LiveTranscript {
   const wsRef = useRef<WebSocket | null>(null);
   const tapRef = useRef<StereoTap | null>(null);
   const activeRef = useRef(false);
-  /** Survives a mid-call reconnect, so a retry opens at once; cleared by reset. */
+  /** Survives a mid-call reconnect, so a retry opens at once; cleared by reset or a new call. */
   const gatePassedRef = useRef(false);
+  /** The call the gate and lines belong to. */
+  const callKeyRef = useRef<string | null>(null);
 
   const teardown = useCallback(() => {
     activeRef.current = false;
@@ -358,6 +364,7 @@ export function useLiveTranscript(): LiveTranscript {
     setError(null);
     setStartedAt(null);
     gatePassedRef.current = false;
+    callKeyRef.current = null;
   }, [stop]);
 
   const fail = useCallback((message: string) => {
@@ -366,9 +373,19 @@ export function useLiveTranscript(): LiveTranscript {
     setStatus('error');
   }, [teardown]);
 
-  const start = useCallback<LiveTranscript['start']>(async (input) => {
+  const start = useCallback<LiveTranscript['start']>(async (input, callKey = null) => {
     if (activeRef.current) return;
     activeRef.current = true;
+    // A new call never inherits the last one's open gate: a rep who wraps up
+    // without the summary screen would otherwise stream every later call's
+    // ringing to Deepgram from its first second.
+    if (callKey !== callKeyRef.current) {
+      callKeyRef.current = callKey;
+      gatePassedRef.current = false;
+      setLines([]);
+      setSellerTurns(0);
+      setStartedAt(null);
+    }
     setError(null);
     setStatus('starting');
     // The SDK attaches the legs a beat after accept; poll rather than failing

@@ -1,6 +1,6 @@
 // The ring guard: when to hang up a rep left alone on an outbound call. Run: npx tsx tools/ring-guard.test.ts
 import assert from 'node:assert/strict';
-import { NEVER_DIALED_AFTER_MS, ringOutReason, ringVerdict, sellerState } from '../lib/ring-guard';
+import { NEVER_DIALED_AFTER_MS, neverConnected, ringOutReason, ringVerdict, sellerState } from '../lib/ring-guard';
 
 const rep = { role: 'agent', state: 'joined' };
 const seller = (state: string) => ({ role: 'customer', state });
@@ -32,4 +32,9 @@ assert.equal(sellerState(repUp), 'ringing', 'the rep answering is not the seller
 assert.equal(sellerState([...repUp, ev('call.answered', '59.8')]), 'answered');
 assert.equal(sellerState([ev('call.answered', '46.1')]), 'no_claim', 'bridge or Twilio: nothing to wait for');
 assert.equal(sellerState(null), 'no_claim');
+// Hung up before the line went live: no transcript, whatever the transcriber was doing.
+assert.equal(neverConnected(null, null), true);
+assert.equal(neverConnected(null, 0), true);
+assert.equal(neverConnected(null, 40), false, 'the carrier clocked a call');
+assert.equal(neverConnected(1_700_000_000_000, null), false, 'the line went live');
 console.log('ring-guard ok');

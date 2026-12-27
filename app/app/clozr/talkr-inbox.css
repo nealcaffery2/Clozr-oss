@@ -395,6 +395,8 @@
   font-variant-numeric: tabular-nums;
 }
 .talkr-inbox .ax-scroll {
+  /* Keep absolutely positioned row labels inside the scrolling list. */
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -424,8 +426,9 @@
   margin: 0;
   padding: 14px 16px 6px;
   background: var(--page, var(--bg));
-  color: var(--muted);
-  font: 500 11.5px/1 var(--sans);
+  /* A day is a section of the list: the section-title role (DESIGN.md §3), not a meta label. */
+  color: var(--ink);
+  font: 650 13.5px/1.2 var(--sans);
 }
 /* Each day's rows are one raised card, so the list reads as rows on a page. */
 .talkr-inbox .ax-list {
@@ -603,8 +606,9 @@
   .talkr-inbox .ax-search {
     flex: 1 1 auto;
   }
-  .talkr-inbox .ax-search input {
-    font-size: 16px;
+  /* 16px keeps a phone from zooming in on focus; a desk with a mouse keeps the 13px every other search uses. */
+  @media (pointer: coarse) {
+    .talkr-inbox .ax-search input { font-size: 16px; }
   }
   .talkr-inbox .ax-count {
     display: none;
@@ -832,6 +836,9 @@
   gap: 10px;
   padding: 16px;
 }
+/* A call opened on All: one line of facts, then the player and its transcript. */
+.talkr-inbox .ax-read-call > * { flex: none; width: 100%; max-width: 880px; }
+.talkr-inbox .ax-call-line { margin: 0; color: var(--muted); font: 500 13px/1.45 var(--sans); font-variant-numeric: tabular-nums; }
 /* A text or email thread opened on All borrows its own tab's reply box
    (lib/inbox-reply): the SMS tab's thread and composer, or the Email tab's
    reading view with Reply, Reply all and Forward. It fills the pane. */
@@ -1527,6 +1534,11 @@
 .talkr-inbox .ax-desk[data-one] .ax-bar .ax-chip[aria-pressed='true'] svg { color: inherit; }
 .talkr-inbox .ax-desk[data-one] .ax-bar .ax-bar-more > .ax-tool { width: 44px; height: 44px; padding: 0; justify-content: center; }
 .talkr-inbox .ax-desk[data-one] .ax-bar .ax-bar-more > .ax-tool svg { color: var(--ink); }
+/* Phone: search and filters live in the bar above, so this row is the count and More (Read all, Clear all), slim. */
+.talkr-inbox .ax-desk[data-one] .ax-bar { padding: 2px 6px 2px 16px; justify-content: space-between; }
+.talkr-inbox .ax-desk[data-one] .ax-bar .ax-count { display: inline; margin-left: 0; order: 1; }
+.talkr-inbox .ax-desk[data-one] .ax-bar .ax-bar-more { order: 2; }
+.talkr-inbox .ax-desk[data-one] .ax-bar .ax-bar-more > .ax-tool { background: none; box-shadow: none; }
 .talkr-inbox .ax-desk[data-one] .ax-rail-sec,
 .talkr-inbox .ax-desk[data-one] .ax-rail-none,
 .talkr-inbox .ax-desk[data-one] .ax-rail-quick { display: none; }
@@ -1534,6 +1546,38 @@
 .talkr-inbox .ax-desk[data-one] .ax-read-head { padding: 10px 12px; }
 .talkr-inbox .ax-desk[data-one] .ax-read-tabs { padding: 0 8px; }
 .talkr-inbox .ax-desk[data-one] .ax-info { padding: 12px; }
+
+/* Phone, a conversation open on All: the thread is the whole screen. The
+   Inbox bar and channel strip step aside (Back returns to them), the head is
+   back + who on one line with the actions on one sideways-scrolling strip, so
+   the messages and the reply box keep the screen. */
+@media (max-width: 767px) {
+  .talkr-inbox:has(.ax-desk[data-one] .ax-read-head) > .glass-bar { display: none; }
+  .talkr-inbox .ax-desk[data-one] .ax-read-head {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: start;
+    gap: 8px 10px;
+    padding: 8px 12px 10px;
+  }
+  .talkr-inbox .ax-desk[data-one] .ax-read-head > .ax-back {
+    height: 32px;
+    padding: 0 8px 0 4px;
+    gap: 2px;
+  }
+  .talkr-inbox .ax-desk[data-one] .ax-read-who > .ax-name { font-size: 16px; line-height: 1.25; }
+  .talkr-inbox .ax-desk[data-one] .ax-read-who .ax-sub { flex-wrap: wrap; }
+  .talkr-inbox .ax-desk[data-one] .ax-read-actions {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    margin: 0 -12px;
+    padding: 0 12px;
+  }
+  .talkr-inbox .ax-desk[data-one] .ax-read-actions::-webkit-scrollbar { display: none; }
+  .talkr-inbox .ax-desk[data-one] .ax-read-actions > * { flex-shrink: 0; }
+}
 @media (max-width: 1100px) {
   .talkr-inbox .ax-desk:not([data-one]) { grid-template-columns: 148px minmax(280px, 360px) minmax(0, 1fr); }
 }
@@ -1636,3 +1680,92 @@
 .talkr-inbox .ax-sub .ax-blast { max-width: 100%; }
 /* The SMS tab's row and the Email tab's subject line carry the same pair. */
 .talkr-inbox .ax-blast-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; padding-top: 2px; }
+
+/* The thread's From line on a phone: label and line on one row. The select
+   stays 16px (iOS zooms on anything smaller) and ellipsizes instead. */
+@media (max-width: 767px) {
+  .msg-from select { flex: 0 1 auto; max-width: calc(100% - 48px) !important; text-overflow: ellipsis; padding: 2px 8px !important; }
+}
+
+/* Phone, the Inbox bar: title and owner give way so New call and the status
+   stay on the first row instead of wrapping to a row of their own. A text
+   or email thread open on the SMS or Email tab is the whole screen, like
+   All's (its own back control returns to the list), so the bar and the folder strip step aside. */
+@media (max-width: 767px) {
+  .talkr-inbox > .glass-bar > :first-child { flex: 1 1 0; min-width: 0; }
+  .talkr-inbox > .glass-bar h1 { flex: none; }
+  .talkr-inbox > .glass-bar .inbox-owner { min-width: 0; flex: 0 1 auto; }
+  .talkr-inbox > .glass-bar .inbox-owner select { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+  .talkr-inbox:has(.ax-desk[data-one] .msg-list.hidden) > .glass-bar,
+  .talkr-inbox .ax-desk[data-one]:has(.msg-list.hidden) > .ax-rail,
+  .talkr-inbox:has(.ax-desk[data-one] .em-toolbar [aria-label='Back to the list']) > .glass-bar,
+  .talkr-inbox .ax-desk[data-one]:has(.em-toolbar [aria-label='Back to the list']) > .ax-rail { display: none; }
+}
+
+/* Every search box: 13px on a desk like the rest of the app's searches; 16px on a phone so iOS does not zoom on focus. */
+@media (pointer: coarse) {
+  .talkr-inbox .search-pill input, .talkr-dialer .search-pill input { font-size: 16px !important; }
+}
+
+/* ── The Inbox's filter bar (components/talkr/InboxBar), on the Inbox screen
+   and beside the dialer. The kit (components/ds/FilterBar, .ds-fb-*) draws
+   the controls; this only lays them out. */
+.tk-ibar-wrap {
+  flex: none; display: flex; flex-direction: column; min-width: 0; max-height: 85%; overflow: auto;
+  padding: 10px 20px 8px; background: var(--surface, #fff); border-bottom: 1px solid var(--divider, #e4e4e7);
+}
+.tk-ibar { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+/* The strip is already the surface: the bar lies flat on it instead of boxing a box. */
+.tk-ibar .ds-fb-bar { padding: 0; background: none; box-shadow: none; border-radius: 0; }
+.tk-ibar .ds-btn.tk-ibar-new { height: 36px; margin-left: auto; }
+@media (max-width: 767px) {
+  .tk-ibar-wrap { padding: 8px 16px; }
+  /* Inbox and Channel share the second row with Filters and an icon-only New Text. */
+  .tk-ibar .ds-fb-select { flex: 1 1 0; }
+  .tk-ibar .ds-fb-select select { max-width: 100%; width: 100%; }
+  .tk-ibar .ds-btn.tk-ibar-new { width: 36px; padding: 0; justify-content: center; margin-left: 0; }
+  .tk-ibar-new-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+.tk-ibar-saved { display: inline-flex; align-items: center; gap: 2px; }
+.tk-ibar-x {
+  display: inline-grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px;
+  background: none; color: var(--muted, #52525b); cursor: pointer;
+}
+.tk-ibar-x:focus-visible { outline: 2px solid var(--c-action, #0A8560); outline-offset: 2px; }
+.tk-fsel { width: 100%; }
+/* The tag and address boxes fill their group like the selects beside them. */
+.tk-ibar .ds-fb-group__body > span.inline-flex { flex: 1 1 100%; }
+.tk-fdates { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font: 500 11.5px/1 var(--sans); color: var(--muted, #52525b); }
+.tk-fdates input { padding: 7px 9px; border: 0; border-radius: var(--r-control, 8px); background: var(--surface, #fff); box-shadow: var(--shadow-ring); font: 500 12px/1 var(--sans); color: var(--ink, #18181b); }
+.tk-fdates input:focus-visible { outline: 2px solid var(--c-action, #0A8560); outline-offset: 2px; }
+
+/* Over the conversations: contact type with counts, then the sort. */
+.tk-results {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0;
+  padding: 8px 10px; border-bottom: 1px solid var(--divider, #e4e4e7);
+}
+.tk-results-note { flex-basis: 100%; margin: 0; }
+.tk-sort { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font: 500 11.5px/1 var(--sans); color: var(--muted, #52525b); }
+@media (hover: hover) and (pointer: fine) {
+  .tk-ibar-x:hover { background: var(--page, #f2f4f8); color: var(--ink, #18181b); }
+}
+
+/* No folder rail beside a channel's list now (the bar holds the folders): the list takes the rail's column too. */
+.talkr-inbox .ax-desk:not(:has(> .ax-rail)) > .ax-tabfull,
+.talkr-inbox .ax-desk:not(:has(> .ax-rail)) > .ax-tabcell { grid-column: 1 / -1; }
+.talkr-inbox .ax-desk[data-one]:not(:has(> .ax-rail)) { grid-template-rows: minmax(0, 1fr); }
+/* The All list without its rail: the list and the open conversation, side by side on a desk. */
+.talkr-inbox .ax-desk:not([data-one]):not(:has(> .ax-rail)) { grid-template-columns: minmax(320px, 470px) minmax(0, 1fr); }
+@media (max-width: 1100px) {
+  .talkr-inbox .ax-desk:not([data-one]):not(:has(> .ax-rail)) { grid-template-columns: minmax(280px, 380px) minmax(0, 1fr); }
+}
+/* The All list's own filter inputs in the Filters panel. */
+.tk-ftext { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border: 0; border-radius: var(--r-control, 8px); background: var(--surface, #fff); box-shadow: var(--shadow-ring); font: 500 12.5px/1 var(--sans); color: var(--ink, #18181b); }
+.tk-ftext:focus-visible { outline: 2px solid var(--c-action, #0A8560); outline-offset: 2px; }
+.tk-ftext::placeholder { color: var(--muted-2, #62626c); }
+.tk-fmode { height: 28px; }
+.tk-fsave { display: flex; flex: 1 1 100%; align-items: center; gap: 8px; min-width: 0; }
+@media (max-width: 820px) { .tk-ftext { font-size: 16px; } }
+/* The open thread reads by its tint, not a bar down one side; the results row is a strip of the list, not a raised band. */
+.talkr-inbox .msg-list .ios-row[data-active] { box-shadow: none; }
+.talkr-inbox .msg-list > .tk-results { box-shadow: none; }

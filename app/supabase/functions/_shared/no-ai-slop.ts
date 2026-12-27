@@ -93,7 +93,7 @@ Talk like a real person on the phone, not a script. Short, plain, specific. Neve
 /**
  * The mechanical patterns fixed in place: bold markers dropped, an em dash
  * made a comma, emoji removed. What is left is wording, which never blocks a
- * send (owner, 2026-10-20: messages go out).
+ * send.
  */
 export function cleanMechanicalSlop(text: string): string {
   return text

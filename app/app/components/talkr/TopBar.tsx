@@ -69,7 +69,7 @@ export function TopBar({
         ) : (
           <Heading className="truncate" style={headingStyle}>{title}</Heading>
         )}
-        <p className="truncate" style={{ font: '500 11px/1 var(--sans)', color: 'var(--muted)' }}>{subtitle}</p>
+        <p className="truncate" style={{ font: '500 12px/1.1 var(--sans)', color: 'var(--muted)' }}>{subtitle}</p>
       </div>
 
       {children ? (
@@ -91,7 +91,7 @@ export function TopBar({
         </div>
 
         {onNewCall ? (
-          <Button tone="accent" onClick={onNewCall}>
+          <Button tone="ghost" onClick={onNewCall}>
             <Icon name="phone" size={14} />
             <span className="hidden sm:inline">New call</span>
           </Button>

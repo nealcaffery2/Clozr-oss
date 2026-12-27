@@ -22,7 +22,11 @@ assert.equal(
 );
 
 const csp = header('Content-Security-Policy') ?? '';
+// Calls made on the old dialer keep their recordings on its host; without it they do not play.
+assert.match(csp, /(?:^|; )media-src [^;]*https:\/\/rec\.smrtphone\.io(?: |;|$)/, 'old dialer recordings play');
 assert.match(csp, /frame-ancestors 'none'/, 'Clozr itself stays unframeable');
+// Cloudflare injects its Web Analytics beacon; Sam chose to allow it (2026-12-11). Its POST rides connect-src https:.
+assert.match(csp, /(?:^|; )script-src [^;]*https:\/\/static\.cloudflareinsights\.com(?: |;|$)/, 'the Cloudflare analytics beacon loads');
 assert.doesNotMatch(csp, /frame-src [^;]*https:\/\/accounts\.google\.com/, 'Google sign-in stays a popup, not a framed redirect');
 
 // The custom report Embed element: every host it accepts (lib/embed-hosts)
@@ -34,7 +38,7 @@ const frameSrc = (policy: string) => (policy.split(';').map((d) => d.trim()).fin
 for (const [label, policy] of [['site-wide', csp], ['/sign', signCsp]] as const) {
   const sources = frameSrc(policy);
   for (const src of EMBED_SOURCES) assert.ok(sources.includes(src), `${label} frame-src allows the report embed host ${src}`);
-  for (const src of ["'self'", 'https://*.hcaptcha.com', 'https://docs.google.com', 'https://underwriting.example.com']) {
+  for (const src of ["'self'", 'https://docs.google.com', 'https://underwriting.example.com', 'https://underwriting.example.com']) {
     assert.ok(sources.includes(src), `${label} frame-src keeps ${src}`);
   }
 }

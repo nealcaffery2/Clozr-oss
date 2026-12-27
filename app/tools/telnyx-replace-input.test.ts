@@ -1,5 +1,6 @@
 // Mid-call mic switch. Run: npx tsx tools/telnyx-replace-input.test.ts
 import { replaceAudioInputTrack } from '../lib/telnyx-media';
+import { setAudioPrefs } from '../lib/phone-audio';
 
 let failed = 0;
 const eq = (label: string, got: unknown, exp: unknown) => {
@@ -133,6 +134,21 @@ async function run() {
       getUserMedia: async () => ({ getAudioTracks: () => [next], getTracks: () => [next] } as unknown as MediaStream),
     });
     eq('local: holds the new track', tracks.map((t) => t.id), ['new']);
+  }
+
+  // The rep's audio prefs ride along: a mic change must not turn processing back on.
+  {
+    setAudioPrefs({ echoCancellation: true, noiseSuppression: false, autoGainControl: false, inputDeviceId: 'saved-mic' });
+    const seen: { c?: MediaStreamConstraints } = {};
+    const gum = async (c?: MediaStreamConstraints) => {
+      seen.c = c;
+      const next = track('new');
+      return { getAudioTracks: () => [next], getTracks: () => [next] } as unknown as MediaStream;
+    };
+    await replaceAudioInputTrack(fakePc(track('old')).pc, { deviceId: 'mic-2', getUserMedia: gum });
+    eq('prefs: processing as the rep set it, the asked mic', seen.c?.audio, { deviceId: { ideal: 'mic-2' }, echoCancellation: true, noiseSuppression: false, autoGainControl: false });
+    await replaceAudioInputTrack(fakePc(track('old')).pc, { deviceId: 'default', getUserMedia: gum });
+    eq('prefs: default mic names no device', seen.c?.audio, { echoCancellation: true, noiseSuppression: false, autoGainControl: false });
   }
 
   // Null pc: no-op.

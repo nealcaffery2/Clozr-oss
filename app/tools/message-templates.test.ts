@@ -23,6 +23,12 @@ assert.ok(out.html!.includes('Hi &lt;b&gt;Kara&lt;/b&gt;,'), 'merge values are e
 assert.ok(out.text.includes('Hi <b>Kara</b>,'), 'and left alone in text');
 assert.deepEqual(fieldsUsed('{{first_name}} {address} {{first_name}}'), ['first_name', 'address']);
 
+const report = blocksToEmail([{ id: 'report', type: 'paragraph', text: 'View the report at {{report_link}}' }]);
+const sellerLink = 'https://underwriting.example.com/v/seller-token';
+const offer = renderEmail({ subject: '', body_html: report.html, body_text: report.text }, { report_link: sellerLink });
+assert.ok(offer.html?.includes(`<a href="${sellerLink}">${sellerLink}</a>`));
+assert.equal(offer.text, `View the report at ${sellerLink}`);
+
 // A designed template with a blank field: no empty paragraph, no broken image.
 const tidy = renderEmail(
   { subject: '', body_html: '<p>Hi</p><p style="x">{{purchase_note}}</p><a href="{{marketing_link}}"><img src="{{photo_url}}" alt="x"></a>', body_text: '' },

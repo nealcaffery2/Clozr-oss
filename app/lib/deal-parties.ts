@@ -66,6 +66,45 @@ export function roleForContact(kind: 'seller' | 'buyer' | 'vendor' | 'team', tra
   return TRADE_ROLE.find(([re]) => re.test(trade ?? ''))?.[1] ?? 'other';
 }
 
+/**
+ * The seat a vendor who sent us a house takes on its deal team: a realtor (or
+ * agent) is the listing agent, anyone else the wholesaler. Either way they are
+ * the point of contact the offer goes to.
+ */
+export function submitterRole(trade: string | null | undefined): 'listing_agent' | 'wholesaler' {
+  return roleForContact('vendor', trade) === 'listing_agent' ? 'listing_agent' : 'wholesaler';
+}
+
+type Mergeable = { role: string; seller_id?: number | null; vendor_id?: number | null; chain_position?: string | null; name?: string | null; phone?: string | null; email?: string | null; is_poc?: boolean | null };
+const phoneKey = (p: string | null | undefined) => (p ?? '').replace(/\D/g, '').slice(-10);
+
+/**
+ * One row per person: a submission's seller is the wholesaler's (or agent's)
+ * own contact, so the same person showed twice, as Seller and as Wholesaler
+ * (62 of 63 InvestorLift houses, 2026-11-23). A seller row with the same phone
+ * or email as a wholesaler or listing agent folds into that row, which keeps
+ * the company and takes the person's name, phone and email where it has none.
+ * An owner of record (chain position OOR) is never folded.
+ */
+export function mergeSubmitterSeller<T extends Mergeable>(rows: readonly T[]): T[] {
+  const submitters = rows.filter((r) => r.role === 'wholesaler' || r.role === 'listing_agent');
+  const into = new Map<T, T>();
+  for (const s of rows) {
+    if (s.role !== 'seller' || !s.seller_id || s.chain_position) continue;
+    const pk = phoneKey(s.phone);
+    const em = (s.email ?? '').trim().toLowerCase();
+    const hit = submitters.find((w) => (pk.length === 10 && phoneKey(w.phone) === pk) || (!!em && (w.email ?? '').trim().toLowerCase() === em));
+    if (hit) into.set(s, hit);
+  }
+  if (!into.size) return [...rows];
+  const fill = new Map<T, T>();
+  for (const [s, w] of into) {
+    const cur = fill.get(w) ?? w;
+    fill.set(w, { ...cur, name: cur.name || s.name || null, phone: cur.phone || s.phone || null, email: cur.email || s.email || null });
+  }
+  return rows.filter((r) => !into.has(r)).map((r) => fill.get(r) ?? r);
+}
+
 /** Add (no id) or edit a party. The database keeps the deal's rep/buyer/title columns in step (migration 46). */
 export async function saveDealParty(workspaceId: number, dealId: number, p: PartyInput, id?: number): Promise<string | null> {
   if (!supabase) return 'Supabase is not configured.';
@@ -113,7 +152,78 @@ export async function loadDealParties(q: { dealId?: number | null; sellerId?: nu
   }
   if (!dealIds.length) return [];
   const { data } = await supabase.from('deal_parties').select('*').in('deal_id', dealIds);
-  return (data ?? []).sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || a.id - b.id);
+  // A submitter's row is written with the company and no person (migration 502):
+  // the person is the company's contact on the vendor record.
+  const nameless = [...new Set((data ?? []).filter((r) => r.vendor_id && !r.name).map((r) => r.vendor_id!))];
+  const { data: vs } = nameless.length ? await supabase.from('vendors').select('id, contact_name').in('id', nameless) : { data: [] };
+  const contact = new Map((vs ?? []).map((v) => [v.id, v.contact_name?.trim() || null]));
+  return (data ?? []).map((r) => (r.vendor_id && !r.name && contact.get(r.vendor_id) ? { ...r, name: contact.get(r.vendor_id)! } : r))
+    .sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || a.id - b.id);
+}
+
+export type EmailContact = { email: string; name: string; role: DealParty['role'] };
+
+/**
+ * The addresses on a deal's team, for an email's To line: the party's own
+ * email and, for a vendor, the vendor record's (a wholesaler added by company
+ * often has none on the party). One row per address, team order kept.
+ */
+export function dealEmailContacts(
+  parties: Pick<DealParty, 'role' | 'name' | 'company' | 'email' | 'vendor_id'>[],
+  vendors: { id: number; email: string | null; contact_name: string | null; business_name: string | null }[],
+): EmailContact[] {
+  const ok = (e: string | null | undefined) => (e ?? '').trim().toLowerCase();
+  const out: EmailContact[] = [];
+  for (const p of parties) {
+    const v = p.vendor_id != null ? vendors.find((x) => x.id === p.vendor_id) : undefined;
+    const name = p.name?.trim() || v?.contact_name?.trim() || p.company?.trim() || v?.business_name?.trim() || PARTY_ROLE_LABEL[p.role] || 'Contact';
+    // The vendor record first: it is the one people keep up to date.
+    for (const e of [ok(v?.email), ok(p.email)]) {
+      if (e.includes('@') && !out.some((c) => c.email === e)) out.push({ email: e, name, role: p.role });
+    }
+  }
+  return out;
+}
+
+export type LeadContact = { name: string; email: string; phone: string };
+
+/**
+ * Who a text or email from a deal's record goes to first: the starred point
+ * of contact, else the listing agent on an Orchard deal (Orchard's own contact
+ * does not answer for the house). Null: the record's own contact.
+ */
+export function dealLeadContact(
+  parties: Pick<DealParty, 'role' | 'name' | 'company' | 'email' | 'phone' | 'vendor_id' | 'is_poc'>[],
+  vendors: { id: number; email: string | null; phone?: string | null; contact_name: string | null; business_name: string | null }[],
+  orchard: boolean,
+): LeadContact | null {
+  const mail = (p: (typeof parties)[number]) => dealEmailContacts([p], vendors)[0];
+  const p = parties.find((x) => x.is_poc) ?? (orchard ? parties.find((x) => x.role === 'listing_agent' && mail(x)) : undefined);
+  if (!p) return null;
+  const v = p.vendor_id != null ? vendors.find((x) => x.id === p.vendor_id) : undefined;
+  return {
+    name: p.name?.trim() || v?.contact_name?.trim() || p.company?.trim() || v?.business_name?.trim() || PARTY_ROLE_LABEL[p.role] || 'Contact',
+    email: mail(p)?.email ?? '',
+    phone: (p.phone || v?.phone || '').trim(),
+  };
+}
+
+/** dealLeadContact for one deal, read from the database. */
+export async function loadDealLead(dealId: number, orchard: boolean): Promise<LeadContact | null> {
+  if (!supabase) return null;
+  const parties = await loadDealParties({ dealId });
+  const ids = [...new Set(parties.map((p) => p.vendor_id).filter((x): x is number => x != null))];
+  const { data: vendors } = ids.length ? await supabase.from('vendors').select('id, email, phone, contact_name, business_name').in('id', ids) : { data: [] };
+  return dealLeadContact(parties, vendors ?? [], orchard);
+}
+
+/** dealEmailContacts for one deal, read from the database. */
+export async function loadDealEmailContacts(dealId: number): Promise<EmailContact[]> {
+  if (!supabase) return [];
+  const parties = await loadDealParties({ dealId });
+  const ids = [...new Set(parties.map((p) => p.vendor_id).filter((x): x is number => x != null))];
+  const { data: vendors } = ids.length ? await supabase.from('vendors').select('id, email, contact_name, business_name').in('id', ids) : { data: [] };
+  return dealEmailContacts(parties, vendors ?? []);
 }
 
 /** Stages where a deal is live enough that it needs a title company on it. */

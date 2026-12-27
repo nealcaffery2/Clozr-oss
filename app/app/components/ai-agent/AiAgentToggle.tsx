@@ -8,7 +8,7 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Ban } from 'lucide-react';
+import { Ban } from '@/lib/icons';
 import { aiAgentApi, type RecordKind, type RecordStatus } from '@/lib/ai-agent-client';
 import { AgentAvatar } from './AgentAvatar';
 import { AiAgentDialog } from './AiAgentDialog';
@@ -45,7 +45,7 @@ export function AiAgentToggle({ workspaceId, kind, recordId, recordName, canWrit
   const on = st?.enrollment?.status === 'active';
   const agent = st?.agents.find((a) => a.agent_key === st?.enrollment?.agent_key) ?? st?.agent ?? null;
   const blocked = (st && !st.eligible.ok ? st.eligible.reason : null) ?? offLimits ?? null;
-  const name = agent?.name ?? 'AI Agent';
+  const name = agent?.name ?? 'AI agent';
 
   const flip = async () => {
     if (!api || !recordId || busy) return;
@@ -77,7 +77,7 @@ export function AiAgentToggle({ workspaceId, kind, recordId, recordName, canWrit
           style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: '100%', padding: '0 8px 0 4px', border: 0, background: 'none', cursor: live ? 'pointer' : 'not-allowed', fontFamily: 'inherit' }}>
           <AgentAvatar name={name} src={agent?.avatar_url} size={mobile ? 28 : 24} live={on} />
           <span style={{ fontSize: 12.5, fontWeight: 700, color: on ? '#166534' : 'var(--ink-2, #27272a)', whiteSpace: 'nowrap', maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {on ? name : 'AI Agent'}
+            {on ? name : 'AI agent'}
           </span>
         </button>
         {blocked ? (
@@ -85,7 +85,7 @@ export function AiAgentToggle({ workspaceId, kind, recordId, recordName, canWrit
             <Ban size={13} aria-hidden /> Off limits
           </span>
         ) : (
-          <button type="button" role="switch" aria-checked={on} aria-label={on ? `Turn ${name} off` : 'Turn an AI agent on'} onClick={() => void flip()} disabled={!live || busy || (!on && !canWrite) || (on && !canWrite)}
+          <button type="button" role="switch" aria-checked={on} aria-label={on ? `Turn ${name} off` : 'Turn the AI agent on'} onClick={() => void flip()} disabled={!live || busy || (!on && !canWrite) || (on && !canWrite)}
             style={{ height: '100%', padding: '0 8px 0 6px', border: 0, borderLeft: `1px solid ${on ? 'rgba(22,163,74,.25)' : 'rgba(220,38,38,.2)'}`, background: 'none', cursor: live && canWrite ? 'pointer' : 'not-allowed', display: 'inline-flex', alignItems: 'center', gap: 6, fontFamily: 'inherit' }}>
             <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: '.08em', color: on ? 'var(--tx-green, #15803d)' : '#dc2626' }}>{busy ? '…' : on ? 'ON' : 'OFF'}</span>
             <span aria-hidden style={{ width: 34, height: 20, borderRadius: 999, padding: 2, background: on ? '#22c55e' : '#ef4444', display: 'inline-flex', transition: 'background .2s', boxSizing: 'border-box' }}>

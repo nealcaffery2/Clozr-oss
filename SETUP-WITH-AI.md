@@ -10,7 +10,7 @@ steps you do by hand.
 Stand up a working CLOZR for the person you are helping:
 
 - a Supabase project with every migration applied, the Vault secrets created
-  and all 69 edge functions deployed with their secrets;
+  and all 80 edge functions deployed with their secrets;
 - the static frontend deployed on their domain;
 - a first workspace with them as `owner`;
 - Talkr connected for calling and SMS, and Google connected if they want
@@ -33,13 +33,13 @@ run `pnpm`, `supabase` and `npx tsx` commands from `app/`.
    - `~/clozr-secrets/functions.env`: edge function secrets, `NAME=value` per line
    Create the folder for them with `mkdir -p ~/clozr-secrets && chmod 700 ~/clozr-secrets`.
 3. They may also set values themselves with `supabase secrets set`, in
-   `app/.env.local`, or in the Vercel environment variables UI.
+   `app/.env.local`, `app/.env.production.local`, or their host's environment variables screen.
 4. Never print a secret. Do not `cat` these files to the terminal, do not echo
    variables that hold them, and do not write them into any file inside the
    repository. `app/.gitignore` ignores `.env*` except `.env.example`, but
    keep secrets outside the repo anyway.
 5. Values that are public by design may be handled normally: the project ref,
-   the project URL, the publishable key, the hCaptcha site key, the Google
+   the project URL, the publishable key, the Google
    client ID, domain names.
 
 ## What to ask the person for first
@@ -48,15 +48,15 @@ Ask these in one message, and wait for the answers:
 
 1. The domain CLOZR will be served from (for example `crm.yourcompany.com`).
 2. Whether a Supabase project exists already. If yes, its project ref.
-3. Where they will host the frontend: Vercel (config included) or another
-   static host.
+3. Where they will host the frontend: Cloudflare Workers or Vercel (config
+   included for both), or another static host.
 4. Their Talkr API origin, if they run Talkr (for example
    `https://talkr.yourcompany.com`), and whether they can change Talkr's
    settings.
 5. Whether they want Google (Gmail, Calendar, Drive), and whether their users
    are all in one Google Workspace (decides Internal vs External consent).
-6. Which optional integrations they plan to use (Resend email, PandaDoc,
-   Podio, ElevenLabs voice agent, Telnyx 10DLC, data providers).
+6. Which optional integrations they plan to use (Resend email, Podio,
+   ElevenLabs voice agent, Telnyx 10DLC, data providers).
 
 Use their answers in place of `your-project-ref`, `crm.yourcompany.com` and
 `talkr.yourcompany.com` below.
@@ -243,11 +243,7 @@ Ask the person to set these in the Supabase dashboard and tell you when done:
 | Authentication → URL Configuration | Site URL | `https://crm.yourcompany.com` |
 | Authentication → URL Configuration | Redirect URLs | `https://crm.yourcompany.com/auth/callback` and `http://localhost:3000/auth/callback` |
 | Authentication → Attack protection | Prevent use of leaked passwords | on |
-| Authentication → Attack protection | Enable Captcha protection | optional: hCaptcha with their hCaptcha secret |
 | Authentication → Multi-Factor | TOTP | leave enabled |
-
-If they turn on hCaptcha, `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` must be set on the
-frontend build in step 8; one without the other does not protect anything.
 
 Check: ask them to confirm each row. You cannot read these settings from the
 repository.
@@ -267,6 +263,12 @@ Edit `app/vercel.json`: replace `your-project-ref` in the
 `/oauth/google/callback` rewrite destination with their project ref. Show them
 the diff.
 
+**On Cloudflare Workers:** write the same four values, with the production
+address, to `app/.env.production.local`. Ask the person to run
+`npx wrangler login` (it opens their browser), then run `pnpm cf:deploy` from
+`app/`. For their domain, uncomment `routes` in `app/cloudflare/wrangler.jsonc`,
+set the address and deploy again. Details: [app/CLOUDFLARE.md](app/CLOUDFLARE.md).
+
 **On Vercel (person, by hand, unless they have connected the Vercel CLI or
 integration):**
 
@@ -275,7 +277,7 @@ integration):**
 | Root Directory | `app` |
 | Framework Preset | Other |
 | Build, output and install commands | leave empty; `app/vercel.json` sets `pnpm build`, `dist/client`, `pnpm install --frozen-lockfile` |
-| Environment Variables | the four `NEXT_PUBLIC_*` values above, plus `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` if used |
+| Environment Variables | the four `NEXT_PUBLIC_*` values above |
 | Domains | `crm.yourcompany.com` |
 
 **Another static host:** run `pnpm build` and serve `app/dist/client` with

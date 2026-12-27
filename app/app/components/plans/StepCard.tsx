@@ -9,6 +9,9 @@ import { SELLER_STAGE_LABELS } from '@/lib/stages';
 import { type DelayUnit, type PlanStepDraft, type Priority, type StepType, type Teammate, CAPABILITIES, CAPABILITY_LABEL, DELAY_UNITS, HANDOFF_CHANNELS, MERGE_FIELDS, STEP_TYPES, stepMeta } from '@/lib/plans';
 import { Btn, FAINT, INK, LINE, MUTED, label, smallInput, smallSelect, textarea } from './ui';
 import { SendCheckPanel } from './SendCheckPanel';
+import { useTemplates } from '@/app/components/templates/useTemplates';
+import { SAMPLE_FIELDS, renderEmail } from '@/lib/message-templates';
+import { EmailHtml } from '@/app/components/email/EmailHtml';
 
 export function StepCard({
   step, index, total, team, tags, dragging, onPatch, onRemove, onDuplicate, onMove, onAddAfter, onDragStart, onDragOver, onDrop, onDragEnd, workspaceId = null,
@@ -141,6 +144,8 @@ export function StepCard({
             style={{ ...smallInput, marginTop: '8px', height: '30px', fontSize: '12.5px' }}
           />
         ) : null}
+
+        {step.type === 'email' ? <DesignedTemplate step={step} onPatch={onPatch} workspaceId={workspaceId} /> : null}
 
         {step.type === 'stage' ? (
           <div style={{ marginTop: '8px' }}>
@@ -286,6 +291,52 @@ export function StepCard({
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+
+/**
+ * An email step can send a designed template (a newsletter, a campaign
+ * email) instead of its body rendered as text: pick one here and the step's
+ * HTML is that template, merged for the person, at send time (plan-tick
+ * designedEmail). The body below stays the plain-text part when the template
+ * has none, so it still wants words. Preview shows the template with the
+ * general sample, the way the Templates manager does.
+ */
+function DesignedTemplate({ step, onPatch, workspaceId }: { step: PlanStepDraft; onPatch: (p: Partial<PlanStepDraft>) => void; workspaceId: number | null }) {
+  const { templates } = useTemplates(workspaceId);
+  const emails = templates.filter((t) => t.channel === 'email' && t.body_html);
+  const picked = step.templateId ? emails.find((t) => t.id === step.templateId) ?? null : null;
+  const [open, setOpen] = React.useState(false);
+  // Rendered on each paint: the merge is a string replace over one template, cheap next to the iframe it feeds.
+  const preview = picked ? renderEmail({ subject: picked.subject, body_html: picked.body_html, body_text: picked.body_text }, SAMPLE_FIELDS[picked.audience]) : null;
+  if (!emails.length && !step.templateId) return null;
+  return (
+    <div style={{ marginTop: '8px' }}>
+      <span style={label}>Designed email</span>
+      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+        <select
+          aria-label="Designed email template" value={step.templateId ?? ''} style={{ ...smallSelect, height: '30px', flex: '1 1 220px' }}
+          onChange={(e) => { const v = Number(e.target.value); onPatch({ templateId: v > 0 ? v : null }); if (!(v > 0)) setOpen(false); }}
+        >
+          <option value="">None, send the body as text</option>
+          {emails.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          {step.templateId && !picked ? <option value={step.templateId}>Template #{step.templateId} (not on this workspace)</option> : null}
+        </select>
+        {picked ? <Btn type="button" small onClick={() => setOpen((v) => !v)} aria-expanded={open}>{open ? 'Hide preview' : 'Preview'}</Btn> : null}
+      </div>
+      {picked ? (
+        <p style={{ margin: '6px 0 0', fontSize: '11.5px', lineHeight: 1.45, color: MUTED }}>
+          Sends this template&apos;s design, merged for the person. The subject above wins when set; the body below is the plain-text fallback.
+        </p>
+      ) : null}
+      {open && preview && picked ? (
+        <div style={{ marginTop: '8px', border: `1px solid ${LINE}`, borderRadius: '10px', overflow: 'hidden', background: 'var(--panel, #fafafa)' }}>
+          <div style={{ padding: '8px 12px', borderBottom: `1px solid ${LINE}`, fontSize: '12.5px', fontWeight: 700, color: INK }}>{step.subject.trim() || preview.subject || picked.name}</div>
+          <EmailHtml html={preview.html ?? ''} title={`Preview of ${picked.name}`} scrollHeight={480} />
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -4,7 +4,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { History, RotateCcw } from 'lucide-react';
+import { History, RotateCcw } from '@/lib/icons';
 import type { DiffResult, Result, VersionRow } from '@/lib/voice-agent';
 import type { DiffRef } from '@/lib/voice-agent-client';
 import { timeAgo } from '@/lib/voice-agent';

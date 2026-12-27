@@ -187,7 +187,7 @@ export function CallFlowModal({ line, people, ownerTalkrId, isMobile, onClose }:
             <Check on={lastContact} onChange={setLastContact}>Callbacks ring the rep who last reached out first</Check>
           </Section>
           <Section title="If nobody answers">
-            <Check on={!!simple.forward} onChange={(on) => setSimple({ ...simple, forward: on ? { e164: '', timeout_seconds: 25 } : null })}>Forward to another phone first</Check>
+            <Check on={!!simple.forward} onChange={(on) => setSimple({ ...simple, forward: on ? { e164: '', timeout_seconds: 30 } : null })}>Forward to another phone first</Check>
             {simple.forward ? (
               <div className="flex flex-wrap items-center gap-2" style={ROW}>
                 <input value={simple.forward.e164} placeholder="(210) 555-0100…" inputMode="tel" autoComplete="off" aria-label="Forward to" onChange={(e) => setSimple({ ...simple, forward: { ...simple.forward!, e164: toE164(e.target.value) ?? e.target.value } })} className="outline-none" style={{ ...FIELD, width: 170 }} />

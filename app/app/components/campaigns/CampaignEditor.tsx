@@ -7,7 +7,7 @@
 // counted (sms_campaign_fill) and sets the campaign active for the tick.
 
 import React, { useMemo, useState } from 'react';
-import { AlertCircle, ArrowLeft, Check, Pause, Play, Plus, Repeat, X } from 'lucide-react';
+import { AlertCircle, ArrowLeft, Check, Pause, Play, Plus, Repeat, X } from '@/lib/icons';
 import { BackLink } from '@/components/ds/BackLink';
 import { useConfirm } from '@/components/ds/Confirm';
 import { DISPOSITIONS } from '@/lib/inbox-folders';

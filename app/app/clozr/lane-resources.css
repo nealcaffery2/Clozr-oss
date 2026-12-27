@@ -1,6 +1,6 @@
 /* Lane's Resources panel (LaneResources.tsx). Tokens from tokens.css; sizes
-   and radii from DESIGN.md §3–§4. Lane's pink is its identity in the drawer,
-   so the one filled action here is pink like Lane's own Ask button. */
+   and radii from DESIGN.md §3–§4. Lane's pink is a mark (the icon, the Pinned
+   badge); the one filled action is CLOZR green like the drawer's Ask (DESIGN.md §7). */
 
 .lr { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--surface, #fff); color: var(--ink, #18181b); }
 .lr-top { display: flex; align-items: center; gap: 8px; padding: 12px 14px 8px; flex: none; }
@@ -9,17 +9,16 @@
 .lr-num { font-variant-numeric: tabular-nums; }
 .lr-label { display: block; font-size: 11.5px; font-weight: 500; color: var(--meta, #71717a); margin-bottom: 4px; }
 .lr-inline-label { font-size: 11.5px; font-weight: 500; color: var(--meta, #71717a); }
-.lr-help { margin: 5px 0 0; font-size: 12px; line-height: 1.45; color: var(--meta, #71717a); }
+.lr-help { margin: 5px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--meta, #71717a); }
 .lr-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 .lr-search { padding: 0 14px 8px; flex: none; }
-.lr-input-wrap { position: relative; display: flex; align-items: center; color: var(--meta, #71717a); }
-.lr-input-wrap > svg { position: absolute; left: 10px; pointer-events: none; }
+.lr-search .ds-fb-find, .lr-chat-tools .ds-fb-find { width: 100%; }
+.lr-segs { padding: 0 14px 10px; flex: none; min-width: 0; }
 .lr-input, .lr-select {
   width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--divider, #e4e4e7); border-radius: 8px;
   background: var(--canvas, #fafafa); color: var(--ink, #18181b); font: inherit; font-size: 13px; box-sizing: border-box;
 }
-.lr-input-icon { padding-left: 30px; }
 .lr-select { width: auto; max-width: 100%; padding-right: 6px; }
 .lr-textarea { height: auto; min-height: 160px; padding: 8px 10px; line-height: 1.5; resize: vertical; font-family: inherit; }
 .lr-input:disabled { opacity: .5; }
@@ -44,7 +43,7 @@
   border: 1px solid var(--c-btn-line, #cbd5e1); background: var(--c-btn-bg, #f8fafc); color: var(--ink-2, #27272a);
   font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none; white-space: nowrap; flex: none;
 }
-.lr-btn-primary { background: var(--c-lane, #db2777); border-color: var(--c-lane, #db2777); color: #fff; }
+.lr-btn-primary { background: var(--c-action, #0A8560); border-color: var(--c-action, #0A8560); color: #fff; }
 .lr-btn-quiet { border-color: transparent; background: transparent; padding: 0 6px; margin-left: -6px; color: var(--muted, #52525b); }
 .lr-btn-danger { color: var(--tx-red, #b91c1c); }
 .lr-btn:disabled, .lr-icon-btn:disabled { opacity: .5; cursor: default; }
@@ -58,7 +57,7 @@
 .lr-doc-t:focus:not(:focus-visible) { outline: none; }
 @media (hover: hover) and (pointer: fine) {
   .lr-btn:not(:disabled):hover, .lr-icon-btn:not(:disabled):hover { background: var(--c-btn-hover, #f1f5f9); }
-  .lr-btn-primary:not(:disabled):hover { background: var(--c-lane-2, #be185d); border-color: var(--c-lane-2, #be185d); }
+  .lr-btn-primary:not(:disabled):hover { background: var(--c-action-2, #08694C); border-color: var(--c-action-2, #08694C); }
   .lr-btn-quiet:not(:disabled):hover { background: var(--surface-2, #f4f4f5); }
   .lr-chip:not([aria-pressed="true"]):hover { background: var(--surface-2, #f4f4f5); }
   .lr-row:hover { background: var(--canvas, #fafafa); }
@@ -79,13 +78,13 @@
 .lr-badge { flex: none; font-size: 11px; font-weight: 600; line-height: 18px; padding: 0 6px; border-radius: 6px; background: var(--c-lane-soft, #fdf2f8); color: var(--c-lane-2, #be185d); }
 .lr-row-t { font-size: 13px; font-weight: 600; color: var(--ink, #18181b); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lr-row-s { font-size: 11.5px; color: var(--meta, #71717a); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lr-snip { font-size: 12px; line-height: 1.45; color: var(--ink-3, #3f3f46); margin-top: 2px; }
+.lr-snip { font-size: 12.5px; line-height: 1.45; color: var(--ink-3, #3f3f46); margin-top: 2px; }
 .lr-mark { background: var(--c-lane-soft, #fdf2f8); color: inherit; font-weight: 600; border-radius: 3px; padding: 0 1px; }
 
 .lr-state { padding: 22px 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
 .lr-state-t { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink, #18181b); }
 .lr-state-s { margin: 0 0 6px; font-size: 12.5px; line-height: 1.5; color: var(--muted, #52525b); max-width: 44ch; }
-.lr-err { margin: 8px 0 0; font-size: 12px; line-height: 1.45; color: var(--tx-red, #b91c1c); }
+.lr-err { margin: 8px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--tx-red, #b91c1c); }
 
 .lr-skel { display: flex; flex-direction: column; gap: 6px; padding: 12px 0; border-bottom: 1px solid var(--divider-2, #f0f0f1); }
 .lr-skel span { display: block; height: 10px; border-radius: 4px; background: var(--surface-2, #f4f4f5); }
@@ -107,6 +106,24 @@
 .lr-cat { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
 .lr-cat-add { display: flex; align-items: flex-end; gap: 8px; margin-top: 4px; }
 
+/* Lane's chat list (LaneChats): a find box, filed / not filed counts, compact rows. */
+.lr-chats { flex: 1; min-height: 0; overflow: auto; padding: 10px; }
+.lr-new-chat { width: 100%; justify-content: center; margin-bottom: 8px; }
+.lr-chat-tools { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-bottom: 8px; }
+.lr-chat {
+  display: flex; align-items: center; gap: 6px; padding-right: 6px; border-radius: 8px;
+  border: 1px solid transparent; border-bottom-color: var(--divider-2, #f0f0f1);
+}
+.lr-chat[data-active] { background: var(--c-action-soft, #e7f5ef); border-color: var(--c-action-line, #a7dcc5); }
+.lr-chat-open {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px; border: 0; border-radius: 8px;
+  background: none; text-align: left; font: inherit; cursor: pointer;
+}
+.lr-chat-open:focus-visible { outline: 2px solid var(--c-accent, #0A8560); outline-offset: 1px; }
+.lr-chat-dot { width: 7px; height: 7px; border-radius: 999px; flex: none; background: var(--line, #d4d4d8); }
+.lr-chat-dot[data-filed] { background: var(--c-lane, #db2777); }
+.lr-chat-x { width: 24px; height: 24px; }
+
 /* Lane's header button. */
 /* Pressed: the deeper pink (6:1 on its tint), and it keeps its tint on hover. */
 .lr-head-btn[aria-pressed="true"], .lr-head-btn[aria-pressed="true"]:hover { background: var(--c-lane-soft, #fdf2f8) !important; border-color: var(--c-lane-line, #fbcfe8) !important; color: var(--c-lane-2, #be185d) !important; }
@@ -118,8 +135,9 @@
   .lr-icon-btn { width: 32px; }
   .lr-cat-add { flex-wrap: wrap; }
   /* One scrolling row of categories on a phone, so the list stays in view. */
-  .lr > .lr-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .lr > .lr-chips::-webkit-scrollbar { display: none; }
+  .lr-segs { overflow-x: auto; scrollbar-width: none; }
+  .lr-segs::-webkit-scrollbar { display: none; }
+  .lr-segs .ds-fb-segs { flex-wrap: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .lr-btn, .lr-chip, .lr-icon-btn { transition: none; }

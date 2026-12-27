@@ -9,9 +9,10 @@
  * without the Talkr theme.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Play } from 'lucide-react';
+import { Play } from '@/lib/icons';
 import { MAX_RVM_SECONDS, clipClock, droppable } from '@/lib/rvm-pick';
 import { useVmLibrary, type VmClip } from './useVmLibrary';
+import { Mic as MicIcon } from '@/lib/icons';
 
 const LINE = 'var(--line, #e4e4e7)';
 const MUTED = 'var(--muted, #71717a)';
@@ -23,9 +24,7 @@ const btn: React.CSSProperties = {
 const primary: React.CSSProperties = { ...btn, background: GREEN, borderColor: GREEN, color: 'var(--on-dark, #fff)' };
 
 const Mic = () => (
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v4" />
-  </svg>
+  <MicIcon aria-hidden size={13} />
 );
 
 type Take = { blob: Blob; url: string; seconds: number };

@@ -11,6 +11,9 @@
  *   request_code / unlock  { channel: 'sms', phone }  the code by text, for a recipient whose delivery is sms or both
  *   approve  { note? } / reject { reason }  an approver's answer (migration 114)
  *   delegate { name, email, phone?, reason }  hand this signature to someone else → { ok, name }
+ *   heartbeat { page?, field? }  keeps the reading clock; with page/field, Signr's live watch (migration 547)
+ *   suggest  { marks: [{ page, x, y, mark, body }] }  change requests pinned on the page → contract_comments, internal false
+ *   asks     → { asks, replies }  this signer's change requests and the sender's replies
  *
  * PDF overlay contracts (contract.mode === 'pdf', _shared/pdf-contracts.ts):
  *   fields       → { fields, source_url }  this recipient's fields, plus others' filled values read-only
@@ -20,7 +23,9 @@
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { ALLOW_HEADERS, clientIp } from '../_shared/security.ts';
+import { ALLOW_HEADERS, clientIp, rateLimit } from '../_shared/security.ts';
+import { pageBrand } from '../_shared/branding.ts';
+import { noticeEmail } from '../_shared/emails.ts';
 import { type Any, completeContract, emailSigners, loadCompany, logContractFeed, logEvent, notifySigned, parse, signUrl, toHtml } from '../_shared/docs.ts';
 import { allSigned, canSignNow, isDone, signs, turn } from '../_shared/signing-order.ts';
 import { approvalDecision, maskPhone, normalizeDelivery, phoneGateOk, phoneKey, phonesMatch } from '../_shared/docs-people.ts';
@@ -31,6 +36,7 @@ import { sendResend, transactionalFrom } from '../_shared/resend.ts';
 import { publishContract } from '../_shared/contract-webhooks.ts';
 // PandaDoc parity (docs-parity): origin allow-list, access codes enforced, decline notice, new field types.
 import { authNeeded, makeGate, safeOrigin } from '../_shared/parity/security.ts';
+import { livePatch, parseMarks } from '../_shared/signr-live.ts';
 import { notifyDeclined } from '../_shared/parity/notify.ts';
 import { blockers, computeFormulas, type LogicField, radioSiblings, validateParity } from '../_shared/parity/field-logic.ts';
 import {
@@ -221,10 +227,11 @@ Deno.serve(async (req) => {
   const smsOk = normalizeDelivery(signer.delivery) !== 'email' && !!phoneKey(signer.phone);
   const view = () => json({
     locked: false,
-    contract: { id: row.id, name: row.name, kind: row.kind, mode: row.mode ?? 'richtext', status: expired ? 'expired' : row.status, expires_at: row.expires_at, message: row.message, html: toHtml(parse(String(row.body_md ?? '')), (all ?? []) as Any[], { highlightRole: signer.role }) },
+    contract: { id: row.id, name: row.name, kind: row.kind, mode: row.mode ?? 'richtext', status: expired ? 'expired' : row.status, expires_at: row.expires_at, message: row.message, offline_signers: !!row.has_offline_signers, html: toHtml(parse(String(row.body_md ?? '')), (all ?? []) as Any[], { highlightRole: signer.role }) },
     signer: { id: signer.id, role: signer.role, label: signer.label, name: signer.name, email: signer.email, status: signer.status, signed_at: signer.signed_at, filled_at: signer.filled_at ?? null, recipient_type: rtype, waiting_on: waitingOn },
     order: mode,
     others, company: { name: company.name, legal: company.legal, address: company.address, email: company.email, phone: company.phone },
+    brand: pageBrand(company.brand),
   });
   // The link alone opens the document unless the sender (or the template) asked
   // for an access code, per document or per recipient (PandaDoc recipient authentication).
@@ -258,7 +265,7 @@ Deno.serve(async (req) => {
     case 'view': {
       if (requireGate()) {
         // Locked: say which code to ask for, never the content.
-        return json({ locked: true, auth: authMode, contract: { name: row.name, status: row.status }, hint: signer.email ? maskEmail(String(signer.email)) : null, sms: smsOk, phone_hint: smsOk ? maskPhone(signer.phone) : null, company: { name: company.name } });
+        return json({ locked: true, auth: authMode, brand: pageBrand(company.brand), contract: { name: row.name, status: row.status }, hint: signer.email ? maskEmail(String(signer.email)) : null, sms: smsOk, phone_hint: smsOk ? maskPhone(signer.phone) : null, company: { name: company.name } });
       }
       await markOpened();
       return view();
@@ -292,7 +299,7 @@ Deno.serve(async (req) => {
         to: String(signer.email), from: from.from,
         subject: `Code to open ${row.name}`,
         text: `Your code is ${code}. It expires in 10 minutes. Only ${signer.email} can open this document.`,
-        html: `<p>Your code to open <strong>${row.name}</strong> is</p><p style="font-size:28px;letter-spacing:4px;font-weight:700">${code}</p><p>It expires in 10 minutes. This inbox is the only one that can open it.</p>`,
+        html: noticeEmail(company, { heading: `Your code to open ${row.name}`, body: 'It expires in 10 minutes. This inbox is the only one that can open the document.', code }),
         replyTo: company.email || null, tags: { kind: 'signing_code' },
       });
       if (!ok) return json({ error: 'We could not email the code to that address.' }, 502);
@@ -335,8 +342,50 @@ Deno.serve(async (req) => {
       const denied = requireGate();
       if (denied) return denied;
       const next = addViewSeconds(signer.view_open_at, Number(signer.view_seconds ?? 0));
-      await admin.from('contract_signers').update(next).eq('id', signer.id);
+      // Live watch (migration 547): where they are now; page and field moves go on the trail.
+      const live = livePatch(signer, { page: b.page, field: b.field }, new Date().toISOString());
+      const { error: liveErr } = await admin.from('contract_signers').update({ ...next, ...live.patch }).eq('id', signer.id);
+      // Before 547 is applied the live columns do not exist: keep the view clock working.
+      if (liveErr) await admin.from('contract_signers').update(next).eq('id', signer.id);
+      else for (const m of live.moves) await logEvent(admin, row, m.event, m.payload, who);
       return json({ ok: true, view_seconds: next.view_seconds });
+    }
+    case 'asks': {
+      // This signer's change requests and the sender's replies to them (never internal notes).
+      const denied = requireGate();
+      if (denied) return denied;
+      const { data: mine } = await admin.from('contract_comments').select('id, parent_id, author_signer_id, page, anchor, body, resolved_at, created_at')
+        .eq('contract_id', row.id).eq('internal', false).order('id');
+      const asks = (mine ?? []).filter((c: Any) => c.author_signer_id === signer.id && !c.parent_id);
+      const ids = new Set(asks.map((c: Any) => c.id));
+      return json({ asks, replies: (mine ?? []).filter((c: Any) => c.parent_id && ids.has(c.parent_id)) });
+    }
+    case 'suggest': {
+      // The signer marks spots on the page and says what they want changed. Goes to the sender, not to other signers.
+      const denied = requireGate();
+      if (denied) return denied;
+      if (closed) return json({ error: `This document is ${row.status} and can no longer be changed.` }, 409);
+      const parsed = parseMarks(b.marks);
+      if (!parsed.ok) return json({ error: parsed.error }, 400);
+      // Per signer: each call writes comments and notifies the sender, so a loop on a public link must not flood them.
+      const rl = await rateLimit(admin, `esign-suggest:${signer.id}`, 20, 3600);
+      if (!rl.allowed) return json({ error: 'Too many change requests at once. Try again in a few minutes.' }, 429);
+      const { error } = await admin.from('contract_comments').insert(parsed.marks.map((m) => ({
+        workspace_id: row.workspace_id, contract_id: row.id, author_signer_id: signer.id, internal: false,
+        page: m.page, anchor: { x: m.x, y: m.y, mark: m.mark }, body: m.body,
+      })));
+      if (error) return json({ error: 'Your marks did not save. Try again.' }, 500);
+      await logEvent(admin, row, 'changes_requested', { count: parsed.marks.length, signer: signer.role }, who);
+      if (row.created_by) {
+        const name = String(signer.name ?? '').trim() || 'A signer';
+        const { error: nErr } = await admin.from('notifications').insert({
+          workspace_id: row.workspace_id, user_id: row.created_by, category: 'Contracts',
+          title: `${name} asked for ${parsed.marks.length} change${parsed.marks.length === 1 ? '' : 's'}`.slice(0, 120),
+          body: String(row.name ?? 'Document').slice(0, 200), seller_id: row.seller_id ?? null, deal_id: row.deal_id ?? null,
+        });
+        if (nErr) console.error('changes notice', nErr.message);
+      }
+      return json({ ok: true, count: parsed.marks.length });
     }
     case 'sign': {
       const denied = requireGate();

@@ -1,12 +1,13 @@
 'use client';
 
-// A list as a map: the Genius map (components/genius/PinMap) with the
+// A list as a map: the pin map (components/maps/PinMap) with the
 // lasso on, fitted to whatever the list's filters left, and a bar that says
 // what is selected. Buyers and People both use it; each decides where its rows
 // sit and what a selection does.
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { PinMap, type MapPin } from '@/components/maps/PinMap';
+import { List, Map as MapGlyph } from '@/lib/icons';
 import { boundsOf, loadCentroids, type CentroidIndex } from '@/lib/geo-centroids';
 
 const PURPLE = '#0A8560';
@@ -94,7 +95,7 @@ export function ListMap({ pins, height, selected, onLasso, onPin, popup, popupId
   );
 }
 
-/** A popup's buttons, the same weight as the Genius card's. */
+/** A popup's buttons, the same weight as the buyer card's. */
 export function PopupButton({ onClick, children, primary }: { onClick: () => void; children: React.ReactNode; primary?: boolean }) {
   return (
     <button type="button" onClick={onClick}
@@ -129,9 +130,7 @@ export function ListMapSwitch({ value, onChange, pill }: { value: ListOrMap; onC
           <button key={k} type="button" role="tab" aria-selected={on} onClick={() => onChange(k)}
             style={{ display: 'inline-flex', alignItems: 'center', gap: 5, height: h - 4, padding: '0 11px', border: 0, borderRadius: pill ? 999 : 8, cursor: 'pointer', fontSize: 12.5, fontWeight: on ? 650 : 500,
               background: on ? 'var(--surface, #fff)' : 'transparent', color: on ? 'var(--ink, #18181b)' : 'var(--muted, #52525b)', boxShadow: on ? '0 1px 2px rgba(0,0,0,.08), 0 0 0 1px rgba(0,0,0,.04)' : 'none', fontFamily: 'inherit' }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d={k === 'list' ? 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01' : 'M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3zM9 3v15M15 6v15'} />
-            </svg>
+            {k === 'list' ? <List size={13} aria-hidden="true" /> : <MapGlyph size={13} aria-hidden="true" />}
             {k === 'list' ? 'List' : 'Map'}
           </button>
         );

@@ -4,7 +4,7 @@ import { ASSIGNABLE_ROLES, canSee, canSeeBuyers, landingFor, peopleListOk, seesS
 
 const EVERY: string[] = [
   'home', 'today', 'people', 'person', 'buyers', 'buyer', 'dispo', 'dispoProperty',
-  'tc', 'dealMachine', 'deals', 'dealSheet', 'reporting',
+  'tc', 'deals', 'dealSheet', 'reporting',
   'tasks', 'inbox', 'dialer', 'import', 'plans', 'automations', 'liveLists', 'settings',
 ];
 
@@ -34,7 +34,7 @@ function check(label: string, ok: boolean) {
 
   // Partnerships: submissions, vendors and COMPR (on the record); no buyers, dispo, Today or seller lists.
   const pt: Role = 'partnerships';
-  for (const screen of ['buyers', 'buyer', 'dispo', 'dispoProperty', 'today', 'dealMachine', 'tc']) check(`partnerships cannot see ${screen}`, !canSee(pt, screen));
+  for (const screen of ['buyers', 'buyer', 'dispo', 'dispoProperty', 'today', 'tc']) check(`partnerships cannot see ${screen}`, !canSee(pt, screen));
   check('partnerships keeps people, the record and deals', canSee(pt, 'people') && canSee(pt, 'person') && canSee(pt, 'deals'));
   check('partnerships lands on People', landingFor(pt) === 'people');
   check('partnerships calls, texts and emails', canSee(pt, 'dialer') && canSee(pt, 'inbox') && canSee(pt, 'person'));

@@ -13,6 +13,24 @@
 // session still recovers.
 
 const KEY = 'clozr:chunk-reload-at';
+/** Set on window while a call is up (lib/softphone.ts). A reload would drop the call, so none runs then. */
+const ON_CALL = '__clozrOnCall';
+
+/** The softphone flags a live call (ringing, connecting, talking, wrap-up) so no automatic reload cuts it off. */
+export function setOnCall(on: boolean): void {
+  if (typeof window !== 'undefined') (window as unknown as Record<string, boolean>)[ON_CALL] = on;
+}
+
+/** Set while a document has unsaved fields (components/PdfFieldEditor): an automatic reload would throw them away. */
+const UNSAVED = '__clozrUnsaved';
+export function setUnsavedWork(on: boolean): void {
+  if (typeof window !== 'undefined') (window as unknown as Record<string, boolean>)[UNSAVED] = on;
+}
+
+function onCall(): boolean {
+  const w = typeof window !== 'undefined' ? (window as unknown as Record<string, boolean>) : null;
+  return !!w && (w[ON_CALL] === true || w[UNSAVED] === true);
+}
 /** A second failure inside this window means the reload did not help. */
 const WINDOW_MS = 30_000;
 
@@ -27,7 +45,7 @@ export function isChunkLoadError(err: unknown): boolean {
 
 /** Reload once for a new deploy. False when a reload already ran moments ago (or storage is off), so the caller shows the error. */
 export function reloadForNewDeploy(): boolean {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || onCall()) return false;
   try {
     const last = Number(window.sessionStorage.getItem(KEY)) || 0;
     if (Date.now() - last < WINDOW_MS) return false;
@@ -45,8 +63,8 @@ export function reloadForNewDeploy(): boolean {
  * a React-side handler. Kept in step with the functions above.
  */
 export const CHUNK_RELOAD_SCRIPT = `(function(){
-var K=${JSON.stringify(KEY)},W=${WINDOW_MS},R=${CHUNK_ERROR.toString()};
-function go(){try{var l=+sessionStorage.getItem(K)||0;if(Date.now()-l<W)return false;sessionStorage.setItem(K,String(Date.now()));}catch(e){return false;}location.reload();return true;}
+var K=${JSON.stringify(KEY)},W=${WINDOW_MS},R=${CHUNK_ERROR.toString()},C=${JSON.stringify(ON_CALL)},U=${JSON.stringify(UNSAVED)};
+function go(){if(window[C]===true||window[U]===true)return false;try{var l=+sessionStorage.getItem(K)||0;if(Date.now()-l<W)return false;sessionStorage.setItem(K,String(Date.now()));}catch(e){return false;}location.reload();return true;}
 function hit(x){if(!x)return false;var m=(x.name||'')+' '+(x.message||(typeof x==='string'?x:''));return R.test(m);}
 addEventListener('vite:preloadError',function(e){if(go())e.preventDefault();});
 addEventListener('unhandledrejection',function(e){if(hit(e.reason)&&go())e.preventDefault();});

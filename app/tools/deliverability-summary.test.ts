@@ -5,7 +5,7 @@
 // Run with:  npx tsx tools/deliverability-summary.test.ts
 import assert from 'node:assert/strict';
 import type { ColdDomain, ColdMailbox, ColdOverview } from '../lib/cold-pool';
-import { coldStatus, groupByDomain, healthLine, mailboxIssue, mailboxPill, nextAction } from '../lib/deliverability-summary';
+import { coldStatus, groupByDomain, healthLine, mailboxIssue, mailboxPill, nextAction, phoneStatus, type PhoneCaller, type PhoneHealth } from '../lib/deliverability-summary';
 import { slopFindings } from '../supabase/functions/_shared/no-ai-slop';
 
 const STARTED = '2026-10-10T12:00:00.000Z';
@@ -132,6 +132,42 @@ const clean = (text: string) => assert.deepEqual(slopFindings(text), [], `slop i
   assert.deepEqual(s.list.map((x) => [x.level, x.target]), [['block', 'cold-inboxes'], ['warn', 'cold-rules']]);
   assert.equal(s.list[0].text, 'rep4@outreach4.com: Paused: Bounces passed 2%. It sends nothing until someone presses Resume.', 'the paused inbox is said once, in the row words');
   for (const x of s.list) clean(x.text);
+}
+
+// ---- phone/text health folds into the same shape, keyed off the same fields as HealthChips
+{
+  // A healthy line by default: 10DLC assigned and approved, not paused, no spam flag.
+  const line = (phone: string, health: Partial<PhoneHealth> | null = {}, caller: Partial<PhoneCaller> | null = null) => ({
+    phone,
+    health: health ? { paused: null, spam_risk: null, ten_dlc_assigned: true, ten_dlc_status: 'approved', campaign_approved: true, ...health } : null,
+    caller: caller ? { spam_risk: null, fcr_status: null, ...caller } : null,
+  });
+  assert.equal(phoneStatus([]).configured, false, 'no lines: not set up');
+  clean(phoneStatus([]).line);
+
+  const healthy = phoneStatus([line('+12145550001'), line('+12145550002')]);
+  assert.equal(healthy.problems, 0);
+  assert.equal(healthy.line, '2 lines for calls and texts, 2 sending. 0 problems.');
+  clean(healthy.line);
+
+  const s = phoneStatus([
+    line('+12145550001'),
+    line('+12145550002', { paused: true }),
+    line('+12145550003', { ten_dlc_assigned: false, ten_dlc_status: null }),
+    line('+12145550004', { spam_risk: 'high' }),
+    line('+12145550005', { campaign_approved: false, ten_dlc_status: 'pending' }),
+    line('+12145550006', { spam_risk: 'medium' }),
+    line('+12145550007', {}, { fcr_status: 'failed' }),
+  ]);
+  assert.equal(s.problems, 6, '3 blocks (paused, no 10DLC, high spam) + 3 warns (pending 10DLC, medium spam, FCR failed)');
+  assert.equal(s.list.filter((p) => p.level === 'block').length, 3);
+  assert.ok(s.list.every((p) => p.target === 'numbers'), 'phone problems all link to Numbers');
+  assert.match(s.line, /7 lines for calls and texts, 6 sending\. 6 problems\.$/);
+  for (const x of s.list) clean(x.text);
+
+  const ungraded = phoneStatus([line('+12145550001', null, null)]);
+  assert.match(ungraded.line, /has not graded them yet/);
+  clean(ungraded.line);
 }
 
 console.log('deliverability-summary: ok');

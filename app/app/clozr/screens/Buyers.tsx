@@ -8,7 +8,7 @@
 // which was already the right shape for the same facts.
 'use client';
 
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp } from '@/lib/icons';
 import { ContractsButton } from '@/components/ContractsHub';
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { keepInView } from '@/components/ds/keepInView';
@@ -20,6 +20,8 @@ import { BlacklistButton } from '@/components/BlacklistButton';
 import { openReach } from '@/app/components/record/reach';
 import { Mark, TireChip } from '@/components/ds/mark';
 import { BuyerBulkBar } from '@/components/BuyerBulkBar';
+import { csvOf, exportCols } from '@/lib/csv-export';
+import { downloadCsv } from '@/lib/csv-export';
 import { BuyerAutomations } from '@/components/BuyerAutomations';
 import { ComboPopover } from '@/components/FilterCombo';
 import { useBuyerScores } from '@/app/clozr/useBuyerScores';
@@ -32,21 +34,24 @@ import { cmpSort, toggleSort, type SortDir } from '@/lib/list-sort';
 import { Chevron, CZ, MenuCheck, trayBtn } from '@/components/ds/chrome';
 import { RailRow, RailToggle, useRailOpen, type RailItem } from '@/components/ds/ListRail';
 import { Ring, tier } from '@/components/kit/parts';
-import { ListMapSwitch, useListOrMap } from '@/components/ListMap';
+import { ListMapSwitch, useCentroids, useListOrMap } from '@/components/ListMap';
+import { PIPELINE_NEAR, nearCenters, nearestMiles } from '@/lib/buyer-near';
 import { BuyerMap } from '@/app/components/buyer/BuyerMap';
 import type { RealtorPick } from '@/lib/crm';
 import { cleanColumns, useSavedViews } from '@/lib/saved-views';
+import { buyerServerFilters, useBuyerPage } from '@/lib/buyer-page';
 import { remember, useRemembered } from '@/lib/screen-memory';
 import { buyerStatusTone } from '@/lib/people-colors';
-import { COMPR_ALL_LIST, COMPR_CONTACTED_LIST, COMPR_IN_PLAN_LIST, COMPR_INTERESTED_LIST, COMPR_NOT_CONTACTED_LIST, COMPR_NOT_INTERESTED_LIST, COMPR_PAID_LIST, COMPR_TRIAL_LIST, buyerListLabelOf, inBuyerList } from '@/lib/buyer-list-profile';
+import { COMPR_ALL_LIST, COMPR_CONTACTED_LIST, COMPR_IN_PLAN_LIST, COMPR_INTERESTED_LIST, COMPR_NOT_CONTACTED_LIST, COMPR_NOT_INTERESTED_LIST, COMPR_PAID_LIST, COMPR_TRIAL_LIST, COMPR_DUTCHMAN_LIST, DUTCHMAN_LIST, buyerListLabelOf, inBuyerList } from '@/lib/buyer-list-profile';
+import { FLYING_DUTCHMAN_COLOR } from '@/lib/stages';
 import { COMPR_PLAN_FILTERS, comprBillingFlag, comprPlanBucket, comprStatusLabel, paidLabel, planLabel, useComprSignups, type ComprSignup } from '@/lib/compr-signups';
 import { ComprSuggested } from '@/app/components/buyer/ComprStubs';
 import { ComprAutomations } from '@/app/components/buyer/ComprStubs';
 import { isPicked, picksLabel, picksOf, togglePick } from '@/lib/multi-filter';
 import { NOT_ON_A_PLAN, ON_A_PLAN, runningMatch, useRunningPlans } from '@/lib/running-plans';
-import { PaymentLinkDialog, TRIAL_ICON, TrialLinkButton, type PayPerson } from '@/app/components/buyer/ComprStubs';
+import { PaymentLinkDialog, TrialLinkButton, type PayPerson } from '@/app/components/buyer/ComprStubs';
 import { TRIAL_DEFAULT_DAYS, alreadyPaid } from '@/lib/compr-payment-link';
-import { ExtendTrialButton, ExtendTrialDialog, P_CAL } from '@/app/components/buyer/ComprStubs';
+import { ExtendTrialButton, ExtendTrialDialog } from '@/app/components/buyer/ComprStubs';
 import { canExtendTrial, withTrialEnd } from '@/lib/compr-extend-trial';
 import { NewSmartListDialog, PlusIcon, SavedRailRow, useBuyerSmartLists, useRemoveSmartList, type BuyerSmartList } from '@/app/components/buyer/BuyerSmartLists';
 import { buyersNavAction, isArchiveChord, isOpenKey, isTypingTarget, listNavBlocked } from '@/lib/people-keys';
@@ -54,6 +59,7 @@ import { PickLabel } from '@/components/ds/PickBox';
 import { ActiveFilters, FilterRail, FilterRailShow, FilterSheet, chipsFromMenus, useFilterRailOpen, type FilterGroup } from '@/app/components/filters/FilterRail';
 import { DateRangeFields } from '@/app/components/filters/RangeFilters';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { AlertCircle, CalendarPlus, CreditCard, Gift, Plus, Search as SearchIcon, Upload } from '@/lib/icons';
 
 /** Every field the buyers table can show. Buyer is always on. */
 const BUYER_FIELDS: ColumnDef[] = [
@@ -67,6 +73,7 @@ const BUYER_FIELDS: ColumnDef[] = [
   { key: 'engagement', label: 'Response' },
   { key: 'lastPurchase', label: 'Last purchase' },
   { key: 'lastActivity', label: 'Last activity' },
+  { key: 'touches', label: 'Touches' },
   { key: 'added', label: 'Date added' },
   { key: 'entity', label: 'Entity' },
   { key: 'pref', label: 'Prefers' },
@@ -81,7 +88,7 @@ const BUYER_FIELDS: ColumnDef[] = [
   { key: 'owner', label: 'Owner' },
 ];
 const BUYER_KEYS = BUYER_FIELDS.map((f) => f.key);
-const BUYER_DEFAULT = ['buyer', 'stage', 'status', 'markets', 'entity', 'type', 'price', 'exit', 'engagement', 'lastPurchase', 'lastActivity', 'added', 'pref'];
+const BUYER_DEFAULT = ['buyer', 'phone', 'stage', 'status', 'markets', 'entity', 'type', 'price', 'exit', 'engagement', 'lastPurchase', 'lastActivity', 'added', 'pref'];
 
 /**
  * A Compr workspace's Buyers holds Compr customers (lib/buyer-list-profile).
@@ -94,6 +101,7 @@ const COMPR_FIELDS: ColumnDef[] = [
   { key: 'email', label: 'Email' },
   { key: 'markets', label: 'Market' },
   { key: 'lastActivity', label: 'Last activity' },
+  { key: 'touches', label: 'Touches' },
   { key: 'type', label: 'Type' },
   { key: 'status', label: 'Status' },
   { key: 'actionPlan', label: 'Action plan' },
@@ -116,6 +124,8 @@ const COMPR_SORT_OPTIONS = [
   { id: 'buyer:asc', label: 'Name' },
   { id: 'status:asc', label: 'Status' },
   { id: 'added:desc', label: 'Date added, newest' },
+  { id: 'touches:desc', label: 'Most touches' },
+  { id: 'touches:asc', label: 'Fewest touches' },
 ];
 const BUYER_SORT_OPTIONS = [
   { id: 'added:desc', label: 'Date added, newest' },
@@ -127,12 +137,15 @@ const BUYER_SORT_OPTIONS = [
   { id: 'score:desc', label: 'Buyer score' },
   { id: 'dealMatch:desc', label: 'Best match for deal' },
   { id: 'lastActivity:desc', label: 'Last activity' },
+  { id: 'touches:desc', label: 'Most touches' },
+  { id: 'touches:asc', label: 'Fewest touches' },
 ];
 const BUYER_DEFAULT_SORT = { key: 'added', dir: 'desc' as SortDir };
 
 function buyerSortValue(b: BuyerRow, key: string, ai?: BuyerAiScore, signup?: ComprSignup, compr?: boolean): string | number {
   if (key === 'added') return b.addedAt || '';
   if (key === 'lastActivity') return b.lastActivityAt || '';
+  if (key === 'touches') return b.touchTotal ?? 0;
   if (key === 'signedUp') return signup?.signed_up_at ?? '';
   if (key === 'runs' && signup) return signup.runs;
   if (key === 'paid' && signup) return signup.paid_cents ?? -1;
@@ -151,12 +164,14 @@ const COMPR_LIST_TITLES: Record<string, string> = {
   [COMPR_IN_PLAN_LIST]: 'An action plan is running for them now. They leave it when it ends or they answer.',
   [COMPR_CONTACTED_LIST]: 'Reached by text, email or call, not on a plan now, and no answer either way yet.',
   [COMPR_INTERESTED_LIST]: 'Asked for a demo, a call, info or the price, or you moved them here.',
-  [COMPR_NOT_INTERESTED_LIST]: 'Said no, STOP or wrong number. Off every plan, and no plan will take them.',
+  [COMPR_NOT_INTERESTED_LIST]: 'Said no or STOP. Off every plan, and no plan will take them.',
+  [COMPR_DUTCHMAN_LIST]: 'Every number and email on file went bad. Off every plan until a good one is added, then back to their last stage.',
+  [DUTCHMAN_LIST]: 'Every number and email on file went bad. Off every plan until a good one is added, then back to their last stage.',
   [COMPR_TRIAL_LIST]: 'Every Compr free trial user, synced from Compr every 15 minutes',
   [COMPR_PAID_LIST]: 'Everyone on a paid Compr plan, synced from Compr every 15 minutes',
 };
 
-const NO_BUYER_FILTERS = { buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerOwner: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any' };
+const NO_BUYER_FILTERS = { buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerTouches: 'Any', buyerOwner: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any' };
 
 /**
  * What a saved Buyers view keeps (lib/saved-views.ts). `profile` marks a view
@@ -173,7 +188,7 @@ const BUYER_FILTER_GROUPS: FilterGroup[] = [
   { title: 'Assigned', keys: ['buyerOwner'] },
   { title: 'Location', keys: ['buyerState', 'buyerCity'] },
   { title: 'Stage history', keys: ['buyerHistory', 'buyerHistoryWhen'] },
-  { title: 'Contact info', keys: ['buyerPhone', 'buyerEmail'] },
+  { title: 'Contact info', keys: ['buyerPhone', 'buyerEmail', 'buyerTouches'] },
 ];
 
 /** Filters with long option lists get a type-ahead box. */
@@ -184,9 +199,9 @@ const MUTED = 'var(--meta, #71717a)';
 const FAINT = 'var(--subtle, #a1a1aa)';
 const LINE = 'var(--divider, #e4e4e7)';
 const HAIR = 'var(--divider-2, #f0f0f1)';
-/** The buyer side is Genius purple (tokens.css --c-genius). */
+/** The buyer side has its own colour (tokens.css --c-genius). */
 const GREEN = '#0A8560';
-/** A ghost control that can be switched on: Genius only, Automations, Refresh scores. */
+/** A ghost control that can be switched on: Discovered only, Automations, Refresh scores. */
 const toggleStyle = (on: boolean): React.CSSProperties => ({
   height: '32px', padding: '0 10px', borderRadius: '8px', border: `1px solid ${on ? GREEN : 'var(--c-btn-line)'}`,
   background: on ? 'var(--c-genius-soft, #f0faf5)' : 'var(--c-btn-bg)', fontSize: '12.5px', cursor: 'pointer', color: on ? 'var(--tx-mint-deep, #08694c)' : 'var(--ink-2, #27272a)',
@@ -200,7 +215,7 @@ function Fact({ label, value, color, strong }: { label: string; value: React.Rea
       <span style={{ display: 'block', fontSize: '11px', fontWeight: 500, color: MUTED }}>
         {label}
       </span>
-      <span style={{ display: 'block', fontSize: '12.5px', fontWeight: strong ? 600 : 500, color: color || 'var(--ink-2, #27272a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      <span style={{ display: 'block', fontSize: '12.5px', fontWeight: strong ? 600 : 500, color: color || 'var(--ink-2, #27272a)', overflowWrap: 'break-word' }}>
         {value || '—'}
       </span>
     </span>
@@ -254,7 +269,7 @@ function responseOf(b: BuyerRow, ai?: BuyerAiScore): { pct: number | null; color
 }
 
 /**
- * The buyer score as the ring Genius results use, number in the middle and
+ * The buyer score as a ring, number in the middle and
  * the temperature under it, with its reason on hover (and to screen readers).
  * A buyer not scored from full history yet shows the reply ratio in the same
  * colours, captioned "Replies" so it never passes for the full score.
@@ -313,9 +328,7 @@ function ComprStatusChip({ s }: { s: ComprSignup }) {
   return (
     <span title={flag ? `${flag}: call them from their record` : undefined} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', height: '22px', padding: '0 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 600, color: tone.fg, background: tone.bg, border: `1px solid ${tone.line}`, whiteSpace: 'nowrap' }}>
       {flag ? (
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
-          <circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="12" /><line x1="12" y1="16" x2="12.01" y2="16" />
-        </svg>
+        <AlertCircle aria-hidden size={12} style={{ flex: 'none' }} />
       ) : null}
       {label}
     </span>
@@ -336,14 +349,14 @@ function ComprCell({ k, b, s, running }: { k: string; b: BuyerRow; s?: ComprSign
       const other = b.company && b.company !== b.name ? b.company : '';
       return (
         <td style={{ ...cell, height: '48px' }}>
-          <span className="t-name" style={{ display: 'block', maxWidth: '260px', overflow: 'hidden', textOverflow: 'ellipsis' }} title={b.name}>{b.name}</span>
-          {other ? <span style={{ display: 'block', maxWidth: '260px', fontSize: '11px', color: MUTED, overflow: 'hidden', textOverflow: 'ellipsis' }} title={other}>{other}</span> : null}
+          <span className="t-name" style={{ display: 'block', maxWidth: '260px', whiteSpace: 'normal', overflowWrap: 'break-word' }}>{b.name}</span>
+          {other ? <span style={{ display: 'block', maxWidth: '260px', fontSize: '11px', color: MUTED, whiteSpace: 'normal', overflowWrap: 'break-word' }}>{other}</span> : null}
         </td>
       );
     }
     // Compr customers show their Compr plan status; everyone else their stage (migration 417), not the dispo label.
     case 'status': return <td style={cell}>{s ? <ComprStatusChip s={s} /> : <StatusChip label={b.stage} />}</td>;
-    case 'actionPlan': return <td style={cell}>{running?.length ? <span title={running.join(', ')} style={{ display: 'block', maxWidth: '220px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{running.join(', ')}</span> : <span style={{ color: FAINT }}>Not on a plan</span>}</td>;
+    case 'actionPlan': return <td style={cell}>{running?.length ? <span className="cz-wrap">{running.join(', ')}</span> : <span style={{ color: FAINT }}>Not on a plan</span>}</td>;
     case 'plan': return <td style={cell}>{s ? planLabel(s.tier) : dash}</td>;
     case 'signedUp': return <td style={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{s ? shortDate(s.signed_up_at) || dash : dash}</td>;
     case 'runs': return <td style={{ ...cell, fontVariantNumeric: 'tabular-nums' }}>{s ? s.runs.toLocaleString('en-US') : dash}</td>;
@@ -365,11 +378,11 @@ function BuyerCell({ k, b, onCall, ai, compr, signup, running }: { k: string; b:
             <ScoreRing b={b} ai={ai} />
             <span style={{minWidth: 0}}>
               <span style={{display: 'flex', alignItems: 'center', gap: '6px', maxWidth: '260px'}}>
-                <span className="t-name" style={{overflow: 'hidden', textOverflow: 'ellipsis'}}>{b.company}</span>
+                <span className="t-name" style={{whiteSpace: 'normal', overflowWrap: 'break-word', minWidth: 0}}>{b.company}</span>
                 {foundHow(b) ? <span style={{ flex: 'none', fontSize: '11px', fontWeight: 600, color: 'var(--ink-3, #3f3f46)', background: 'var(--surface-2, #f4f4f5)', borderRadius: '6px', padding: '1px 6px' }}>{foundHow(b)}</span> : null}
               </span>
               <span style={{display: 'flex', alignItems: 'center', gap: '6px', maxWidth: '260px', fontSize: '11px', color: MUTED}}>
-                <span style={{overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0}}>{b.name}</span>
+                <span style={{whiteSpace: 'normal', overflowWrap: 'break-word', minWidth: 0}}>{b.name}</span>
                 {ai?.source === 'ai' ? <span style={{ flex: 'none', fontSize: 11, fontWeight: 600, color: 'var(--tx-mint-deep, #08694c)', background: 'var(--c-action-soft, #e7f5ef)', borderRadius: 6, padding: '0 4px' }}>AI</span> : null}
               </span>
             </span>
@@ -383,12 +396,12 @@ function BuyerCell({ k, b, onCall, ai, compr, signup, running }: { k: string; b:
     case 'price': return <td style={{...cell, fontWeight: 600, color: INK, fontVariantNumeric: 'tabular-nums'}}>{b.price}</td>;
     case 'engagement': { const r = responseOf(b, ai); return <td style={cell}><Engagement score={r.pct} color={r.color} title={r.title} /></td>; }
     case 'phone':
-      return <td style={cell} onClick={(e) => e.stopPropagation()}>{b.phone ? <a className="clozr-contact" href={'tel:' + b.phone} onClick={(e) => { e.preventDefault(); onCall(b.phone); }} style={{fontVariantNumeric: 'tabular-nums'}}>{b.phone}</a> : <span style={{color: FAINT}}>—</span>}</td>;
+      return <td style={{...cell, whiteSpace: 'nowrap', minWidth: '130px'}} onClick={(e) => e.stopPropagation()}>{b.phone ? <a className="clozr-contact" href={'tel:' + b.phone} onClick={(e) => { e.preventDefault(); onCall(b.phone); }} style={{fontVariantNumeric: 'tabular-nums'}}>{b.phone}</a> : <span style={{color: FAINT}}>—</span>}</td>;
     case 'email':
       return <td style={cell} onClick={(e) => e.stopPropagation()}>{b.email ? <a className="clozr-contact" href={'mailto:' + b.email} onClick={(e) => { e.preventDefault(); openReach('email', { name: b.name, email: b.email, phone: b.phone, audience: 'buyer' }); }}>{b.email}</a> : <span style={{color: FAINT}}>—</span>}</td>;
     default: {
       const v = (b as unknown as Record<string, unknown>)[k];
-      return <td style={cell}>{v == null || v === '' ? <span style={{color: FAINT}}>—</span> : String(v)}</td>;
+      return <td style={cell}>{v == null || v === '' ? <span style={{color: FAINT}}>—</span> : <span className={String(v).length > 32 ? 'cz-wrap' : undefined}>{String(v)}</span>}</td>;
     }
   }
 }
@@ -415,17 +428,17 @@ const BuyerTableRow = React.memo(function BuyerTableRow({ b, index, focused, sel
           {canExtendTrial(signup) ? (
             <button type="button" className="dc2" aria-label={`Extend ${b.name}'s Compr trial`} title="Extend the Compr trial" onClick={() => onExtend(b.id)}
               style={{width: "32px", height: "32px", display: "inline-grid", placeItems: "center", borderRadius: "8px", border: 0, background: "none", color: MUTED, cursor: "pointer"}}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={P_CAL} /></svg>
+              <CalendarPlus size={15} aria-hidden="true" />
             </button>
           ) : alreadyPaid(signup?.tier) ? null : (
             <>
-              <button type="button" className="dc2" aria-label={`Send ${b.name} a trial link`} title="Send a Compr link with a 7-day free trial" onClick={() => onPay([b.id], TRIAL_DEFAULT_DAYS)}
+              <button type="button" className="dc2" aria-label={`Send ${b.name} a trial link`} title="Send a Compr link with a free trial of 2 days or 5 reports" onClick={() => onPay([b.id], TRIAL_DEFAULT_DAYS)}
                 style={{width: "32px", height: "32px", display: "inline-grid", placeItems: "center", borderRadius: "8px", border: 0, background: "none", color: MUTED, cursor: "pointer"}}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={TRIAL_ICON} /></svg>
+                <Gift size={15} aria-hidden="true" />
               </button>
               <button type="button" className="dc2" aria-label={`Send ${b.name} a payment link`} title="Send a Compr payment link" onClick={() => onPay([b.id], null)}
                 style={{width: "32px", height: "32px", display: "inline-grid", placeItems: "center", borderRadius: "8px", border: 0, background: "none", color: MUTED, cursor: "pointer"}}>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 5h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM2 10h20" /></svg>
+                <CreditCard aria-hidden size={15} />
               </button>
             </>
           )}
@@ -452,6 +465,8 @@ export function Buyers({ V }: { V: ClozrView }) {
   useEffect(() => { vRef.current = V; });
   const openRow = useCallback((index: number, b: BuyerRow) => { vRef.current.setBuyerCursor(index); b.open(); }, []);
   const callPhone = useCallback((phone: string) => vRef.current.callPhone(phone), []);
+  // Phone cards: the number itself starts the call, same as the table's Phone cell.
+  const callLink = (phone: string) => phone ? <a className="clozr-contact" href={'tel:' + phone} onClick={(e) => { e.stopPropagation(); e.preventDefault(); callPhone(phone); }} style={{fontVariantNumeric: 'tabular-nums'}}>{phone}</a> : '';
   // The row id the Extend trial dialog is open for, and trial ends moved this
   // session, shown until the next sync carries them.
   const [extending, setExtending] = React.useState<string | null>(null);
@@ -482,6 +497,27 @@ export function Buyers({ V }: { V: ClozrView }) {
   const list = V.buyerList;
   // Realtors, or Compr's realtor-tag list: a server page with its own pager.
   const paged = list === 'realtors' || !!V.realtorPaged;
+  // The main Buyers list reads the server (buyers_page) the way People does.
+  // Search, the discovered toggle and the type/entity/status/location filters
+  // stay in memory: buyerServerFilters returns null for those and the rows
+  // fall back to the corpus pass below.
+  const svrSpec = buyerServerFilters({
+    list, profile: compr ? 'compr' : 'default', geniusOnly: V.buyerGeniusOnly, q: V.buyerQ,
+    gf: V.gf as Record<string, string | undefined>, sortKey: sort.key, sortDir: sort.dir,
+    teamIds: V.buyerTeamIds, hiddenIds: V.buyerHiddenIds,
+  });
+  const svrKey = JSON.stringify(svrSpec);
+  const [svrPageAt, setSvrPageAt] = React.useState({ key: svrKey, page: 0 });
+  const svrPageNo = svrPageAt.key === svrKey ? svrPageAt.page : 0;
+  const setSvrPage = (n: number) => setSvrPageAt({ key: svrKey, page: Math.max(0, Math.floor(n)) });
+  const wsId = V.liveIds?.workspaceId ?? null;
+  const svrPage = useBuyerPage({
+    workspaceId: svrSpec && wsId != null ? wsId : null,
+    filters: svrSpec?.filters ?? {}, sort: svrSpec?.sort, dir: svrSpec?.dir, page: svrPageNo, pageSize: 50,
+  });
+  // Until the first page lands the in-memory rows stand in; a failed read falls back too.
+  const svrPaged = !!svrSpec && !svrPage.error && !(svrPage.loading && !svrPage.rows.length && !svrPage.total);
+  const pagedRows = svrPaged ? svrPage.rows.map(V.buyerMakeRow) : null;
   // Smart lists the team saved on Buyers (app/components/buyer/BuyerSmartLists).
   const me = V.liveIds?.userId ?? null;
   const smart = useBuyerSmartLists(V.liveIds?.workspaceId ?? null, me);
@@ -501,7 +537,7 @@ export function Buyers({ V }: { V: ClozrView }) {
     setSel({});
   };
   const sv = useSavedViews<BuyersConfig>('buyers', V.liveIds?.workspaceId ?? null, V.liveIds?.userId ?? null, apply, { oncePerSession: true });
-  const current: BuyersConfig = { cols, geniusOnly, filters: { buyerState: V.gf.buyerState, buyerCity: V.gf.buyerCity, buyerEntity: V.gf.buyerEntity, buyerType: V.gf.buyerType, buyerStatus: V.gf.buyerStatus, buyerPhone: V.gf.buyerPhone, buyerEmail: V.gf.buyerEmail, buyerOwner: V.gf.buyerOwner ?? 'Any', buyerDeal: V.gf.buyerDeal ?? 'Any', buyerPlan: V.gf.buyerPlan ?? 'Any', buyerTag: V.gf.buyerTag ?? 'Any', buyerRunning: V.gf.buyerRunning ?? 'Any' }, ...(compr ? { profile: 'compr' as const } : {}) };
+  const current: BuyersConfig = { cols, geniusOnly, filters: { buyerState: V.gf.buyerState, buyerCity: V.gf.buyerCity, buyerEntity: V.gf.buyerEntity, buyerType: V.gf.buyerType, buyerStatus: V.gf.buyerStatus, buyerPhone: V.gf.buyerPhone, buyerEmail: V.gf.buyerEmail, buyerTouches: V.gf.buyerTouches ?? 'Any', buyerOwner: V.gf.buyerOwner ?? 'Any', buyerDeal: V.gf.buyerDeal ?? 'Any', buyerPlan: V.gf.buyerPlan ?? 'Any', buyerTag: V.gf.buyerTag ?? 'Any', buyerRunning: V.gf.buyerRunning ?? 'Any' }, ...(compr ? { profile: 'compr' as const } : {}) };
   const base: BuyersConfig = sv.active?.config ?? { cols: DEFAULT_COLS, geniusOnly: false, filters: NO_BUYER_FILTERS };
   const dirty = !sameList(cols, colsOf(base)) || geniusOnly !== !!base.geniusOnly
     || (Object.keys(NO_BUYER_FILTERS) as (keyof typeof NO_BUYER_FILTERS)[]).some((k) => current.filters[k] !== (base.filters?.[k] ?? 'Any'));
@@ -529,21 +565,52 @@ export function Buyers({ V }: { V: ClozrView }) {
   // Who is on a running action plan or campaign: the Action plan column and filter.
   const running = useRunningPlans(V.liveIds?.workspaceId ?? null, compr);
   const runningPicks = compr ? picksOf(V.gf.buyerRunning) : [];
+  // Near: buyers with a market within N miles of a deal, a ZIP or a city (lib/buyer-near).
+  // Opens on our pipeline: the buyers who fit the deals dispo is working. All buyers is one click.
+  const [nearText, setNearText] = useRemembered<string>('buyers.near', PIPELINE_NEAR);
+  const [nearMiles, setNearMiles] = useRemembered<number>('buyers.nearMiles', 50);
+  const { idx: centroids } = useCentroids(!compr && !!nearText.trim(), true);
+  const nearAt = useMemo(() => { const cs = centroids ? nearCenters(nearText, V.buyerNearDeals ?? [], centroids) : []; return cs.length ? cs : null; }, [centroids, nearText, V.buyerNearDeals]);
+  const onPipeline = nearText.trim() === PIPELINE_NEAR;
+  // No pipeline deal with an address yet is not a typo: the list stays whole, without the red outline.
+  const nearMissed = !!nearText.trim() && !!centroids && !nearAt && !onPipeline;
+  const viewPills = compr ? null : (
+    <span role="group" aria-label="Buyers view" style={{flex: "none", display: "inline-flex", gap: "4px"}}>
+      <button type="button" className="dc2" aria-pressed={onPipeline} onClick={() => { setNearText(PIPELINE_NEAR); setSel({}); }} title={`Buyers with a market within ${nearMiles} miles of a deal we have under contract or are marketing`} style={toggleStyle(onPipeline)}>Our pipeline</button>
+      <button type="button" className="dc2" aria-pressed={!nearText.trim()} onClick={() => { setNearText(''); setSel({}); }} title="Every buyer" style={toggleStyle(!nearText.trim())}>All buyers</button>
+    </span>
+  );
+  const nearControl = compr ? null : (
+    <span style={{flex: "none", display: "inline-flex", alignItems: "center", gap: "4px", height: "34px", padding: "0 6px 0 10px", borderRadius: "999px", border: `1px solid ${nearAt ? GREEN : nearMissed ? 'var(--red, #dc2626)' : 'var(--c-btn-line)'}`, background: nearAt ? 'var(--c-genius-soft, #f0faf5)' : 'var(--c-btn-bg)'}}
+      title={onPipeline && centroids && !nearAt ? 'No deal under contract has an address yet, so every buyer shows' : nearMissed ? 'Could not place that: pick a deal from the list, or type a ZIP or "City, ST"' : 'Buyers with a market within this many miles of a deal, ZIP or city. Statewide-only buyers are left out.'}>
+      <span style={{fontSize: "12.5px", color: MUTED, whiteSpace: "nowrap"}}>Near</span>
+      <input list="buyers-near-deals" value={nearText} onChange={(e) => { setNearText(e.target.value); setSel({}); }} placeholder="Deal, ZIP or City, ST" aria-label="Near a deal, ZIP or city"
+        style={{border: 0, background: "none", outline: 0, fontSize: "12.5px", width: "150px", color: INK}} />
+      <datalist id="buyers-near-deals"><option value={PIPELINE_NEAR} />{(V.buyerNearDeals ?? []).map((d) => <option key={d.id} value={d.label} />)}</datalist>
+      <select value={nearMiles} onChange={(e) => setNearMiles(Number(e.target.value))} aria-label="Within miles" style={{border: 0, background: "none", fontSize: "12.5px", color: INK, cursor: "pointer"}}>
+        {[10, 25, 50, 75, 100].map((m) => <option key={m} value={m}>{m} mi</option>)}
+      </select>
+      {nearText ? <button type="button" onClick={() => setNearText('')} aria-label="Clear Near" title="Clear" style={{border: 0, background: "none", color: MUTED, cursor: "pointer", fontSize: "14px", lineHeight: 1, padding: "0 2px"}}>×</button> : null}
+    </span>
+  );
   const rows = useMemo(() => {
+    // The server already filtered, sorted and paged the main list.
+    if (pagedRows) return pagedRows;
     const inPlan = (b: BuyerRow) => (!planPicks.length || planPicks.includes(comprPlanBucket(signups.get(dbId(b.id))))) && runningMatch(runningPicks, running.get(dbId(b.id)));
     const keyed = (V.buyerNavRows || []).filter(inPlan).map((b) => ({ b, r: ranks?.get(b.id) ?? 0, v: buyerSortValue(b, sort.key, scores.get(dbId(b.id)), signups.get(dbId(b.id)), compr) }));
     const byDeal = V.gf.buyerDeal && V.gf.buyerDeal !== 'Any';
     keyed.sort((x, y) => (byDeal ? (y.b.dealMatch ?? 0) - (x.b.dealMatch ?? 0) : 0) || x.r - y.r || cmpSort(x.v, y.v, sort.dir));
-    return keyed.map((x) => x.b);
+    const out = keyed.map((x) => x.b);
+    return nearAt && centroids ? out.filter((b) => { const d = nearestMiles(b.places, nearAt, centroids); return d !== null && d <= nearMiles; }) : out;
   // eslint-disable-next-line react-hooks/exhaustive-deps -- planPicks is a fresh array each render; its value is V.gf.buyerPlan
-  }, [V.buyerNavRows, V.gf.buyerDeal, V.gf.buyerPlan, V.gf.buyerRunning, running, compr, ranks, sort.key, sort.dir, scores, signups]);
+  }, [pagedRows, V.buyerNavRows, V.gf.buyerDeal, V.gf.buyerPlan, V.gf.buyerRunning, running, compr, ranks, sort.key, sort.dir, scores, signups, nearAt, nearMiles, centroids]);
   // The open buyer's arrows walk this same order (useClozr moveOpenBuyer), so
   // the record steps to the row below it here, and the highlight lands on it.
   useEffect(() => { remember('buyers.order', rows.map((b) => b.id)); }, [rows]);
   // Draw a page of rows and add the next as the scroll nears the end.
   const { shown: revealed, more, sentinel, showMore } = useReveal(rows.length, `${list}|${q}|${geniusOnly}|${sort.key}:${sort.dir}|${JSON.stringify(V.gf)}`, V.buyerCursor);
-  const visible = rows.length > revealed ? rows.slice(0, revealed) : rows;
-  const moreNote = more ? `Showing ${revealed.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} · scroll for more` : '';
+  const visible = svrPaged ? rows : rows.length > revealed ? rows.slice(0, revealed) : rows;
+  const moreNote = !svrPaged && more ? `Showing ${revealed.toLocaleString('en-US')} of ${rows.length.toLocaleString('en-US')} · scroll for more` : '';
   const sortMenu = (
     <SortMenu
       options={compr ? COMPR_SORT_OPTIONS : BUYER_SORT_OPTIONS}
@@ -614,6 +681,8 @@ export function Buyers({ V }: { V: ClozrView }) {
     [COMPR_NOT_CONTACTED_LIST]: 'var(--subtle, #a1a1aa)', [COMPR_IN_PLAN_LIST]: '#2563eb', [COMPR_CONTACTED_LIST]: '#0d9488',
     [COMPR_INTERESTED_LIST]: '#0A8560', [COMPR_NOT_INTERESTED_LIST]: 'var(--tx-red, #b91c1c)',
     [COMPR_TRIAL_LIST]: 'var(--c-compr)', [COMPR_PAID_LIST]: 'var(--ink, #18181b)', [COMPR_ALL_LIST]: '#b45309',
+    // Migration 476: its own colour, the one its stage pill and mark use everywhere.
+    [COMPR_DUTCHMAN_LIST]: FLYING_DUTCHMAN_COLOR, [DUTCHMAN_LIST]: FLYING_DUTCHMAN_COLOR,
   };
   const profile = V.buyerListProfile;
   const listItems: RailItem[] = V.buyerListNames.map((id) => {
@@ -634,6 +703,12 @@ export function Buyers({ V }: { V: ClozrView }) {
       title: l.mine === false ? `${l.name}, shared by a teammate` : l.name,
       go: () => openSavedList(l),
     } satisfies RailItem,
+  }));
+  // Views unifier (PR V-A): saved views ride the same rail as the smart lists.
+  const viewItems: RailItem[] = sv.views.map((v) => ({
+    id: 'view:' + v.id, label: v.name, on: sv.active?.id === v.id, dot: 'var(--subtle, #a1a1aa)', count: null,
+    title: v.shared ? (v.mine ? `${v.name}, shared with the team` : `${v.name}, shared by a teammate`) : v.name,
+    go: () => { sv.select(v.id); apply(v.config); },
   }));
   const pill = (on: boolean): React.CSSProperties => ({ flex: 'none', height: '32px', padding: '0 10px', borderRadius: '999px', border: `1px solid ${on ? GREEN : 'var(--c-btn-line)'}`, background: on ? 'var(--c-genius-soft, #f0faf5)' : 'var(--c-btn-bg)', color: on ? 'var(--tx-mint-deep, #08694c)' : 'var(--ink-2, #27272a)', fontSize: '12px', fontWeight: on ? 650 : 500, cursor: 'pointer', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' });
   const listSwitcher = (
@@ -666,6 +741,29 @@ export function Buyers({ V }: { V: ClozrView }) {
   useEffect(() => { selRef.current = selectedIds; });
   const bulk = useMemo(() => (Object.keys(picked).length ? { ...V.buyerBulk, buyers: { ...V.buyerBulk.buyers, ...picked } } : V.buyerBulk), [V.buyerBulk, picked]);
   const clearSel = () => { setSel({}); setRealtorPicks({}); };
+  // Export: every field the table can show, or the columns on screen, as the table words them.
+  const exportBuyers = (all: boolean) => {
+    const picks = new Set(selectedIds);
+    const out = rows.filter((b) => picks.has(b.id));
+    const cols = exportCols<BuyerRow>(all ? FIELDS : shown, (b, k) => {
+      const s = compr ? signupOf(b) : undefined;
+      if (compr) switch (k) {
+        case 'status': return s ? comprStatusLabel(s) : b.stage;
+        case 'actionPlan': return running.get(dbId(b.id)) ?? '';
+        case 'plan': return s ? planLabel(s.tier) : '';
+        case 'signedUp': return s ? shortDate(s.signed_up_at) : '';
+        case 'runs': return s ? s.runs : '';
+        case 'paid': return s && s.paid_cents != null ? (s.paid_cents ? paidLabel(s.paid_cents) : '$0') : '';
+        case 'company': return b.company && b.company !== b.name ? b.company : '';
+      }
+      if (k === 'markets') return b.placeLabels?.length ? b.placeLabels : b.markets;
+      if (k === 'engagement') { const pct = responseOf(b, aiOf(b)).pct; return pct == null ? '' : pct + '%'; }
+      return (b as unknown as Record<string, unknown>)[k];
+    }, { buyer: compr ? [['Name', (b) => b.name]] : [['Buyer', (b) => b.company], ['Contact', (b) => b.name]] });
+    downloadCsv(`buyers-${new Date().toISOString().slice(0, 10)}.csv`, csvOf(cols, out));
+    const missed = selectedIds.length - out.length;
+    V.showToast(`Exported ${out.length} · ${cols.length} fields` + (missed ? ` · ${missed} map pick${missed === 1 ? ' is' : 's are'} not in the list yet` : ''));
+  };
   const realValue = (v: string | null | undefined) => (v && v.trim() && v.trim() !== '—' ? v.trim() : null);
   const payPeople = (ids: string[]): PayPerson[] => ids.flatMap((id) => {
     const b = rows.find((r) => r.id === id);
@@ -772,6 +870,12 @@ export function Buyers({ V }: { V: ClozrView }) {
           {savedItems.map(({ l, item }) => <SavedRailRow key={item.id} item={item} list={l} onRemove={(x) => void askRemove(x)} />)}
           {!savedItems.length ? <p style={{ margin: '2px 8px 0', fontSize: '11.5px', color: MUTED, lineHeight: 1.5 }}>Set the filters you want, then save them here as a list.</p> : null}
           </>
+          {viewItems.length ? (
+            <>
+              <div className="cz-rail-group"><span className="cz-rail-title">Views</span></div>
+              {viewItems.map((item) => <RailRow key={item.id} item={item} />)}
+            </>
+          ) : null}
           <div className="cz-rail-note">
             {compr
               ? 'Everyone sits on one list, and moves on their own: a text, email or call makes them Contacted, a reply that says no makes them Not interested and takes them off every plan, and Compr fills Free trial and Paid users every 15 minutes.'
@@ -797,7 +901,7 @@ export function Buyers({ V }: { V: ClozrView }) {
               {listTitle}
             </h1>
             <span style={{fontSize: "12.5px", color: MUTED, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>
-              {paged ? `${rows.length} of ${V.realtorMatchTotal.toLocaleString('en-US')}` : `${rows.length} showing · ${V.buyerTotal} in database`}
+              {paged ? `${rows.length} of ${V.realtorMatchTotal.toLocaleString('en-US')}` : svrPaged ? `${rows.length} of ${svrPage.total.toLocaleString('en-US')} matching` : `${rows.length} showing · ${V.buyerTotal} in database`}
             </span>
           </div>
           <input type="search" value={qText} onChange={(e) => setQText(e.target.value)} placeholder="Search name, company, market…" aria-label={compr ? 'Search contacts' : 'Search buyers'} style={{height: "38px", width: "calc(100% - 12px)", marginTop: "9px", borderRadius: "9px", border: `1px solid ${LINE}`, padding: "0 11px", fontSize: "16px", background: "var(--canvas, #fafafa)", color: INK, minWidth: "0"}} />
@@ -807,7 +911,7 @@ export function Buyers({ V }: { V: ClozrView }) {
             <button className="clozr-genius-btn" onClick={V.addBuyer} style={{flex: "none", height: "34px", padding: "0 13px", borderRadius: "999px", border: "1px solid var(--c-genius)", background: "var(--c-genius)", color: "#fff", fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap"}}>
               + {addLabel}
             </button>
-            <ViewMenu sv={sv} current={current} dirty={dirty} onApply={apply} onToast={V.showToast} pill align="left" />
+            <ViewMenu sv={sv} current={current} dirty={dirty} onApply={apply} onToast={V.showToast} pill align="left" hideList={!V.isMobile && railOpen} />
             {sortMenu}
             {buyerFilters}
             <ContractsButton V={V} pill />
@@ -816,6 +920,8 @@ export function Buyers({ V }: { V: ClozrView }) {
               Import
             </button>
             ) : null}
+            {viewPills}
+            {nearControl}
             {compr ? null : <>
             <button className="dc2" onClick={() => { V.setBuyerGeniusOnly(!geniusOnly); setSel({}); }} style={{flex: "none", height: "34px", padding: "0 13px", borderRadius: "999px", border: `1px solid ${geniusOnly ? GREEN : 'var(--c-btn-line)'}`, background: geniusOnly ? 'var(--c-genius-soft, #f0faf5)' : 'var(--c-btn-bg)', color: geniusOnly ? 'var(--tx-mint-deep, #08694c)' : 'var(--ink-2, #27272a)', fontSize: "12.5px", fontWeight: geniusOnly ? "600" : "500", cursor: "pointer", whiteSpace: "nowrap"}}>
               Discovered
@@ -871,27 +977,27 @@ export function Buyers({ V }: { V: ClozrView }) {
       {V.isMobile ? null : <ScreenHeader style={{position: "relative", zIndex: 3}}
         before={!railOpen ? <RailToggle open={false} onToggle={toggleRail} /> : null}
         title={listTitle}
-        meta={paged ? `${rows.length.toLocaleString('en-US')} of ${V.realtorMatchTotal.toLocaleString('en-US')}` : `${rows.length.toLocaleString('en-US')} showing · ${V.buyerTotal} in database`}
+        meta={paged ? `${rows.length.toLocaleString('en-US')} of ${V.realtorMatchTotal.toLocaleString('en-US')}` : svrPaged ? `${rows.length.toLocaleString('en-US')} of ${svrPage.total.toLocaleString('en-US')} matching` : `${rows.length.toLocaleString('en-US')} showing · ${V.buyerTotal} in database`}
         actions={<>
         <label style={{display: "flex", alignItems: "center", gap: "8px", height: "32px", padding: "0 10px", border: `1px solid ${LINE}`, borderRadius: "8px", background: "var(--canvas, #fafafa)", width: "min(300px, 28vw)", minWidth: "160px"}}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke={MUTED} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" /></svg>
+          <SearchIcon aria-hidden size={14} color={MUTED} />
           <input type="search" value={qText} onChange={(e) => setQText(e.target.value)} placeholder="Search name, company, phone, market, tag" aria-label={compr ? 'Search contacts' : 'Search buyers'} style={{border: "0", background: "none", outline: "0", fontSize: "13px", width: "100%", minWidth: 0, color: INK}} />
         </label>
         <ContractsButton V={V} />
         {V.can.import ? (
         <button className="cz-btn" onClick={() => V.openImport('buyers')} title="Bulk import buyers from a CSV or a paste">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+          <Upload aria-hidden size={13} />
           Import
         </button>
         ) : null}
         <button className="clozr-genius-btn" onClick={V.addBuyer} style={{height: "32px", padding: "0 12px", borderRadius: "8px", border: "1px solid var(--c-genius)", background: "var(--c-genius)", color: "#fff", fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "6px"}}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden><path d="M12 5v14M5 12h14" /></svg>
+          <Plus aria-hidden size={13} />
           {addLabel}
         </button>
         </>}>
       <div style={{display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap"}}>
         {viewSwitch}
-        <ViewMenu sv={sv} current={current} dirty={dirty} onApply={apply} onToast={V.showToast} />
+        <ViewMenu sv={sv} current={current} dirty={dirty} onApply={apply} onToast={V.showToast} hideList={!V.isMobile && railOpen} />
         <ColumnPicker all={FIELDS} value={cols} onChange={setCols} defaults={DEFAULT_COLS} title={compr ? 'Fields in the contacts table' : 'Fields in the buyers table'} />
         {sortMenu}
         {!filtersOpen ? (
@@ -912,6 +1018,8 @@ export function Buyers({ V }: { V: ClozrView }) {
             Discovered only
           </button>
         )}
+        {viewPills}
+        {nearControl}
         <div style={{flex: "1"}}></div>
         {compr ? null : <>
         <button className="dc2" disabled={!!ai.progress || !rows.length} onClick={() => ai.refresh(rescoreIds)} title={rescoreTitle} style={{...toggleStyle(false), cursor: ai.progress ? "progress" : "pointer", fontVariantNumeric: "tabular-nums"}}>
@@ -947,6 +1055,7 @@ export function Buyers({ V }: { V: ClozrView }) {
         </div>
       ) : automations ? <BuyerAutomations workspaceId={V.liveIds?.workspaceId ?? null} canWrite={!!V.liveIds?.canWrite} onToast={V.showToast} onChanged={V.reloadCrm} onClose={() => setAutomations(false)} /> : null}
       {selectedIds.length ? <BuyerBulkBar bulk={bulk} selectedIds={selectedIds} onClear={clearSel} compact={V.isMobile} compr={compr}
+        onExport={exportBuyers} exportCounts={[FIELDS.length, shown.length]}
         onGoCampaigns={V.goCampaigns}
         onPaymentLink={canPay ? () => openPay(selectedIds) : undefined}
         list={rows} onSelect={(ids) => setSel(Object.fromEntries(ids.map((id) => [id, true])))} /> : null}
@@ -986,7 +1095,7 @@ export function Buyers({ V }: { V: ClozrView }) {
               </div>
               {compr ? (
               <div style={{display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px 10px", minWidth: "0", paddingTop: "1px"}}>
-                <Fact label="Phone" value={b.phone} />
+                <Fact label="Phone" value={callLink(b.phone)} />
                 <Fact label="Email" value={b.email} />
                 <Fact label="Market" value={b.markets} />
                 <Fact label="Type" value={b.type} />
@@ -996,6 +1105,7 @@ export function Buyers({ V }: { V: ClozrView }) {
               </div>
               ) : (
               <div style={{display: "grid", gridTemplateColumns: "1fr 1fr", gap: "7px 10px", minWidth: "0", paddingTop: "1px"}}>
+                <Fact label="Phone" value={callLink(b.phone)} />
                 <Fact label="Markets" value={b.markets} />
                 <Fact label="Entity" value={b.entity} />
                 <Fact label="Type" value={b.type} />
@@ -1092,6 +1202,12 @@ export function Buyers({ V }: { V: ClozrView }) {
             <button type="button" className="dc2" disabled={V.realtorOffset <= 0 || V.realtorLoading} onClick={V.realtorPrev} style={{ height: '30px', padding: '0 10px', borderRadius: '8px', border: `1px solid ${LINE}`, background: 'var(--surface, #fff)', color: INK, fontSize: '12px', cursor: V.realtorOffset <= 0 ? 'default' : 'pointer', opacity: V.realtorOffset <= 0 ? 0.45 : 1 }}>Previous</button>
             <span style={{ fontVariantNumeric: 'tabular-nums' }}>{V.realtorMatchTotal ? `${(V.realtorOffset + 1).toLocaleString('en-US')}–${Math.min(V.realtorOffset + rows.length, V.realtorMatchTotal).toLocaleString('en-US')} of ${V.realtorMatchTotal.toLocaleString('en-US')}` : '—'}</span>
             <button type="button" className="dc2" disabled={V.realtorLoading || V.realtorOffset + V.realtorPageSize >= V.realtorMatchTotal} onClick={V.realtorNext} style={{ height: '30px', padding: '0 10px', borderRadius: '8px', border: `1px solid ${LINE}`, background: 'var(--surface, #fff)', color: INK, fontSize: '12px', cursor: V.realtorOffset + V.realtorPageSize >= V.realtorMatchTotal ? 'default' : 'pointer', opacity: V.realtorOffset + V.realtorPageSize >= V.realtorMatchTotal ? 0.45 : 1 }}>Next</button>
+          </span>
+        ) : svrPaged && mode !== 'map' ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: MUTED }}>
+            <button type="button" className="dc2" disabled={svrPageNo <= 0 || svrPage.loading} onClick={() => setSvrPage(svrPageNo - 1)} style={{ height: '30px', padding: '0 10px', borderRadius: '8px', border: `1px solid ${LINE}`, background: 'var(--surface, #fff)', color: INK, fontSize: '12px', cursor: svrPageNo <= 0 ? 'default' : 'pointer', opacity: svrPageNo <= 0 ? 0.45 : 1 }}>Previous</button>
+            <span style={{ fontVariantNumeric: 'tabular-nums' }}>{svrPage.total ? `${(svrPageNo * 50 + 1).toLocaleString('en-US')}–${Math.min(svrPageNo * 50 + rows.length, svrPage.total).toLocaleString('en-US')} of ${svrPage.total.toLocaleString('en-US')}` : '—'}</span>
+            <button type="button" className="dc2" disabled={svrPage.loading || (svrPageNo + 1) * 50 >= svrPage.total} onClick={() => setSvrPage(svrPageNo + 1)} style={{ height: '30px', padding: '0 10px', borderRadius: '8px', border: `1px solid ${LINE}`, background: 'var(--surface, #fff)', color: INK, fontSize: '12px', cursor: (svrPageNo + 1) * 50 >= svrPage.total ? 'default' : 'pointer', opacity: (svrPageNo + 1) * 50 >= svrPage.total ? 0.45 : 1 }}>Next</button>
           </span>
         ) : <span />}
         <BlacklistButton

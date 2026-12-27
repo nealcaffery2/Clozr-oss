@@ -1,7 +1,7 @@
 /**
  * Deal mail: wholesaler blasts and assignment / e-sign mail read off a synced
  * Gmail, turned into LLC rows for wholesaler_entities (source 'gmail',
- * migration 441) so the end-buyer chase and Deal Machine see the wholesalers
+ * migration 441) so the end-buyer chase sees the wholesalers
  * who mail us before any deed names them.
  *
  * Rules only. A shared deals@ inbox takes hundreds of blasts a day, and an

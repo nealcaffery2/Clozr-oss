@@ -66,6 +66,7 @@
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import { resolveOrCreateSeller } from '../_shared/seller-resolve.ts';
 import { HARDENING, isServiceCaller, rateLimit, serverError } from '../_shared/security.ts';
 import { refreshLeadMemory } from '../_shared/lead-memory.ts';
 import { emailRep } from '../_shared/rep-alert.ts';
@@ -74,16 +75,16 @@ import {
   type CallLeg, type Candidate, type Resolution,
 } from '../_shared/voice-agent.ts';
 import { initiationFor, loadAgentFor, loadCandidates, loadMemory, loadRep, loadSecretRows, loadTransferTarget, missingRelation, recordPhoneKey, type AgentRow } from '../_shared/voice-agent-db.ts';
-import { agentSwitchedOff, callNotice, offerRange, outboundAllowedNow } from '../_shared/voice-agent-calls.ts';
+import { agentSwitchedOff, offerRange, outboundAllowedNow } from '../_shared/voice-agent-calls.ts';
 import { toolOn, type AgentSettings } from '../_shared/voice-agent-settings.ts';
 import {
   DEAL_LOOKUP_STAGES, DNC_TAG, MAX_BOOK_DAYS, REHAB_LEVELS, SLOT_MINUTES, appointmentRow, bookingProblem, dealsForBuyer, openSlots, optOutRow, parseBooking, parseQualification, qualificationWrite, slotLabel, withDncTag,
   type Busy, type DealRow, type RehabLevel,
 } from '../_shared/voice-agent-tools.ts';
 import { loadOverflow } from '../_shared/voice-agent-overflow.ts';
+import { postCallPlan } from '../_shared/voice-agent-analysis.ts';
+import { copyAgentAudio } from '../_shared/agent-call-pull.ts';
 import { hasDnc } from '../../../lib/rvm.ts';
-import { DEMO_MINUTES, isComprRole, isComprWorkspace } from '../_shared/compr-agent.ts';
-import { comprApiKey, quoteLeadId, readQuote, resolveAddress, runQuote } from '../_shared/compr-voice-quote.ts';
 import { roleplayInitiation, roleplayPostCall, roleplayWorkspaceFor } from '../_shared/roleplay-run.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
@@ -313,15 +314,13 @@ async function createCallerLead(admin: SupabaseClient, ctx: Ctx, agent: AgentRow
   if (!name || !address) return json({ found: false, note: NEW_CALLER_NOTE });
   const agentName = agentLabel(agent);
   const conversation = convId(body);
-  const row = {
-    workspace_id: ctx.ws, name, phone: ctx.leg.theirs, property_address: address, lead_stage: 'New Submission',
-    tags: ['AI inbound'], source: 'voice_agent', source_id: conversation ? `el:${conversation}` : null,
-  };
-  let { data, error } = await admin.from('sellers').insert(row).select('id').single();
-  // A second tool call on the same call (sellers_phone_uniq): use the one already made.
-  if (error && /duplicate key/i.test(error.message)) {
-    ({ data, error } = await admin.from('sellers').select('id').eq('workspace_id', ctx.ws).in('phone_key', phoneKeyVariants(ctx.leg.theirs)).order('id').limit(1).single());
-  }
+  // The one matcher (571): a second tool call on the same call, or a caller who
+  // is a contact at a company already in CLOZR, finds that record instead.
+  const { data: res, error } = await resolveOrCreateSeller(admin, ctx.ws, {
+    name, phone: ctx.leg.theirs, mode: 'lead', source: 'voice_agent', sourceId: conversation ? `el:${conversation}` : null,
+    fields: { property_address: address, lead_stage: 'New Submission', tags: ['AI inbound'] },
+  });
+  const data = res?.seller_id != null ? { id: res.seller_id } : null;
   if (error || !data) {
     console.error('voice-agent new caller', error?.message);
     return json({ found: false, note: 'Their record could not be created. Keep going: take their details in the conversation and the team will add them from the call.' });
@@ -378,21 +377,11 @@ async function bookAppointment(req: Request, admin: SupabaseClient): Promise<Res
     const parsed = parseBooking(body);
     if (!parsed.ok) return json({ ok: false, booked: false, note: parsed.note });
     const input = parsed.input;
-    let hours = bookingHours(agent);
+    const hours = bookingHours(agent);
     // Whose calendar: the record's rep (a buyer's is the dispo rep working them, loadCandidates).
     // A record with no rep books into the unassigned pool.
-    let repId = c.assigned_to ?? null;
-    // The Compr demo setter (migration 228) books a short demo on the booking person's calendar (Alex), in their hours.
-    let minutes = SLOT_MINUTES;
-    const compr = isComprRole(agent?.live_settings?.identity.role);
-    if (compr) {
-      const { data: cs } = await admin.from('compr_agent_settings').select('booking_user_id, booking_hours, demo_minutes').eq('workspace_id', ctx.ws).maybeSingle();
-      const row = (cs ?? {}) as Any;
-      if (row.booking_user_id) repId = row.booking_user_id;
-      minutes = Number(row.demo_minutes) || DEMO_MINUTES;
-      const h = row.booking_hours;
-      if (h && Array.isArray(h.days) && typeof h.start === 'string' && typeof h.end === 'string' && typeof h.tz === 'string') hours = h;
-    }
+    const repId = c.assigned_to ?? null;
+    const minutes = SLOT_MINUTES;
     const now = Date.now();
     let busyQ = admin.from('appointments').select('starts_at, ends_at').eq('workspace_id', ctx.ws).is('deleted_at', null)
       .gte('starts_at', new Date(now - 86_400_000).toISOString()).lte('starts_at', new Date(now + (MAX_BOOK_DAYS + 1) * 86_400_000).toISOString()).limit(2000);
@@ -425,14 +414,6 @@ async function bookAppointment(req: Request, admin: SupabaseClient): Promise<Res
       // Migration 144: reporting counts what the agents booked.
       booked_by: 'ai_agent', ai_agent_key: agent?.agent_key ?? null,
     };
-    // A Compr demo invites the prospect, so Google sends them the invite from the booking calendar (as a text or email booking does):
-    // the email they gave on the call (in the notes), else the one on their buyer record.
-    if (compr && c.kind === 'buyer') {
-      const said = /[^\s@<>,;:"()]+@[^\s@<>,;:"()]+\.[a-z]{2,}/i.exec(input.notes)?.[0] ?? null;
-      const { data: b } = await admin.from('buyers').select('name, email').eq('id', c.id).eq('workspace_id', ctx.ws).maybeSingle();
-      const email = String(said ?? (b as Any)?.email ?? '').trim().toLowerCase().replace(/[.,;]+$/, '');
-      if (/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(email)) apptRow.attendees = [{ email, name: c.name || (b as Any)?.name || null }];
-    }
     let { data: made, error } = await admin.from('appointments').insert(apptRow).select('id').maybeSingle();
     if (error && /booked_by|ai_agent_key/.test(error.message)) {
       const { booked_by: _b, ai_agent_key: _k, ...older } = apptRow;
@@ -472,8 +453,7 @@ async function afterBooking(admin: SupabaseClient, ws: number, agent: AgentRow |
         body: `${appt.title}. ${appt.notes}`.slice(0, 500), seller_id: c.kind === 'seller' ? c.id : null, buyer_id: c.kind === 'buyer' ? c.id : null,
       });
     }
-    // In Compr the booking is the appointment; the AI adds no call task (isComprWorkspace).
-    if (!(await isComprWorkspace(admin, ws))) await admin.from('tasks').insert({
+    await admin.from('tasks').insert({
       workspace_id: ws, seller_id: c.kind === 'seller' ? c.id : null, buyer_id: c.kind === 'buyer' ? c.id : null,
       title: `${appt.kind === 'Walkthrough' ? 'Walkthrough' : 'Call'} ${c.name || 'the ' + c.kind} (booked by AI)`.slice(0, 200), task_type: 'Call',
       priority: 'Urgent', due_at: appt.starts_at, assigned_to: who, created_by: who, notes: `${name} booked this on a call for ${label}.\n${appt.notes}`.slice(0, 2000),
@@ -642,30 +622,6 @@ async function ensureCompr(admin: SupabaseClient, ws: number, sellerId: number):
 
 const COMPR_WAIT_NOTE = 'COMPR is still underwriting the house (about a minute from when the call connected). Do not mention any price yet. Keep the conversation going: condition, repairs, occupancy, timeline, and the number they want. Call get_compr_offer again in about a minute.';
 
-const QUOTE_WAIT_NOTE = 'COMPR is underwriting that house now, which takes about a minute. Do not mention any price yet. Keep the conversation going (repairs, occupancy, timeline, the number they want), then call get_compr_offer again in about a minute with the same property_address and rehab_level.';
-
-/**
- * COMPR's offer (MAO) for `address` at `level`, or the answer the agent should
- * hear while it runs. The first ask resolves the address (so a wrong one is
- * caught on the call) and starts the run in the background; a later ask with
- * the same address and level reads the finished report. A failed run may be
- * started again two minutes on.
- */
-async function quoteOffer(admin: SupabaseClient, ws: number, address: string, level: RehabLevel | null): Promise<number | Response> {
-  if (!address) return json({ ready: false, note: 'Ask for the full property address (street, city and state) and call get_compr_offer again with property_address and rehab_level.' });
-  const key = comprApiKey((n) => Deno.env.get(n));
-  if (!key) return json({ ready: false, note: 'The offer range is not available right now. Do not quote a price; say the team will firm up the number, and set the next step.' });
-  const leadId = await quoteLeadId(ws, address, level);
-  const done = await readQuote(key, leadId);
-  if (done?.mao) return done.mao;
-  const gate = await rateLimit(admin, `voice-compr-quote:${leadId}`, 1, 120);
-  if (!gate.allowed) return json({ ready: false, underwriting: true, note: QUOTE_WAIT_NOTE });
-  const where = await resolveAddress(key, address);
-  if (!where) return json({ ready: false, note: `COMPR could not find "${address}". Read the address back to them, get the street, city and state right, and call again.` });
-  EdgeRuntime.waitUntil(runQuote(key, where, leadId, level).catch((e) => console.error('voice-agent compr quote', { ws, leadId, err: String(e) })));
-  return json({ ready: false, underwriting: true, address_found: `${where.street}, ${where.city}, ${where.state} ${where.zip}`.trim(), note: QUOTE_WAIT_NOTE });
-}
-
 const DEAL_COLS = 'id, stage, contract_status, arv, offer_amount, assignment_fee, target_assignment, marketed_price, bin_price, marketing_headline, buyer_id, properties(line1, city, state, zip, beds, baths, sqft, year_built)';
 
 /**
@@ -709,11 +665,8 @@ async function getComprOffer(req: Request, admin: SupabaseClient): Promise<Respo
       if (!r.mao) return json({ ready: false, underwriting: true, note: COMPR_WAIT_NOTE });
       mao = r.mao;
     } else {
-      // A house the caller named, or the condition they described: a quote at that rehab level.
-      const address = said || (t.test ? '' : String(c.property_address ?? '').trim());
-      const q = await quoteOffer(admin, ctx.ws, address, level);
-      if (q instanceof Response) return q;
-      mao = q;
+      // Another house, or a price at a rehab level: only your own engine can answer that (see compr-underwrite).
+      return json({ ready: false, note: 'The offer range is not available right now. Do not quote a price; say the team will firm up the number, and set the next step.' });
     }
     const range = offerRange(live.offer_authority, mao);
     return json({
@@ -786,13 +739,13 @@ async function postCall(req: Request, admin: SupabaseClient): Promise<Response> 
       outcome: pc.flags.outcome, tools: pc.flags.tools,
     }, { onConflict: 'workspace_id,conversation_id' });
     if (callErr && !missingRelation(callErr.message)) console.error('voice-agent call log', callErr.message);
+    // The agent's post-call fields: onto the record, its timeline and a callback task. After the reply, like the memory refresh.
+    if (!pc.test && Object.keys(pc.analysis).length) {
+      EdgeRuntime.waitUntil(applyAnalysis(admin, ctx, agent, filed, pc).catch((e) => console.error('voice-agent post-call analysis', String(e))));
+    }
     if (filed) {
       EdgeRuntime.waitUntil(refreshLeadMemory(admin, ctx.ws, filed.kind, filed.id)
         .catch((e) => console.error('voice-agent memory refresh', String(e))));
-      if (isComprRole(agent?.live_settings?.identity.role)) {
-        EdgeRuntime.waitUntil(notifyCall(admin, ctx.ws, agent, filed, pc)
-          .catch((e) => console.error('voice-agent call notice', String(e))));
-      }
     }
     EdgeRuntime.waitUntil(copyAgentAudio(admin, ctx.ws, pc.conversationId)
       .catch((e) => console.error('voice-agent audio copy', String(e))));
@@ -803,49 +756,55 @@ async function postCall(req: Request, admin: SupabaseClient): Promise<Response> 
 }
 
 /**
- * A Compr demo-setter call that booked nothing and transferred nobody (a
- * voicemail, a hang-up) still reaches the bell of the rep on the record, else
- * the owner (callNotice). One per conversation: a retried webhook adds none.
+ * What the agent's post-call fields (settings.analysis.fields, filled by
+ * ElevenLabs) do once a call ends: the result on voice_agent_calls, the
+ * disposition on the call row, blanks filled on the seller, the stage a rep's
+ * own wrap-up would set, a timeline line, and a callback task when a callback
+ * was asked for. A webhook retry rewrites the same rows and adds no second
+ * task (voice_agent_calls.callback_task_id). `filed` null is a call on no
+ * record: only the call's own columns are written.
  */
-async function notifyCall(admin: SupabaseClient, ws: number, agent: AgentRow | null, c: Candidate, pc: NonNullable<ReturnType<typeof parsePostCall>>) {
-  const notice = callNotice({ agentName: agentLabel(agent), recordName: c.name ?? '', summary: pc.summary, flags: pc.flags });
-  if (!notice) return;
-  let who = c.assigned_to ?? null;
-  if (!who) {
-    const { data: w } = await admin.from('workspaces').select('owner_id').eq('id', ws).maybeSingle();
-    who = ((w as Any)?.owner_id ?? null) as string | null;
+async function applyAnalysis(admin: SupabaseClient, ctx: Ctx, agent: AgentRow | null, filed: Candidate | null, pc: NonNullable<ReturnType<typeof parsePostCall>>) {
+  const ws = ctx.ws;
+  const seller = filed?.kind === 'seller'
+    ? ((await admin.from('sellers').select('name, email, property_address, lead_stage, intake').eq('id', filed.id).eq('workspace_id', ws).maybeSingle()).data as Any) ?? null
+    : null;
+  const name = agentLabel(agent);
+  const plan = postCallPlan({ results: pc.analysis, agentName: name, recordName: filed?.name ?? null, callAtMs: Date.parse(pc.occurredAt) || Date.now(), seller });
+
+  const at = { workspace_id: ws, conversation_id: pc.conversationId };
+  const { data: prev } = await admin.from('voice_agent_calls').select('callback_task_id').match(at).maybeSingle();
+  const { error: callErr } = await admin.from('voice_agent_calls').update(plan.call).match(at);
+  // Before migration 486 there is nowhere to keep the result, and no way to tell a retry from a first delivery: stop here.
+  if (callErr) { console.error('voice-agent analysis columns', callErr.message); return; }
+  if (plan.commDisposition) {
+    const { error } = await admin.from('communications').update({ disposition: plan.commDisposition }).eq('workspace_id', ws).eq('source', 'elevenlabs').eq('source_id', 'el:' + pc.conversationId);
+    if (error) console.error('voice-agent analysis disposition', error.message);
   }
-  if (!who) return;
-  const { data: seen } = await admin.from('notifications').select('id').eq('workspace_id', ws).eq('payload->>conversation_id', pc.conversationId).limit(1);
-  if (seen?.length) return;
-  const { error } = await admin.from('notifications').insert({
-    workspace_id: ws, user_id: who, category: 'AI agent', ...notice,
-    seller_id: c.kind === 'seller' ? c.id : null, buyer_id: c.kind === 'buyer' ? c.id : null,
-    payload: { conversation_id: pc.conversationId },
-  });
-  if (error) console.error('voice-agent call notice', error.message);
-}
+  if (!filed) return;
 
-// The agent call's audio, copied once from ElevenLabs into our bucket the way
-// call-sync copies a Talkr recording, so the call row plays it
-// (recording_url `storage:<bucket>/<path>`, signed in lib/record-suggest).
-const RECORDING_BUCKET = 'call-recordings';
+  if (seller) {
+    const patch = { ...plan.sellerPatch, ...(plan.stage ? { lead_stage: plan.stage } : {}) };
+    if (Object.keys(patch).length) {
+      const { error } = await admin.from('sellers').update(patch).eq('id', filed.id).eq('workspace_id', ws);
+      if (error) console.error('voice-agent analysis seller', error.message);
+    }
+  }
+  // They asked us to stop and the agent did not mark it on the call itself.
+  if (plan.dnc && !pc.flags.tools.includes('mark_do_not_contact')) await applyDnc(admin, ctx, agent, filed, 'asked on a call (post-call analysis)', pc.conversationId);
+  if (plan.activity) await logActivity(admin, ws, filed, plan.activity.title, plan.activity.body, `el:${pc.conversationId}:analysis`, agent?.agent_key ?? null);
 
-async function copyAgentAudio(admin: SupabaseClient, ws: number, conversationId: string): Promise<'copied' | 'no_key' | `audio ${number}`> {
-  const apiKey = Deno.env.get('ELEVENLABS_API_KEY');
-  if (!apiKey) return 'no_key';
-  const base = Deno.env.get('ELEVENLABS_API_BASE') || 'https://api.elevenlabs.io';
-  const res = await fetch(`${base}/v1/convai/conversations/${encodeURIComponent(conversationId)}/audio`, { headers: { 'xi-api-key': apiKey } });
-  if (!res.ok) { await res.body?.cancel(); return `audio ${res.status}`; }
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  const type = res.headers.get('content-type')?.split(';')[0] || 'audio/mpeg';
-  const path = `${ws}/el-${conversationId}.${type.includes('wav') ? 'wav' : 'mp3'}`;
-  const up = await admin.storage.from(RECORDING_BUCKET).upload(path, bytes, { contentType: type, upsert: true });
-  if (up.error) throw new Error(up.error.message);
-  const { error } = await admin.from('communications').update({ recording_url: `storage:${RECORDING_BUCKET}/${path}` })
-    .eq('workspace_id', ws).eq('source', 'elevenlabs').eq('source_id', 'el:' + conversationId);
-  if (error) throw new Error(error.message);
-  return 'copied';
+  // A booking on the call already left its own task (afterBooking).
+  if (plan.task && !pc.flags.booked && !(prev as Any)?.callback_task_id) {
+    let who = filed.assigned_to ?? null;
+    if (!who) who = (((await admin.from('workspaces').select('owner_id').eq('id', ws).maybeSingle()).data as Any)?.owner_id ?? null) as string | null;
+    const { data: task, error } = await admin.from('tasks').insert({
+      workspace_id: ws, seller_id: filed.kind === 'seller' ? filed.id : null, buyer_id: filed.kind === 'buyer' ? filed.id : null,
+      title: plan.task.title, task_type: 'Call', priority: 'Urgent', due_at: plan.task.due_at, assigned_to: who, created_by: who, notes: plan.task.notes,
+    }).select('id').maybeSingle();
+    if (error) console.error('voice-agent analysis task', error.message);
+    else if ((task as Any)?.id) await admin.from('voice_agent_calls').update({ callback_task_id: (task as Any).id }).match(at);
+  }
 }
 
 /** Service role only: copies the audio of agent calls stored before the copy existed, a batch per call. */

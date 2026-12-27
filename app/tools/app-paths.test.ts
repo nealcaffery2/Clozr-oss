@@ -77,18 +77,20 @@ test('the calendar pull knows our own links, old and new, and nothing else', () 
 
 test('the webhook SQL writes the same links as the functions', () => {
   const dir = join(HERE, '../supabase/migrations');
-  const file = readdirSync(dir).find((f) => /^\d+_webhook_record_paths\.sql$/.test(f));
-  assert.ok(file, 'webhook_record_paths migration exists');
+  // The live definition is the newest migration that replaces webhook_record_url (542 reads the host from Vault).
+  const file = readdirSync(dir).find((f) => /^\d+_webhook_record_host\.sql$/.test(f));
+  assert.ok(file, 'webhook_record_host migration exists');
   const sql = readFileSync(join(dir, file!), 'utf8');
   const forms = Object.fromEntries([...sql.matchAll(/when p_kind = '(\w+)' then '([^']+)' \|\| p_id/g)].map((m) => [m[1], m[2]]));
   assert.deepEqual(Object.keys(forms).sort(), ['buyer', 'deal', 'seller']);
   const origin = 'https://your-clozr-site.example.com';
   for (const kind of ['seller', 'deal', 'buyer'] as const) {
-    const link = forms[kind] + '42';
+    const link = origin + forms[kind] + '42';
     assert.equal(link, appLink(origin, appPath[kind](42)), kind);
     assert.ok(parsePath(new URL(link).pathname), `${kind} parses`);
   }
-  assert.match(sql, /else 'https:\/\/your-clozr-site\.example\.com\/app'/);
+  assert.match(sql, /else '\/app'/);
+  assert.match(sql, /vault\.decrypted_secrets where name = 'clozr_app_url'/);
 });
 
 test('the shared file has no Deno global, so the app tests can import it', () => {

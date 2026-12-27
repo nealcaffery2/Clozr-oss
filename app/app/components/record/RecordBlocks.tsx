@@ -1,9 +1,7 @@
 'use client';
 
 // The seller record's shared blocks: the deal team, the contracts, and the
-// photos and files. Both record layouts draw them (SellerRecord.tsx for the
-// new deal page, SellerRecordClassic.tsx for the three-column record), so a
-// fix here lands in both.
+// photos and files, drawn by the deal page (SellerRecord.tsx).
 
 import React, { useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';

@@ -11,7 +11,9 @@ import {
 } from '@/lib/floor-show';
 import { playFloorSound, soundFor, unlockFloorAudio } from '@/lib/floor-audio';
 import { everyWhileVisible } from '@/lib/visible-timer';
+import { supabase } from '@/lib/supabase';
 import { floorEventSilenced } from '@/lib/floor-notify';
+import { isSilent, useSilentUntil } from '@/lib/silent-mode';
 import { getFloorNotifyPrefs, useFloorNotifyPrefs } from '@/lib/floor-notify-prefs';
 import {
   getLeaderboardResets, hasSpun, loadFloorBoard, loadFloorSettings, loadSnap, markNudgeShown, notifyWheelResult, nudgeShownToday,
@@ -20,10 +22,12 @@ import {
 import { applyLeaderboardResets } from '@/lib/leaderboard';
 import { openSettings } from '@/lib/settings-sections';
 import type { ReportRaw } from '@/lib/reporting';
+import { Trophy, X } from '@/lib/icons';
+import { createPortal } from 'react-dom';
 
 type Show = FloorEvent & { big: boolean; preview?: boolean; quiet?: boolean };
 
-/** How long a toast (and the monthly-prize reminder) stays up. Sam 2026-11-05: gone after 5 s, or Clear all. */
+/** How long a toast (and the monthly-prize reminder) stays up. Gone after 5 s, or Clear all. */
 const NUDGE_MS = 5000;
 const TOAST_MS = 5000;
 
@@ -108,9 +112,12 @@ type Mail = ClozrView['floorMail'][number];
 
 export function FloorShow({ V }: { V: ClozrView }) {
   const notify = useFloorNotifyPrefs();
+  const silent = useSilentUntil() > 0;
   const [queue, setQueue] = useState<Show[]>([]);
   const [current, setCurrent] = useState<Show | null>(null);
   const [toasts, setToasts] = useState<Show[]>([]);
+  // The shell's bottom-right card stack (SmsBanners CornerStack). Toasts only arrive after mount, so it is on the page by then.
+  const corner = toasts.length && typeof document !== 'undefined' ? document.getElementById('clozr-corner-stack') : null;
   const [wheelFor, setWheelFor] = useState<(Extract<FloorEvent, { kind: 'contract' }> & { preview?: boolean }) | null>(null);
   const [prizeAt, setPrizeAt] = useState<string | null>(null);
   // The workspace whose floor settings (and leaderboard resets) have loaded.
@@ -215,20 +222,31 @@ export function FloorShow({ V }: { V: ClozrView }) {
       }).catch(fail).finally(() => { busy = false; });
     };
     const stop = everyWhileVisible(read, 30_000);
-    return () => { live = false; stop(); setBoard(null); };
+    // A deal fully executed (docs.ts notifyTeamExecuted writes everyone a bell row):
+    // read now so the contract show and spin land live, not up to five minutes late.
+    const db = supabase;
+    const ch = db?.channel(`floor-executed:${ws}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `workspace_id=eq.${ws}` }, (m) => {
+        const row = m.new as { category?: string; title?: string };
+        if (row.category !== 'Contracts' || !String(row.title ?? '').startsWith('Fully executed')) return;
+        due = 0;
+        read();
+      })
+      .subscribe();
+    return () => { live = false; stop(); if (db && ch) void db.removeChannel(ch); setBoard(null); };
   }, [V.floorWorkspaceId]);
 
-  // A switch flipped off while a popup is up: drop it, including one already on screen.
+  // A switch flipped off, or silent mode on, while a popup is up: drop it, including one already on screen.
   // Deferred so the preference update is not a setState inside the effect body.
   useEffect(() => {
-    const keep = (e: Show) => e.preview || !floorEventSilenced(e.kind, notify);
+    const keep = (e: Show) => e.preview || (!silent && !floorEventSilenced(e.kind, notify));
     const id = window.setTimeout(() => {
       setQueue((q) => (q.every(keep) ? q : q.filter(keep)));
       setToasts((t) => (t.every(keep) ? t : t.filter(keep)));
       setCurrent((c) => (c && !keep(c) ? null : c));
     }, 0);
     return () => window.clearTimeout(id);
-  }, [notify]);
+  }, [notify, silent]);
 
   useEffect(() => {
     // Not before the workspace's leaderboard resets are in. Until then a rep
@@ -295,6 +313,8 @@ export function FloorShow({ V }: { V: ClozrView }) {
   /** quiet: a toast only, no takeover and no sound (what happened while the screen was closed). */
   function push(event: FloorEvent, preview: boolean, quiet = false) {
     if (!preview && floorEventSilenced(event.kind, getFloorNotifyPrefs())) return;
+    // Silent mode (lib/silent-mode): no takeover and no card. The leaderboard still has it.
+    if (!preview && isSilent()) return;
     if (!preview && seen.current.has(event.id)) return;
     if (!preview) seen.current.add(event.id);
     const big = !quiet && (event.kind === 'badge' || event.kind === 'contract');
@@ -398,11 +418,11 @@ export function FloorShow({ V }: { V: ClozrView }) {
               </>
             ) : current.kind === 'contract' ? (
               <>
-                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--tx-green-2, #0e7a57)' }}>{current.source === 'email' ? 'Inbox · signed' : 'CLOZR eSign'}</div>
+                <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--tx-green-2, #0e7a57)' }}>{current.source === 'email' ? 'Inbox · signed' : 'Signed with Signr'}</div>
                 <div style={{ fontSize: '42px', lineHeight: 1, margin: '10px 0' }}>🔔</div>
                 <div style={{ fontSize: '26px', fontWeight: 800, letterSpacing: '-0.03em' }}>Contract signed</div>
-                <div style={{ marginTop: '6px', fontSize: '15px' }}>{current.ownerName}</div>
-                <div style={{ marginTop: '4px', fontSize: '13px', color: 'var(--meta, #71717a)' }}>{current.title}</div>
+                <div style={{ marginTop: '6px', fontSize: '15px', fontWeight: 600, textWrap: 'balance', overflowWrap: 'anywhere' }}>{current.title}</div>
+                <div style={{ marginTop: '4px', fontSize: '13px', color: 'var(--meta, #71717a)' }}>{current.sentBy ? `Sent by ${current.sentBy}` : current.ownerName}</div>
                 {canSpin(current, V.floorMe, V.floorAdmin) && !hasSpun(current.contractId) ? (
                   <button type="button" onClick={() => openWheel(current, current.preview)} style={primary}>Spin the wheel</button>
                 ) : (
@@ -417,22 +437,21 @@ export function FloorShow({ V }: { V: ClozrView }) {
           </div>
         </div>
       ) : null}
-      {/* Above Today's action bar too (--clozr-todaybar): each goes after TOAST_MS, and sat on Call, Text and Log. */}
-      {/* On a phone the stack sits above the bottom tabs (58px), never on them. */}
-      <div style={{ position: 'fixed', left: 'calc(16px + var(--clozr-side, 0px))', bottom: V.isMobile ? 'calc(70px + env(safe-area-inset-bottom, 0px) + var(--clozr-callbar, 0px) + var(--clozr-todaybar, 0px) + var(--clozr-dock, 0px))' : 'calc(16px + env(safe-area-inset-bottom, 0px) + var(--clozr-callbar, 0px) + var(--clozr-todaybar, 0px))', zIndex: 'var(--z-toast)', display: 'flex', flexDirection: 'column', gap: '8px', width: 'min(340px, calc(100vw - 32px))', pointerEvents: 'none' }}>
-        {toasts.length > 1 ? (
-          <button type="button" onClick={() => setToasts([])} style={{ alignSelf: 'flex-start', pointerEvents: 'auto', border: '1px solid var(--divider, #e6e3da)', background: 'var(--surface, #fdfcfa)', borderRadius: '999px', padding: '4px 12px', fontSize: '12px', fontWeight: 600, color: 'var(--ink-deep, #1c1d1f)', cursor: 'pointer', boxShadow: '0 6px 16px rgba(28,29,31,.12)' }}>
-            Clear all
-          </button>
-        ) : null}
+      {/* Floor show cards stack in the shell's bottom-right corner with the texts and deal news (SmsBanners CornerStack), same card. */}
+      {corner && toasts.length ? createPortal((
+        <>
         {toasts.map((t) => (
-          <div key={t.id} style={{ position: 'relative', pointerEvents: 'auto' }}>
-          <button type="button" aria-label="Dismiss" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))} style={{ position: 'absolute', top: 4, right: 4, zIndex: 1, width: 28, height: 28, display: 'grid', placeItems: 'center', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--meta, #71717a)', cursor: 'pointer' }}>
-            <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+          <div key={t.id} className="sms-banner" style={{ position: 'relative', pointerEvents: 'auto' }}>
+          <button type="button" aria-label="Dismiss" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))} style={{ position: 'absolute', top: 2, right: 2, zIndex: 1, width: 32, height: 32, display: 'grid', placeItems: 'center', border: 0, borderRadius: 8, background: 'transparent', color: 'var(--meta, #71717a)', cursor: 'pointer' }}>
+            <X aria-hidden size={14} />
           </button>
-          <button type="button" onClick={() => (t.kind === 'nudge' ? openPrize(t.id) : openBoard(t.id))} style={{ width: '100%', textAlign: 'left', border: '1px solid var(--divider, #e6e3da)', background: 'var(--surface, #fdfcfa)', borderRadius: '14px', padding: '10px 36px 10px 12px', boxShadow: '0 12px 30px rgba(28,29,31,.16)', cursor: 'pointer', animation: 'floorToast .28s ease', color: 'var(--ink-deep, #1c1d1f)' }}>
-            <div style={{ fontSize: '11.5px', fontWeight: 800, color: t.kind === 'badge' && t.tier === 'shame' ? 'var(--tx-red, #b91c1c)' : 'var(--tx-green-2, #0e7a57)' }}>{toastKicker(t)}</div>
-            <div style={{ marginTop: '3px', fontSize: '13.5px', fontWeight: 700, lineHeight: 1.35 }}>{toastText(t)}</div>
+          <button type="button" onClick={() => (t.kind === 'nudge' ? openPrize(t.id) : openBoard(t.id))} style={{ width: '100%', display: 'grid', gridTemplateColumns: '28px minmax(0, 1fr)', gap: '10px', alignItems: 'start', textAlign: 'left', border: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)', borderRadius: 'var(--r-card, 12px)', padding: '10px 36px 10px 10px', boxShadow: 'var(--shadow-md)', cursor: 'pointer', color: 'var(--ink, #18181b)', font: 'inherit' }}>
+            <span aria-hidden style={{ width: 28, height: 28, borderRadius: 8, display: 'grid', placeItems: 'center', background: t.kind === 'badge' && t.tier === 'shame' ? 'var(--tx-red, #b91c1c)' : 'var(--c-gold, #c4a35a)', color: '#fff' }}>
+              <Trophy size={15} />
+            </span>
+            <span style={{ minWidth: 0, display: 'block' }}>
+            <span style={{ display: 'block', fontSize: '11px', fontWeight: 650, color: 'var(--meta, #71717a)', lineHeight: 1.3, marginBottom: '1px' }}>{toastKicker(t)}</span>
+            <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 650, lineHeight: 1.3 }}>{toastText(t)}</span>
             {t.kind === 'contract' && (t.preview || canSpin(t, V.floorMe, V.floorAdmin)) && (t.preview || !hasSpun(t.contractId)) ? (
               <span role="button" tabIndex={0} onClick={(e) => { e.stopPropagation(); if (t.kind === 'contract') openWheel(t, t.preview); }} style={{ display: 'inline-block', marginTop: '6px', fontSize: '12px', fontWeight: 700, color: 'var(--tx-green-2, #0e7a57)' }}>Spin the wheel</span>
             ) : null}
@@ -445,10 +464,12 @@ export function FloorShow({ V }: { V: ClozrView }) {
                 </span>
               ) : null;
             })() : null}
+            </span>
           </button>
           </div>
         ))}
-      </div>
+        </>
+      ), corner) : null}
       {wheelFor ? (
         <div role="dialog" aria-label="Spin the wheel" style={{ position: 'fixed', inset: 0, zIndex: 'calc(var(--z-confirm) + 10)', background: 'rgba(28,29,31,.62)', display: 'grid', placeItems: 'center', padding: '20px' }}>
           <div style={{ width: 'min(460px, 100%)', background: 'var(--warm-page, #f4f2ec)', borderRadius: '22px', padding: '22px 18px 18px', textAlign: 'center' }}>
@@ -476,7 +497,7 @@ function collectContracts(raw: ReportRaw, mail: ClozrView['floorMail']) {
     const d = deals.find((x) => x.id === dealId);
     const seller = raw.sellers.find((s) => s.id === d?.seller_id);
     return { id: d?.owner_id ?? null, name: nameOf(d?.owner_id ?? null), label: seller?.address || seller?.name || 'Purchase contract' };
-  });
+  }, (id) => members.find((m) => m.id === id)?.name);
   const fromMail = signedFromMail(mail.map((m) => ({ ...m, ownerName: m.ownerName || nameOf(m.ownerId) })));
   const dealIds = new Set(fromEsign.map((c) => c.id));
   return [...fromEsign, ...fromMail.filter((m) => !dealIds.has(m.id))];
@@ -493,7 +514,7 @@ function toastKicker(t: Show): string {
 function toastText(t: Show): string {
   if (t.kind === 'badge') return `${t.person} got ${t.badgeName}`;
   if (t.kind === 'pass') return `${t.passer} passed ${t.passed} · ${t.value} ${metricLabel(t.metric)}`;
-  if (t.kind === 'contract') return `${t.ownerName} · ${t.title}`;
+  if (t.kind === 'contract') return `${t.sentBy ?? t.ownerName} · ${t.title}`;
   return t.text;
 }
 

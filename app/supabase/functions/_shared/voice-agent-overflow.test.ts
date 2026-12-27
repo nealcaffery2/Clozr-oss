@@ -2,7 +2,7 @@
 // who an agent covers, what publish tells Talkr, the covering opener and
 // prompt block, and the dispo agent's deal_lookup lane.
 // Run:  deno run -A supabase/functions/_shared/voice-agent-overflow.test.ts
-import { coversTitle, overflowLinePatches, teamOfRole, teamOfTitle } from './voice-agent-overflow.ts';
+import { callerTypeOf, coversTitle, isMainLine, overflowLinePatches, rolesFor, teamOfRole, teamOfTitle } from './voice-agent-overflow.ts';
 import { askingPrice, dealStatus, dealsForBuyer, type DealRow } from './voice-agent-tools.ts';
 import { DYNAMIC_VARIABLES, NO_EXTRAS, buildInitiation } from './voice-agent.ts';
 import { defaultSettings, normalizeSettings, toolOn, type AgentSettings } from './voice-agent-settings.ts';
@@ -44,6 +44,16 @@ eq('switch on: every covered line points at the agent, once', overflowLinePatche
   { phone_e164: '+12105558722', overflow_to_e164: '+12145559557', ring_timeout_seconds: 20 },
 ]);
 eq('an AI line is never a target', overflowLinePatches(on, '+12145559557', [{ phone_e164: '+17265555755', label: 'AI · Riley' }], []), []);
+eq('a main line is never a target, and one that was is cleared', overflowLinePatches(on, '+12145559557', [
+  { phone_e164: '+12105550169', label: 'Morgan', main: true }, { phone_e164: '+15125555917', label: 'Morgan · Austin 1' },
+], ['+12105550169', '+15125555917']), [
+  { phone_e164: '+15125555917', overflow_to_e164: '+12145559557', ring_timeout_seconds: 20 },
+  { phone_e164: '+12105550169', overflow_to_e164: '', ring_timeout_seconds: null },
+]);
+ok('main: the caller id line', isMainLine({ is_caller_id: true, label: 'Morgan' }));
+ok('main: a second line named Main', isMainLine({ is_caller_id: false, label: 'Alex Main' }));
+ok('main: a market line is not', !isMainLine({ is_caller_id: false, label: 'Morgan · Austin 1' }));
+ok('main: the company line is not', !isMainLine({ is_caller_id: false, label: 'Acme Homes main' }));
 eq('switch off: the lines it held are cleared', overflowLinePatches({ enabled: false, ring_seconds: 20 }, '+12145559557', [{ phone_e164: '+15125555917' }], ['+15125555917', '+12105558722']), [
   { phone_e164: '+15125555917', overflow_to_e164: '', ring_timeout_seconds: null },
   { phone_e164: '+12105558722', overflow_to_e164: '', ring_timeout_seconds: null },
@@ -56,7 +66,15 @@ eq('no agent number: nothing is set', overflowLinePatches(on, null, [{ phone_e16
 
 // ---- the settings field ------------------------------------------------------------
 const D = defaultSettings();
-eq('overflow default: off, 20 s', D.call_handling.overflow, { enabled: false, ring_seconds: 20 });
+// Who picks up an overflowed call: buyers to the buyer agent, sellers and vendors to acquisitions.
+eq('a live seller is a seller', callerTypeOf([{ kind: 'buyer', archived_at: null }, { kind: 'seller', archived_at: null }], true), 'seller');
+eq('an archived seller does not count', callerTypeOf([{ kind: 'seller', archived_at: '2026-01-01' }, { kind: 'buyer', archived_at: null }], false), 'buyer');
+eq('a vendor with no record is a vendor', callerTypeOf([], true), 'vendor');
+eq('a stranger is nobody we know', callerTypeOf([], false), null);
+eq('buyers go to the buyer agent', rolesFor('buyer'), ['buyer_assistant', 'jr_dispo']);
+eq('sellers go to acquisitions', rolesFor('seller'), ['acquisitions']);
+eq('vendors go to acquisitions', rolesFor('vendor'), ['acquisitions']);
+eq('overflow default: off, 30 s', D.call_handling.overflow, { enabled: false, ring_seconds: 30 });
 const n = normalizeSettings({ call_handling: { overflow: { enabled: true, ring_seconds: 200 } } }, D);
 eq('ring window clamps to 60', n.settings.call_handling.overflow, { enabled: true, ring_seconds: 60 });
 ok('DYNAMIC_VARIABLES has covering_for', (DYNAMIC_VARIABLES as readonly string[]).includes('covering_for'));
@@ -64,10 +82,10 @@ ok('DYNAMIC_VARIABLES has covering_for', (DYNAMIC_VARIABLES as readonly string[]
 // ---- the opener ---------------------------------------------------------------------
 const persona = { agentName: 'Avery', company: 'Acme Homes', repName: 'Morgan', introduceAs: 'virtual_assistant' as const };
 const known = buildInitiation({ status: 'one', match: { kind: 'buyer', id: 7, name: 'Dana Buyer', tags: [] } }, { direction: 'inbound', ours: '2145559557', theirs: '5125550199' }, null, persona, { ...NO_EXTRAS, rep_phone: '+15125555917', rep_available: 'yes', covering_for: 'Morgan' });
-eq('known caller, covering: the opener names the rep first', known.conversation_config_override.agent.first_message, 'Hey Dana, Morgan is on another call right now, this is Avery, a virtual assistant with Acme Homes. I can help, or take a message for Morgan.');
+eq('known caller, covering: the opener names the rep first', known.conversation_config_override.agent.first_message, 'Hey Dana, Morgan can\'t get to the phone right now, this is Avery, a virtual assistant with Acme Homes. I can help, or take a message for Morgan.');
 eq('known caller, covering: the variable is set', known.dynamic_variables.covering_for, 'Morgan');
 const unknown = buildInitiation({ status: 'none' }, { direction: 'inbound', ours: '2145559557', theirs: '5125550199' }, null, persona, { ...NO_EXTRAS, covering_for: 'Morgan' });
-eq('unknown caller, covering: asks who is calling', unknown.conversation_config_override.agent.first_message, 'Thanks for calling, Morgan is on another call right now, this is Avery, a virtual assistant with Acme Homes. I can help, or take a message for Morgan. Who am I speaking with?');
+eq('unknown caller, covering: asks who is calling', unknown.conversation_config_override.agent.first_message, 'Thanks for calling, Morgan can\'t get to the phone right now, this is Avery, a virtual assistant with Acme Homes. I can help, or take a message for Morgan. Who am I speaking with?');
 const blocked = buildInitiation({ status: 'blocked', matches: [] }, { direction: 'inbound', ours: '2145559557', theirs: '5125550199' }, null, persona, { ...NO_EXTRAS, covering_for: 'Morgan' });
 eq('blocked caller: no covering line, no variable', [blocked.conversation_config_override.agent.first_message.includes('Morgan'), blocked.dynamic_variables.covering_for], [false, '']);
 const plain = buildInitiation({ status: 'one', match: { kind: 'buyer', id: 7, name: 'Dana Buyer', tags: [] } }, { direction: 'inbound', ours: '2145559557', theirs: '5125550199' }, null, persona, NO_EXTRAS);

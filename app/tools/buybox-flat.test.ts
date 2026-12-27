@@ -13,8 +13,8 @@ const box = buyBoxFromFlat({
   min_purchase_price: '$50,000', max_purchase_price: '250k', beds_min: '3', baths_min: '2', sqft_min: '', year_built_min: '1980',
   preferred_channel: 'SMS',
 });
-eq('lists split', box.property_types, ['Single Family Residential', 'Condo']);
-eq('array stays an array', box.strategy_types, ["Fix n' Flip"]);
+eq('lists split', box.property_types, ['single_family', 'condo']);
+eq('array stays an array', box.strategy_types, ['fix_and_flip']);
 eq('money parses', [box.min_purchase_price, box.max_purchase_price], [50000, 250000]);
 eq('numbers parse', [box.beds_min, box.baths_min, box.year_built_min], [3, 2, 1980]);
 eq('blank answers are left out', 'sqft_min' in box, false);

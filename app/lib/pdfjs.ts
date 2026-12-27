@@ -19,7 +19,9 @@ export function loadPdfJs(): Promise<PdfJs> {
         import('pdfjs-dist/legacy/build/pdf.mjs'),
         import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url'),
       ]);
-      lib.GlobalWorkerOptions.workerSrc = worker.default;
+      // The dev server hands back the worker module itself, not its URL: pdf.js then runs it on this thread.
+      if (typeof worker.default === 'string') lib.GlobalWorkerOptions.workerSrc = worker.default;
+      else (globalThis as { pdfjsWorker?: unknown }).pdfjsWorker = worker;
       return lib;
     })();
     loading.catch(() => { loading = null; });
@@ -36,5 +38,5 @@ export function loadPdfJs(): Promise<PdfJs> {
  */
 export async function openPdf(src: string | Uint8Array): Promise<PdfDoc> {
   const lib = await loadPdfJs();
-  return lib.getDocument({ ...(typeof src === 'string' ? { url: src } : { data: src }), isEvalSupported: false, disableAutoFetch: false }).promise;
+  return lib.getDocument({ ...(typeof src === 'string' ? { url: src } : { data: src.slice() /* pdf.js takes the buffer over; the caller keeps theirs */ }), isEvalSupported: false, disableAutoFetch: false }).promise;
 }

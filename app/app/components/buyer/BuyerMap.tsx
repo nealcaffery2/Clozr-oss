@@ -27,7 +27,7 @@ type BuyerRow = ClozrView['buyerRows'][number];
 const OTHER = 'var(--meta, #71717a)';
 const REALTOR = '#0d9488';
 
-/** Colour by what they buy, as Genius does: flippers orange, landlords blue, builders teal. */
+/** Colour by what they buy, : flippers orange, landlords blue, builders teal. */
 function kindOf(b: BuyerRow): { color: string; label: string } {
   const t = `${b.type} ${b.strategy ?? ''} ${b.exit ?? ''}`.toLowerCase();
   if (/flip|fix/.test(t)) return { color: KIND_COLOR.flipper, label: 'Flippers' };
@@ -82,7 +82,7 @@ function BuyersOnMap({ rows, height, sel, setSel, aiOf }: Props) {
     }
     const order = ['Flippers', 'Landlords', 'Builders', 'Other'];
     const legend: LegendItem[] = [...kinds.entries()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])).map(([label, color]) => ({ label, color }));
-    if (rows.some(isVip)) legend.push({ label: 'VIP or Buyr', color: 'var(--meta, #71717a)', ring: true });
+    if (rows.some(isVip)) legend.push({ label: 'VIP or discovered', color: 'var(--meta, #71717a)', ring: true });
     return { pins: fanOut(out), unplaced, onMap, legend };
   }, [rows, idx]);
 

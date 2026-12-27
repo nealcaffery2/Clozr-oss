@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bath, BedDouble, ChevronDown, Heart, Home, List, LogOut, Map as MapIcon, Ruler, Search, SlidersHorizontal, X,
-} from 'lucide-react';
+} from '@/lib/icons';
 import { PropertyPhoto } from '@/components/PropertyPhoto';
 import { daysSince, fromFeed, lockCard, moneyLabel, type Listing } from '@/lib/marketplace-public';
 import { BuyerGate, type GateMode } from './BuyerGate';

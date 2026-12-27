@@ -85,6 +85,22 @@ async function pointElement(el: HTMLAudioElement, sink: string): Promise<void> {
 let tail: Promise<void> = Promise.resolve();
 
 /**
+ * The outputs the browser lists right now. An iPhone names its "Receiver"
+ * only once the mic is live, so a list read at page load has no earpiece in
+ * it and the call stayed on the loudspeaker (2026-11-14).
+ */
+async function liveSinks(fallback: SinkDevice[]): Promise<SinkDevice[]> {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices?.enumerateDevices) return fallback;
+  try {
+    const all = await navigator.mediaDevices.enumerateDevices();
+    const outs = all.filter((d) => d.kind === 'audiooutput').map((d) => ({ deviceId: d.deviceId, label: d.label }));
+    return outs.length ? outs : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * Point the live call at the receiver or the loudspeaker.
  * Returns the sink id that was requested.
  */
@@ -92,12 +108,14 @@ export function applyCallRoute(next: CallRoute, devices: SinkDevice[]): Promise<
   const changed = route !== next;
   route = next;
   if (changed) emit();
-  const sink = pickOutputSink(devices, next);
+  let sink = pickOutputSink(devices, next);
   const job = tail.then(async () => {
     if (route !== next) return;
     const session = audioSession();
     if (session) session.type = 'play-and-record';
     if (typeof document === 'undefined') return;
+    sink = pickOutputSink(await liveSinks(devices), next);
+    if (route !== next) return;
     const els = document.querySelectorAll<HTMLAudioElement>('audio[data-talkr-softphone]');
     await Promise.all([...els].map((el) => pointElement(el, sink)));
   });

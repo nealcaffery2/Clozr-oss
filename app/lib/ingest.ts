@@ -1,4 +1,4 @@
-// Ingest keys — the credentials Deal Machine, Talkr, COMPR and buyr use to
+// Ingest keys — the credentials Talkr, COMPR and your own tools use to
 // post into CLOZR.
 //
 // The key itself is only ever readable at the moment it is minted: the database
@@ -10,10 +10,8 @@ import { SUPABASE_URL, supabase } from './supabase';
 
 /** The sources CLOZR knows how to receive. Adding one is a name, not a schema. */
 export const INGEST_SOURCES = [
-  { name: 'deal_machine', label: 'Deal Machine', hint: 'Chrome extension: scraped deals with photos, partner contacts and cash buyers' },
   { name: 'talkr', label: 'Talkr', hint: 'Calls, texts, transcripts and AI call notes' },
   { name: 'compr', label: 'COMPR', hint: 'Underwriting — ARV, rehab and MAO' },
-  { name: 'buyr', label: 'buyr', hint: 'Cash buyers from deed sniping and Facebook comments. They land in Buyer Prospects, not the vetted buyer list.' },
   { name: 'flipradar', label: 'FlipRadar', hint: 'Alerts' },
   { name: 'zapier', label: 'Zapier / Webhook', hint: 'Flat JSON from Zapier, Make, n8n or any app — see Zapier & webhooks' },
   { name: 'jotform', label: 'Jotform', hint: 'One key per form; paste the ?key= URL into the form’s WebHooks' },
@@ -133,7 +131,7 @@ export function ingestKeyUrl(key: string): string {
 
 /**
  * Key settings an owner or admin can change: what a Jotform key creates, whether
- * a sender's `options.run_compr` is honoured (Deal Machine's Auto-run COMPR),
+ * a sender's `options.run_compr` is honoured (auto-run COMPR),
  * the Jotform API key for backfill, the key's acquisitions round robin and
  * the Jotform form it auto-syncs (migration 121). All but the API key read back from
  * `ingest_sources_public`; the API key is write-only.

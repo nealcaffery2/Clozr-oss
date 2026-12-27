@@ -211,8 +211,14 @@ export function setupCheck(facts: ReadinessFacts | null, list: ListFacts | null,
 
 // ---- remembered choices -------------------------------------------------------
 
-export type SetupPrefs = { mode: DialMode; depth: QueueDepth; vmClipId: number | null; /** Predictive: how many people ring at once, 1..10. */ lines: number };
-export const DEFAULT_PREFS: SetupPrefs = { mode: 'power', depth: 1, vmClipId: null, lines: STARTING_LINES };
+export type SetupPrefs = {
+  mode: DialMode; depth: QueueDepth; vmClipId: number | null;
+  /** Predictive: how many people ring at once, 1..10. */
+  lines: number;
+  /** List starts also ring people already on Exhausted. Off the list stays off. */
+  includeExhausted: boolean;
+};
+export const DEFAULT_PREFS: SetupPrefs = { mode: 'power', depth: 1, vmClipId: null, lines: STARTING_LINES, includeExhausted: false };
 
 export const prefsKey = (ws: string | number | null, uid: string | null) => `clozr.dialSetup.${ws ?? 'demo'}.${uid ?? 'me'}`;
 export const runKey = (ws: string | number | null, uid: string | null) => `clozr.dialRun.${ws ?? 'demo'}.${uid ?? 'me'}`;
@@ -229,6 +235,7 @@ export function parsePrefs(raw: string | null | undefined): Partial<SetupPrefs> 
     if (isDepth(o.depth)) out.depth = o.depth;
     if (o.vmClipId === null || (typeof o.vmClipId === 'number' && Number.isFinite(o.vmClipId))) out.vmClipId = o.vmClipId as number | null;
     if (typeof o.lines === 'number') out.lines = clampLines(o.lines);
+    if (typeof o.includeExhausted === 'boolean') out.includeExhausted = o.includeExhausted;
     return out;
   } catch {
     return {};

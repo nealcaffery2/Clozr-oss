@@ -1,7 +1,7 @@
 // MMS limits, the record copy of a text with attachments, and textOne passing
 // media through to Talkr. Run: npx tsx tools/mms.test.ts
 import assert from 'node:assert/strict';
-import { MMS_MAX_BYTES, MMS_MAX_FILES, kindFromType, kindFromUrl, mmsAccepts, mmsRefusal, recordBody } from '../lib/mms';
+import { MMS_MAX_BYTES, MMS_MAX_FILES, kindFromType, kindFromUrl, mmsAccepts, mmsRefusal, recordBody, splitRecordBody } from '../lib/mms';
 import { textOne } from '../lib/sms';
 import { talkr } from '../lib/talkr';
 import { supabase } from '../lib/supabase';
@@ -71,6 +71,11 @@ eq('the record copy is keyed by Talkr\'s message id', filed[0]?.source_id, 'msg:
 talkr.sendMessage = realSend;
 sb.from = realFrom;
 sb.auth.getSession = realSession;
+
+eq('a voice note (.amr) is audio', kindFromUrl('https://tlnx-mms-media.s3.amazonaws.com/mms/x/y.amr'), 'audio');
+eq('split: text and photos back out of a record body', splitRecordBody(recordBody('Look at this', ['https://a.test/1.jpg', 'https://a.test/2.png'])), { text: 'Look at this', media: ['https://a.test/1.jpg', 'https://a.test/2.png'] });
+eq('split: a photo-only text', splitRecordBody(recordBody('', ['https://a.test/1.jpg'])), { text: '', media: ['https://a.test/1.jpg'] });
+eq('split: plain text untouched', splitRecordBody('Attachment: not a url\nhi'), { text: 'Attachment: not a url\nhi', media: [] });
 
 if (failed) { console.log(`\n${failed} failed`); process.exit(1); }
 console.log('\nall passed');

@@ -28,12 +28,12 @@
  * background; the screen reads call_review_submissions for the result.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { corsFor, fence, jsonWith, rateLimit, serverError, tooMany, UNTRUSTED_RULE } from '../_shared/security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, toolRule } from '../_shared/models.ts';
 import { recordUsage } from '../_shared/ai-usage.ts';
-import { coachTranscript, workspaceCallType } from '../_shared/coach-run.ts';
+import { coachTranscript } from '../_shared/coach-run.ts';
 import { loadScorecards, mailWeekly } from '../_shared/sales-manager.ts';
 import { ElevenError, SECRET_HEADER, elJson, getSignedUrl, webhookUrls, type ElConfig } from '../_shared/voice-agent-admin.ts';
 import { scoreSession } from '../_shared/roleplay-run.ts';
@@ -176,7 +176,6 @@ Deno.serve(async (req) => {
               talk: measureTalkSplit(transcript, names.rep, names.prospect),
               timeline: segs?.length ? segmentsForPrompt(segs, 24_000) : null,
               durationS: r.duration_s, sellerCall: r.buyer_id == null,
-              ...(await workspaceCallType(admin, ws)),
             });
             await admin.from('communications').update({ coaching_review: review, score_overall: review.overall }).eq('id', r.id);
             graded++;

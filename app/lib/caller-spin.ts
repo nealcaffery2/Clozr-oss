@@ -149,6 +149,53 @@ export function nextCallerId(
   return pick ? { id: pick.key, e164: pick.e164 } : null;
 }
 
+/** A call or text with a number, as the phone's history lists it. */
+export type CallerTouch = { direction: 'inbound' | 'outbound'; from_number: string; to_number: string; at?: string | null; duration_seconds?: number | null };
+
+/**
+ * The caller ID a click-to-call defaults to. Someone we have called or texted
+ * before sees the line that last reached them (an answered call first, then
+ * any call or text out, then the line they reached us on), else the rep's
+ * default line, and never a local-presence pick. A number with no history
+ * keeps the rep's own setting, the one place local presence is the default.
+ * `override` is the rep's pick for this number: a line id, or 'local_presence'.
+ * `pin` is the line to dial from; null leaves it to the rotation.
+ */
+export function smartCallerPin(o: {
+  dest: string;
+  lines: readonly Pick<OrgLine, 'id' | 'phone_e164'>[];
+  touches: readonly CallerTouch[];
+  /** The record says there was contact (a last-touch stamp) even when no touch is loaded. */
+  knownContact?: boolean;
+  mode?: 'dedicated' | 'local_presence' | null;
+  defaultLineId?: string | null;
+  override?: string | null;
+}): { pin: string | null; prior: boolean; lastLineId: string | null } {
+  const dest = canonE164(o.dest);
+  const lineOf = new Map(o.lines.map((l) => [canonE164(l.phone_e164), l.id]));
+  const theirs = o.touches
+    .filter((t) => canonE164(t.direction === 'outbound' ? t.to_number : t.from_number) === dest)
+    .sort((a, b) => (b.at ?? '').localeCompare(a.at ?? ''));
+  const ours = (t: CallerTouch) => lineOf.get(canonE164(t.direction === 'outbound' ? t.from_number : t.to_number)) ?? null;
+  const out = theirs.filter((t) => t.direction === 'outbound');
+  const lastLineId = [...out.filter((t) => (t.duration_seconds ?? 0) > 0), ...out, ...theirs].map(ours).find((id) => !!id) ?? null;
+  const prior = theirs.length > 0 || !!o.knownContact;
+  const fallback = o.defaultLineId ?? o.lines[0]?.id ?? null;
+  const pin = o.override
+    ? (o.override === 'local_presence' ? null : o.override)
+    : prior ? lastLineId ?? fallback
+      : o.mode === 'dedicated' ? o.defaultLineId ?? null : null;
+  return { pin, prior, lastLineId };
+}
+
+/** The rep's own caller ID pick for one number, for the rest of this tab: it beats the smart default. */
+const callerOverrides = new Map<string, string>();
+export function setCallerOverride(dest: string, pick: string | null): void {
+  if (pick) callerOverrides.set(canonE164(dest), pick);
+  else callerOverrides.delete(canonE164(dest));
+}
+export const callerOverrideFor = (dest: string): string | null => callerOverrides.get(canonE164(dest)) ?? null;
+
 /** Outbound caller IDs from the last seven days. Empty when history is unavailable. */
 export async function recentOutboundFromNumbers(): Promise<string[]> {
   const since = new Date(Date.now() - WINDOW_MS).toISOString();
@@ -251,4 +298,5 @@ export function dialableLines(lines: readonly OrgLine[], pools: LinePools | null
 /** Tests start from an empty memory. */
 export function resetCallerSpin(): void {
   pools.clear();
+  callerOverrides.clear();
 }

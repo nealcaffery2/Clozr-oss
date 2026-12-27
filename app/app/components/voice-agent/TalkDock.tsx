@@ -7,7 +7,7 @@
 
 import React, { useCallback, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, ChevronUp, Mic, MicOff, Phone, PhoneOff, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Mic, MicOff, Phone, PhoneOff, X } from '@/lib/icons';
 import type { Api, TestVersion } from '@/lib/voice-agent-client';
 import { asComprProspect, formatDuration } from '@/lib/voice-agent';
 import { Badge, Banner, INK, LINE, MUTED, Segmented, ghost, primary } from './kit';

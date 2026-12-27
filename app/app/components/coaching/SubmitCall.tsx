@@ -7,7 +7,7 @@
 // is done.
 
 import React, { useEffect, useState } from 'react';
-import { Upload } from 'lucide-react';
+import { Upload } from '@/lib/icons';
 import { CALL_TYPES } from '@/lib/sales-framework';
 import { UPLOAD_ACCEPT, checkUpload } from '@/lib/call-upload';
 import { listSubmissions, salesManagerApi, uploadRecording, type SubmissionRow } from '@/lib/sales-manager-client';

@@ -8,7 +8,7 @@
 
 import { type ContractKind, type DocFolder, type LibraryTemplate, archiveTemplate, folderOp, guessKind } from './contracts';
 import { type PdfRole, type PdfTemplate, createPdfTemplate, saveTemplateFields, uploadDocSource } from './pdf-docs';
-import { assignRoles, detectFields, partyOf, sideOf, type Who } from './pdf-autodetect';
+import { assignRoles, detectFields, partyLabel, partyOf, sideOf, withFormFields, type Who } from './pdf-autodetect';
 
 /** The folder each type is filed in. */
 export const KIND_FOLDERS: Record<ContractKind, string> = {
@@ -41,8 +41,7 @@ export function replacedBuiltIn(name: string, builtIns: { key: string }[]): stri
 
 export const docName = (file: string) => file.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+\d{1,2}$/, '').replace(/\s+/g, ' ').trim();
 
-const LABEL: Record<Who, string> = { seller: 'Seller', seller2: 'Seller 2', buyer: 'Buyer', assignor: 'Assignor', assignee: 'Assignee', company: 'Company' };
-const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'company'];
+const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'other', 'company'];
 
 export type Imported = { file: string; ok: boolean; message: string; template?: PdfTemplate; fields?: number; pages?: number; replaced?: string | null };
 
@@ -83,11 +82,14 @@ export async function importPdf(workspaceId: number, file: File, opts: {
     const layout = await readLayout(doc);
     const pages = doc.numPages;
     void doc.destroy();
-    const { found, side } = detectFields(layout.items, layout.pages, layout.shapes, { name, kind, outlined: layout.outlined });
+    const detected = detectFields(layout.items, layout.pages, layout.shapes, { name, kind, outlined: layout.outlined });
+    const side = detected.side;
+    // A fillable PDF's own boxes, exactly where it put them.
+    const found = withFormFields(detected.found, layout.widgets, { side, kind, items: layout.items, pages: layout.pages });
     let who = [...new Set(found.filter((f) => f.type === 'signature' || f.type === 'initials' || f.type === 'date_signed').map((f) => f.who).filter((w): w is Who => !!w))];
     if (!who.length) who = ['seller', 'buyer'];
     who.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-    const roles: PdfRole[] = who.map((w) => ({ role: w, label: LABEL[w], party: partyOf(w, side ?? sideOf(name, kind)), optional: w === 'seller2', recipient_type: 'signer' }));
+    const roles: PdfRole[] = who.map((w) => ({ role: w, label: partyLabel(w, layout.items), party: partyOf(w, side ?? sideOf(name, kind)), optional: w === 'seller2', recipient_type: 'signer' }));
 
     const up = await uploadDocSource(workspaceId, file, 'templates');
     if (!up.ok) return { file: file.name, ok: false, message: up.message };

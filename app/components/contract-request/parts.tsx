@@ -5,6 +5,7 @@
 import React, { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useFocusTrap } from '@/app/components/record/useModal';
+import { ArrowLeftRight, Check, Clock, FileText, Headphones, Mic, Signature, X } from '@/lib/icons';
 
 export const C = {
   ink: 'var(--ink, #18181b)', ink2: 'var(--ink-3, #3f3f46)', muted: 'var(--meta, #71717a)', faint: 'var(--subtle, #a1a1aa)', line: 'var(--divider, #e4e4e7)', hair: 'var(--divider-2, #f0f0f1)',
@@ -59,19 +60,10 @@ export function Field({ label, hint, children, wide }: { label: string; hint?: R
   );
 }
 
-/** Lucide geometry, currentColor, 2px stroke. */
-export function Glyph({ name, size = 16 }: { name: 'file-signature' | 'x' | 'headphones' | 'mic' | 'transfer' | 'check' | 'clock' | 'file'; size?: number }) {
-  const p = {
-    'file-signature': <><path d="M20 19.5v.5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8.5L18 5.5" /><path d="M8 18h1" /><path d="M18.42 9.61a2.1 2.1 0 1 1 2.97 2.97L16.95 17 13 18l.99-3.95 4.43-4.44Z" /></>,
-    x: <><path d="M18 6 6 18" /><path d="m6 6 12 12" /></>,
-    headphones: <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3" />,
-    mic: <><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" /><path d="M19 10v2a7 7 0 0 1-14 0v-2" /><path d="M12 19v3" /></>,
-    transfer: <><path d="m16 3 4 4-4 4" /><path d="M20 7H4" /><path d="m8 21-4-4 4-4" /><path d="M4 17h16" /></>,
-    check: <path d="M20 6 9 17l-5-5" />,
-    clock: <><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></>,
-    file: <><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /></>,
-  }[name];
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>{p}</svg>;
+const GLYPHS = { 'file-signature': Signature, x: X, headphones: Headphones, mic: Mic, transfer: ArrowLeftRight, check: Check, clock: Clock, file: FileText };
+export function Glyph({ name, size = 16 }: { name: keyof typeof GLYPHS; size?: number }) {
+  const G = GLYPHS[name];
+  return <G size={size} aria-hidden="true" />;
 }
 
 /**

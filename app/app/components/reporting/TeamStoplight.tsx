@@ -8,7 +8,7 @@
 // team so the screen is never blank.
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ExternalLink } from 'lucide-react';
+import { ChevronDown, ExternalLink } from '@/lib/icons';
 import { supabase } from '@/lib/supabase';
 import { localIsoDay } from '@/lib/deal-close';
 import {

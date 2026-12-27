@@ -1,12 +1,10 @@
 /**
  * Public records through Claude, for every county we have no adapter for.
  *
- * Genius reads deeds and parcel owners three ways, cheapest first:
+ * Deeds and parcel owners are read two ways, cheapest first:
  *   1. an API we hold (ATTOM, RealEstateAPI, a publicsearch.us portal)
  *   2. this file: Claude with the server-side web_search and web_fetch tools
  *      finds the county's own register of deeds or assessor site and reads it
- *   3. buyr/scraper (Playwright on Railway) for the portals that only answer
- *      a real browser
  *
  * Three jobs, each one Messages call that may pause and resume:
  *   deedsByAgent   every deed a set of grantors signed in one county

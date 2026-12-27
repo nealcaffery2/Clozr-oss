@@ -16,6 +16,15 @@
 export const OPT_OUT_SUFFIX = 'Reply STOP to opt out.';
 
 /**
+ * Off since 2026-12-16 (Sam): no text gets the line added, by any sender.
+ * On a name check it read "Hey, this is Steven right? Reply STOP to opt out."
+ * and drew 61 STOPs to 36 yeses. The carriers still honour a STOP reply. The
+ * 10DLC samples on file do carry the line, so if a carrier flags the
+ * mismatch, true puts it back everywhere.
+ */
+export const APPEND_OPT_OUT: boolean = false;
+
+/**
  * True when the body already tells the reader how to stop, so we do not say it
  * twice. Matches STOP as a word, so "stopped by the property" does not count.
  */
@@ -30,7 +39,7 @@ export function hasOptOut(body: string): boolean {
  */
 export function withOptOut(body: string): string {
   const trimmed = body.trim();
-  if (!trimmed || hasOptOut(trimmed)) return trimmed;
+  if (!APPEND_OPT_OUT || !trimmed || hasOptOut(trimmed)) return trimmed;
   return `${trimmed} ${OPT_OUT_SUFFIX}`;
 }
 

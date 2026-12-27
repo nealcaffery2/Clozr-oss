@@ -7,7 +7,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, Mic, MicOff, Phone, PhoneOff, Search, X } from 'lucide-react';
+import { ChevronDown, Mic, MicOff, Phone, PhoneOff, Search, X } from '@/lib/icons';
 import { searchRecords, type Api, type RecordHit, type TestVersion } from '@/lib/voice-agent-client';
 import { DEMO_RECORDS } from '@/lib/voice-agent-demo';
 import { asComprProspect, formatDuration, levelPercent, orderVariables } from '@/lib/voice-agent';

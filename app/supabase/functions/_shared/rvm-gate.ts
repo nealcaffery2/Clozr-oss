@@ -2,7 +2,7 @@
 // Lives here rather than in rvm-tick/index.ts because that file starts a
 // server on import, so a test could not reach it.
 
-import { blockReason, type BlockReason } from '../../../lib/blacklist.ts';
+import { blockReason, isBlacklisted, type BlockReason } from '../../../lib/blacklist.ts';
 
 export type RvmPersonRow = {
   phone?: string | null; tags?: string[] | null;
@@ -25,8 +25,10 @@ export type RvmPerson =
 /**
  * The seller's or buyer's row for this drop, read at send time (a blacklist
  * added after the drop was queued must still stop it), plus the verdict.
- * `blocked` is the blacklist or a DNC tag; `dnc` also folds in a buyer who
- * asked not to be called.
+ * `blocked` is the blacklist. An imported do-not-call tag does not block a
+ * seller drop. A buyer keeps the old tag block, and `dnc` is also a buyer who
+ * asked not to be called (`wants_calls` false). A STOP reply is checked
+ * separately against contact_opt_outs.
  */
 export async function loadRvmPerson(admin: RvmGateDb, drop: { seller_id: number | null; buyer_id: number | null }): Promise<RvmPerson> {
   const res = drop.seller_id
@@ -34,6 +36,6 @@ export async function loadRvmPerson(admin: RvmGateDb, drop: { seller_id: number 
     : await admin.from('buyers').select('phone, tags, blacklisted_at, wants_calls, markets').eq('id', drop.buyer_id!).maybeSingle();
   if (res.error) return { ok: false, message: `could not check the blacklist: ${res.error.message}` };
   const row = res.data as RvmPersonRow | null;
-  const blocked = blockReason(row);
-  return { ok: true, row, blocked, dnc: blocked === 'do_not_call' || row?.wants_calls === false };
+  const blocked: BlockReason | null = drop.seller_id ? (isBlacklisted(row) ? 'blacklisted' : null) : blockReason(row);
+  return { ok: true, row, blocked, dnc: drop.seller_id ? false : blocked === 'do_not_call' || row?.wants_calls === false };
 }

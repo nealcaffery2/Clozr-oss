@@ -4,7 +4,7 @@
 // sellers.phone stays the number: what the record shows first, what a text
 // goes to, what dedupe and call-sync match on. seller_phones holds the rest in
 // the order to try them (position 2, 3, …). A buyer's are buyer_phones, which
-// lib/genius.ts writes; the dialer reads both the same way, through
+// lib/skip-trace.ts writes; the dialer reads both the same way, through
 // dialNumbers.
 //
 // The pure half (order, dedupe against the primary, the dial list, splicing a
@@ -17,7 +17,7 @@ import type { SellerPhoneRow } from './database.types';
 import { supabase } from './supabase';
 import { toE164 } from './talkr';
 
-/** The columns the dialer and the record need, from either table. A buyer's bad number is kind 'wrong' (genius.ts markPhone). */
+/** The columns the dialer and the record need, from either table. A buyer's bad number is kind 'wrong' (buyer_phones). */
 export type OtherPhone = {
   id: number; phone: string; position: number | null;
   kind?: string | null; is_dnc?: boolean | null; is_wrong?: boolean | null;
@@ -58,7 +58,7 @@ export function byPosition<T extends { id: number; position: number | null }>(ro
   return [...rows].sort((a, b) => (a.position ?? 32767) - (b.position ?? 32767) || a.id - b.id);
 }
 
-/** Never dialled: marked do not call, or wrong (a seller's is_wrong, a buyer's kind 'wrong'). */
+/** Never dialled: marked do not call, or wrong (is_wrong on either table, migration 475; kind 'wrong' from before it). */
 export const isBadNumber = (r: OtherPhone): boolean => !!r.is_dnc || !!r.is_wrong || (r.kind ?? '').toLowerCase() === 'wrong';
 
 /** What the record lists under the primary: in order, each number once, never the primary again. Bad ones stay, with their badge. */
@@ -214,7 +214,7 @@ export async function loadBuyerPhones(workspaceId: number, buyerIds: readonly nu
   const want = ids(buyerIds);
   if (!supabase || !want.length) return out;
   const sb = supabase;
-  const reads = await Promise.all(chunks(want).map((part) => sb.from('buyer_phones').select('id, buyer_id, phone, position, kind, is_dnc').eq('workspace_id', workspaceId).in('buyer_id', part)));
+  const reads = await Promise.all(chunks(want).map((part) => sb.from('buyer_phones').select('id, buyer_id, phone, position, kind, is_dnc, is_wrong').eq('workspace_id', workspaceId).in('buyer_id', part)));
   for (const { data, error } of reads) {
     if (error) { console.warn('buyer_phones', error.message); continue; }
     for (const r of data ?? []) out.set(r.buyer_id, [...(out.get(r.buyer_id) ?? []), r]);
@@ -320,6 +320,27 @@ export async function markPrimaryWrong(workspaceId: number, sellerId: number, pr
   const { error } = await supabase.from('seller_phones').upsert({
     workspace_id: workspaceId, seller_id: sellerId, phone, position, kind: 'mobile', source: 'wrong_primary', is_dnc: false, is_wrong: true,
   }, { onConflict: 'seller_id,phone' });
+  return error ? { ok: false, message: error.message } : { ok: true };
+}
+
+/**
+ * The record's toggle (migration 475 set_phone_wrong): mark one of a person's
+ * numbers bad, or good again. Works for the record's own phone too (it gets a
+ * flagged row, like markPrimaryWrong). Every sender, the dialer and the
+ * Flying Dutchman check (migration 476) read the same flag.
+ */
+export async function setPhoneWrong(kind: 'seller' | 'buyer', personId: number, phone: string, wrong: boolean): Promise<{ ok: boolean; message?: string }> {
+  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
+  const e164 = toE164(phone);
+  if (!e164) return { ok: false, message: 'Not a phone number.' };
+  const { error } = await supabase.rpc('set_phone_wrong', { p_kind: kind, p_person: personId, p_phone: e164, p_wrong: wrong });
+  return error ? { ok: false, message: error.message } : { ok: true };
+}
+
+/** The record's email toggle (migration 475 set_email_bad): suppressed as invalid and unsafe to send, or let back in. */
+export async function setEmailBad(kind: 'seller' | 'buyer', personId: number, email: string, bad: boolean): Promise<{ ok: boolean; message?: string }> {
+  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
+  const { error } = await supabase.rpc('set_email_bad', { p_kind: kind, p_person: personId, p_email: email.trim(), p_bad: bad });
   return error ? { ok: false, message: error.message } : { ok: true };
 }
 

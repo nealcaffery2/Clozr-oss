@@ -9,7 +9,7 @@
 // Pure: no React, no network. `now` and the zones come in from the caller so
 // the tests can pin them (tools/call-outcomes.test.ts).
 
-import { sellerStageGroup, type SellerStageGroup } from './stages';
+import { FLYING_DUTCHMAN, sellerStageGroup, type SellerStageGroup } from './stages';
 import { fieldsFor, renderMerge, type Recipient, type SendContext } from './sms';
 
 export type OutcomeKey = 'noanswer' | 'vm' | 'followup' | 'appt' | 'offer' | 'notint' | 'wrong' | 'dnc' | OfferOutcomeKey;
@@ -183,7 +183,9 @@ export function liveStage(key: OutcomeKey, from: string, chip?: string | null): 
       return r.stage;
     }
     case 'wrong':
-      return open ? (chip === 'refund' ? 'Refund - Wrong Info' : 'Dead - Wrong Info') : from;
+      // Migration 476: the last number gone wrong parks them at Flying Dutchman to find
+      // their corrected info, where 'Dead - Wrong Info' used to end them.
+      return open ? (chip === 'refund' ? 'Refund - Wrong Info' : FLYING_DUTCHMAN) : from;
     case 'dnc':
       return open ? 'Dead' : from;
     case 'accepted':
@@ -320,7 +322,7 @@ export function chipsFor(key: OutcomeKey, stage: string, vocab: Vocab, ai?: { fo
       const ids = ['nurture', 'notselling', 'listed', 'retail', ...(stageGroup(stage, vocab) === 'offer' ? ['declined'] : [])];
       return { chips: ids.map((id) => ({ id, label: NOT_INTERESTED[id]!.label })), def: 'nurture' };
     }
-    case 'wrong': return { chips: [{ id: 'dead', label: 'Wrong info' }, { id: 'refund', label: 'Refund (paid lead)' }], def: 'dead' };
+    case 'wrong': return { chips: [{ id: 'dead', label: 'Find new info' }, { id: 'refund', label: 'Refund (paid lead)' }], def: 'dead' };
     case 'declined': return { chips: w(['in3d', 'nextwk', 'in30d']), def: 'nextwk' };
     case 'nooffer': return { chips: [{ id: 'nq', label: 'Not qualified' }, { id: 'in3d', label: 'Follow up in 3 days' }, { id: 'nextwk', label: 'Follow up next week' }], def: 'nq' };
     default: return { chips: [], def: null };
@@ -402,6 +404,11 @@ export type PlanCtx = {
   reason?: string | null;
   /** Offer declined: the drip plan to enroll them in, if any. */
   enroll?: { id: string; name: string } | null;
+  /**
+   * Power-dialer rotation (migration 479). Absent in the demo, so sample
+   * plans stay as they were. `passes` is how many passes already counted.
+   */
+  rotation?: { passes: number; maxPasses?: number; lastPassAt?: string | null; gapHours?: number } | null;
 };
 
 export type OutcomePlan = {
@@ -445,6 +452,8 @@ export type OutcomePlan = {
   enroll: { id: string; name: string } | null;
   /** Offer accepted: the deal is opened and its sheet shown, to send the contract. */
   openDeal: boolean;
+  /** Wrong number on the last good number: off the list. Other wrong numbers stay. */
+  lastNumber: boolean;
   /** "This will…", sentence case. */
   lines: string[];
   /** The success toast's parts, lower case. */
@@ -452,6 +461,32 @@ export type OutcomePlan = {
 };
 
 const firstOf = (name: string) => name.trim().split(/\s+/)[0] || name;
+
+const FINAL_ROTATION = new Set(['followup', 'appt', 'offer', 'notint', 'dnc', 'accepted', 'declined', 'nooffer']);
+
+/**
+ * The line under "This will" for the 3-pass list. A final outcome leaves the
+ * list. A non-final one counts a pass when 20 hours have passed since the last,
+ * and the third pass moves them to Exhausted.
+ */
+export function rotationLine(
+  key: OutcomeKey,
+  rotation: PlanCtx['rotation'],
+  lastNumber: boolean,
+  now: Date,
+): string | null {
+  if (!rotation) return null;
+  const max = rotation.maxPasses && rotation.maxPasses > 0 ? rotation.maxPasses : 3;
+  const gapH = rotation.gapHours && rotation.gapHours > 0 ? rotation.gapHours : 20;
+  const final = key === 'wrong' ? lastNumber : FINAL_ROTATION.has(key);
+  if (final) return 'Off the call list.';
+  const last = rotation.lastPassAt ? Date.parse(rotation.lastPassAt) : NaN;
+  const gapOpen = !Number.isFinite(last) || now.getTime() - last >= gapH * 3_600_000;
+  const passes = Math.max(0, rotation.passes || 0);
+  const next = gapOpen ? passes + 1 : Math.max(passes, 1);
+  if (next >= max) return max === 3 ? '3rd pass. Moves to Exhausted and starts the drip.' : `Pass ${next} of ${max}. Moves to Exhausted and starts the drip.`;
+  return `Pass ${next} of ${max}. Stays on the list.`;
+}
 
 export function planOutcome(key: OutcomeKey, ctx: PlanCtx): OutcomePlan {
   const o = outcomeByKey(key);
@@ -579,6 +614,7 @@ export function planOutcome(key: OutcomeKey, ctx: PlanCtx): OutcomePlan {
       }
       task = complete ? { complete } : null;
       tags.push('Wrong number');
+      lines.push('Marks their main number wrong');
       lines.push('Tags the record Wrong number');
       toast.push('tagged Wrong number');
       break;
@@ -650,6 +686,8 @@ export function planOutcome(key: OutcomeKey, ctx: PlanCtx): OutcomePlan {
   const compr = key === 'offer' && ctx.vocab === 'live' && !ctx.hasMao;
   if (compr) lines.push(`COMPR starts the underwrite for ${street}`);
   if ((ctx.notes ?? '').trim()) lines.push('Your notes land on the timeline');
+  const rotation = rotationLine(key, ctx.rotation, !numberOnly && key === 'wrong', ctx.now);
+  if (rotation) lines.push(rotation);
 
   // Talkr's side, shown muted under the plan and never announced in a toast.
   let talkr: TalkrDisposition | null = null;
@@ -666,7 +704,10 @@ export function planOutcome(key: OutcomeKey, ctx: PlanCtx): OutcomePlan {
   return {
     key, outcome: o, personId: p.id, name: p.name, first, claim: ctx.claim,
     stageFrom: p.stage, stage, task, appointment, tags, text, talkr, talkrLine, followUpAt, compr,
-    dropFromQueue: key === 'dnc', wrongNumberId: numberOnly && other ? other.id : null, wrongPrimary: primaryOnly,
+    dropFromQueue: key === 'dnc', wrongNumberId: numberOnly && other ? other.id : null,
+    lastNumber: key === 'wrong' && !numberOnly,
+    // Their own phone is marked wrong whenever the call was on it, so every sender skips it (migration 475).
+    wrongPrimary: key === 'wrong' && !other,
     chips, chip, chipKind: numberOnly ? null : o.chipKind, blocked,
     reasons, reason, enroll: key === 'declined' ? ctx.enroll ?? null : null, openDeal: key === 'accepted',
     lines, toastParts: toast,
@@ -695,4 +736,27 @@ export function repZoneNow(): string {
   } catch {
     return 'America/Chicago';
   }
+}
+
+// ---- the outcome nobody picks -------------------------------------------------
+
+/** What Talkr's post-call summary says happened (its `outcome`, talkr services/transcription.ts). */
+export type AiCallOutcome =
+  | 'no_conversation' | 'voicemail' | 'wrong_number' | 'do_not_call' | 'not_interested' | 'follow_up' | 'appointment' | 'offer';
+
+const AI_OUTCOME_KEY: Record<AiCallOutcome, OutcomeKey> = {
+  no_conversation: 'noanswer', voicemail: 'vm', wrong_number: 'wrong', do_not_call: 'dnc',
+  not_interested: 'notint', follow_up: 'followup', appointment: 'appt', offer: 'offer',
+};
+
+/**
+ * The outcome a finished call is logged with, with no rep picking it
+ * (2026-11-24): nobody came on the line (it never connected, rang out, or
+ * ended on a greeting with nothing heard) is No answer; otherwise the
+ * summary's verdict; a conversation with no verdict is Talked, follow up.
+ */
+export function autoOutcome(sig: { neverLive: boolean; noAnswer: boolean; ai?: string | null }): OutcomeKey {
+  if (sig.neverLive || sig.noAnswer) return 'noanswer';
+  const k = sig.ai ? AI_OUTCOME_KEY[sig.ai as AiCallOutcome] : undefined;
+  return k ?? 'followup';
 }

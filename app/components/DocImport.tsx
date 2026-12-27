@@ -4,20 +4,17 @@
 //          its own words; a short sheet confirms the name and the people;
 //          then it is stored as a PDF template (lib/pdf-docs) and the field
 //          editor opens with every field already mapped (lib/pdf-autodetect).
-//   Word   (.docx, or .txt/.md) becomes a text template in the Template
-//          Library: signature blocks, {{variables}} the record fills and
-//          [Fill.*] blanks asked for when sending (lib/doc-text-import).
+//   Word   (.docx, or .txt/.md) is turned into a PDF first (lib/docx-pdf)
+//          and then goes the PDF way: boxes on its pages, auto-mapped.
 'use client';
 
 import React, { useRef, useState } from 'react';
 import { CenteredDialog } from '@/components/ContractsHub';
 import { TemplateFieldsDialog } from '@/components/PdfFieldDialogs';
-import { KIND_LABELS, type ContractKind, guessKind, loadLibrary, saveLibraryTemplate, type DocTemplate } from '@/lib/contracts';
+import { KIND_LABELS, type ContractKind, guessKind, loadLibrary, type DocTemplate } from '@/lib/contracts';
 import { type PdfRole, type PdfTemplate, createPdfTemplate, uploadDocSource } from '@/lib/pdf-docs';
 import { type Imported, folderMaker, importPdf } from '@/lib/template-import';
-import { detectFields, partyOf, sideOf, type Who } from '@/lib/pdf-autodetect';
-import { autoMapText, type TextTemplate } from '@/lib/doc-text-import';
-import { VAR_HELP } from '@/supabase/functions/_shared/doc-vars';
+import { detectFields, partyLabel, partyOf, sideOf, withFormFields, type Who } from '@/lib/pdf-autodetect';
 import { RecipientPicker } from '@/components/RecipientPicker';
 
 const INK = 'var(--ink, #18181b)';
@@ -32,25 +29,25 @@ const btn = (primary = false, disabled = false): React.CSSProperties => ({
 });
 
 const PARTIES: [string, string][] = [['seller', 'Seller on the record'], ['seller2', 'Second seller'], ['buyer', 'Buyer on the record'], ['company', 'Your company signer'], ['other', 'Someone else (typed in)']];
-const WHO_LABEL: Record<Who, string> = { seller: 'Seller', seller2: 'Seller 2', buyer: 'Buyer', assignor: 'Assignor', assignee: 'Assignee', company: 'Company' };
-const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'company'];
+const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'other', 'company'];
 type Role = { role: string; label: string; party: string; filler: boolean };
 
 type Stage =
   | { t: 'idle' }
   | { t: 'reading'; name: string }
-  | { t: 'pdf'; file: File; name: string; kind: ContractKind; roles: Role[]; blanks: number }
-  | { t: 'word'; tpl: TextTemplate; name: string; kind: ContractKind };
+  | { t: 'pdf'; file: File; name: string; kind: ContractKind; roles: Role[]; blanks: number };
 
 const baseName = (f: string) => f.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/\s+\d{1,2}$/, '').replace(/\s+/g, ' ').trim();
 
-export function DocImport({ workspaceId, onToast, onSaved, compact }: {
+export function DocImport({ workspaceId, onToast, onSaved, compact, onSendOnce }: {
   workspaceId: number;
   onToast: (m: string) => void;
   /** After a template is saved (a PDF one once its fields are saved too). */
   onSaved?: (t: DocTemplate) => void;
   /** A one-line button instead of the full drop zone. */
   compact?: boolean;
+  /** Offer to send the dropped document one time instead of saving a template; gets it as a PDF. */
+  onSendOnce?: (pdf: File) => void;
 }) {
   const [stage, setStage] = useState<Stage>({ t: 'idle' });
   const [over, setOver] = useState(false);
@@ -60,45 +57,37 @@ export function DocImport({ workspaceId, onToast, onSaved, compact }: {
   const [batch, setBatch] = useState<{ rows: Imported[]; done: boolean; skipped: number } | null>(null);
   const input = useRef<HTMLInputElement | null>(null);
 
-  async function take(file: File) {
+  async function take(dropped: File) {
     setErr(null);
-    const ext = (file.name.split('.').pop() ?? '').toLowerCase();
-    const name = baseName(file.name);
+    const ext = (dropped.name.split('.').pop() ?? '').toLowerCase();
+    const name = baseName(dropped.name);
     const kind = guessKind(name);
-    if (file.size > 25 * 1024 * 1024) return onToast('That file is over 25 MB.');
+    if (dropped.size > 25 * 1024 * 1024) return onToast('That file is over 25 MB.');
     setStage({ t: 'reading', name });
     try {
-      if (ext === 'pdf' || file.type === 'application/pdf') {
-        // Read it here first: who is on it decides the recipients the sheet suggests.
-        // From its bytes, not a blob: URL, which the CSP does not let pdf.js fetch (lib/pdfjs).
-        const [{ openPdf }, { readLayout }] = await Promise.all([import('@/lib/pdfjs'), import('@/lib/pdf-shapes')]);
-        const doc = await openPdf(new Uint8Array(await file.arrayBuffer()));
-        const layout = await readLayout(doc);
-        void doc.destroy();
-        const { found, side } = detectFields(layout.items, layout.pages, layout.shapes, { name, kind, outlined: layout.outlined });
-        const blanks = found.length;
-        const who = [...new Set(found.filter((f) => f.type === 'signature' || f.type === 'initials' || f.type === 'date_signed').map((f) => f.who).filter((w): w is Who => !!w))];
-        who.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
-        let roles: Role[] = who.map((w) => ({ role: w, label: WHO_LABEL[w], party: partyOf(w, side), filler: false }));
-        if (!roles.length) {
-          const side = sideOf(name, kind);
-          roles = (['seller', 'buyer'] as Who[]).map((w) => ({ role: w, label: WHO_LABEL[w], party: partyOf(w, side), filler: false }));
-        }
-        setStage({ t: 'pdf', file, name, kind, roles, blanks });
-        return;
-      }
-      if (ext === 'docx' || ext === 'txt' || ext === 'md') {
-        let text: string;
-        if (ext === 'docx') {
-          const mammoth = (await import('mammoth')).default;
-          text = (await mammoth.extractRawText({ arrayBuffer: await file.arrayBuffer() })).value;
-        } else text = await file.text();
-        if (!text.trim()) throw new Error('There is no text in that file.');
-        setStage({ t: 'word', tpl: autoMapText(text, { name, kind }), name, kind });
-        return;
-      }
       if (['doc', 'pages', 'rtf', 'odt'].includes(ext)) throw new Error(`Save it as a PDF or .docx first; a .${ext} file cannot be read in the browser.`);
-      throw new Error('Drop a PDF or a Word (.docx) file.');
+      const isPdf = ext === 'pdf' || dropped.type === 'application/pdf';
+      if (!isPdf && !['docx', 'txt', 'md'].includes(ext)) throw new Error('Drop a PDF or a Word (.docx) file.');
+      // A Word file becomes a PDF here, so it gets pages, drag-on boxes and auto-mapping like any PDF.
+      const file = isPdf ? dropped : await (await import('@/lib/docx-pdf')).docToPdf(dropped);
+      // Read it here first: who is on it decides the recipients the sheet suggests.
+      // From its bytes, not a blob: URL, which the CSP does not let pdf.js fetch (lib/pdfjs).
+      const [{ openPdf }, { readLayout }] = await Promise.all([import('@/lib/pdfjs'), import('@/lib/pdf-shapes')]);
+      const doc = await openPdf(new Uint8Array(await file.arrayBuffer()));
+      const layout = await readLayout(doc);
+      void doc.destroy();
+      const detected = detectFields(layout.items, layout.pages, layout.shapes, { name, kind, outlined: layout.outlined });
+      const side = detected.side;
+      const found = withFormFields(detected.found, layout.widgets, { side, kind, items: layout.items, pages: layout.pages });
+      const blanks = found.length;
+      const who = [...new Set(found.filter((f) => f.type === 'signature' || f.type === 'initials' || f.type === 'date_signed').map((f) => f.who).filter((w): w is Who => !!w))];
+      who.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+      let roles: Role[] = who.map((w) => ({ role: w, label: partyLabel(w, layout.items), party: partyOf(w, side), filler: false }));
+      if (!roles.length) {
+        const side = sideOf(name, kind);
+        roles = (['seller', 'buyer'] as Who[]).map((w) => ({ role: w, label: partyLabel(w), party: partyOf(w, side), filler: false }));
+      }
+      setStage({ t: 'pdf', file, name, kind, roles, blanks });
     } catch (e) {
       setStage({ t: 'idle' });
       const m = (e as Error).message || '';
@@ -108,9 +97,9 @@ export function DocImport({ workspaceId, onToast, onSaved, compact }: {
 
   /** Several files at once: each PDF becomes a template with its fields saved, no screen per file (lib/template-import). */
   async function takeMany(files: File[]) {
-    const pdfs = files.filter((f) => /\.pdf$/i.test(f.name) || f.type === 'application/pdf');
+    const pdfs = files.filter((f) => /\.(pdf|docx)$/i.test(f.name) || f.type === 'application/pdf');
     const skipped = files.length - pdfs.length;
-    if (!pdfs.length) return onToast('Drop PDFs to import several at once; a Word file goes in on its own.');
+    if (!pdfs.length) return onToast('Drop PDF or Word (.docx) files to import several at once.');
     const rows: Imported[] = pdfs.map((f) => ({ file: f.name, ok: false, message: 'Waiting…' }));
     setBatch({ rows: [...rows], done: false, skipped });
     const lib = await loadLibrary(workspaceId);
@@ -120,7 +109,11 @@ export function DocImport({ workspaceId, onToast, onSaved, compact }: {
     for (const [i, f] of pdfs.entries()) {
       rows[i] = { ...rows[i], message: 'Reading and mapping…' };
       setBatch({ rows: [...rows], done: false, skipped });
-      rows[i] = await importPdf(workspaceId, f, { folderFor, builtIns });
+      try {
+        // A Word file is made a PDF first (lib/docx-pdf), then mapped like one.
+        const pdf = /\.docx$/i.test(f.name) ? await (await import('@/lib/docx-pdf')).docToPdf(f) : f;
+        rows[i] = await importPdf(workspaceId, pdf, { folderFor, builtIns });
+      } catch (e) { rows[i] = { file: f.name, ok: false, message: (e as Error).message || 'Could not read it.' }; }
       setBatch({ rows: [...rows], done: false, skipped });
     }
     setBatch({ rows: [...rows], done: true, skipped });
@@ -156,16 +149,6 @@ export function DocImport({ workspaceId, onToast, onSaved, compact }: {
     setPlacing(t.data);
   }
 
-  async function createWord(s: Extract<Stage, { t: 'word' }>, body: string, signers: TextTemplate['signers']) {
-    setBusy(true); setErr(null);
-    const r = await saveLibraryTemplate(workspaceId, { template_id: null, name: s.name.trim() || 'Imported template', kind: s.kind, body_md: body, signers: signers as unknown as DocTemplate['signers'] });
-    setBusy(false);
-    if (!r.ok) return setErr(/row-level|not allowed|role/i.test(r.message) ? 'Only an owner or admin can add templates.' : r.message);
-    onToast(`${r.data.template.name} is in your templates`);
-    setStage({ t: 'idle' });
-    onSaved?.(r.data.template);
-  }
-
   const dropProps = {
     onDragOver: (e: React.DragEvent) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true); } },
     onDragLeave: () => setOver(false),
@@ -188,21 +171,18 @@ export function DocImport({ workspaceId, onToast, onSaved, compact }: {
             border: `1.5px dashed ${over ? GREEN : '#c4c4c8'}`, background: over ? 'var(--tint-green, #ecfdf5)' : 'var(--surface, #fff)', transition: 'background .15s, border-color .15s' }}>
           <span aria-hidden style={{ width: '42px', height: '42px', borderRadius: '10px', background: 'var(--surface-2, #f4f4f5)', display: 'grid', placeItems: 'center', fontSize: '18px', flex: 'none' }}>⇪</span>
           <span style={{ flex: 1, minWidth: 0 }}>
-            <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 650, color: INK }}>{batch && !batch.done ? `Importing ${batch.rows.filter((r) => r.message !== 'Waiting…').length} of ${batch.rows.length}…` : stage.t === 'reading' ? `Reading ${stage.name}…` : 'Drop your documents to make them templates'}</span>
-            <span style={{ display: 'block', fontSize: '12px', color: MUTED, marginTop: '2px', lineHeight: 1.45 }}>PDF or Word, one or a whole stack. Your own pages, logo and design stay exactly as they are; signatures, initials and dates are placed for each signer and addresses, prices and dates fill from the record.</span>
+            <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 650, color: INK }}>{batch && !batch.done ? `Importing ${batch.rows.filter((r) => r.message !== 'Waiting…').length} of ${batch.rows.length}…` : stage.t === 'reading' ? `Reading ${stage.name}…` : 'Drop a document to send it or make it a template'}</span>
+            <span style={{ display: 'block', fontSize: '12px', color: MUTED, marginTop: '2px', lineHeight: 1.45 }}>PDF or Word, one or a whole stack. Your pages stay exactly as they are, PDF or Word: fonts, logo, tables. Signatures, initials and dates are placed for each signer and addresses, prices and dates fill from the record.</span>
           </span>
           <span style={{ ...btn(true), display: 'inline-flex', alignItems: 'center', flex: 'none' }}>Choose files</span>
         </div>
       )}
 
       {stage.t === 'pdf' ? (
-        <CenteredDialog title="New template from a PDF" onClose={() => { setStage({ t: 'idle' }); setErr(null); }} width={680} z={140}>
-          <PdfSheet s={stage} workspaceId={workspaceId} busy={busy} err={err} onChange={setStage} onCreate={() => void createPdf(stage)} onCancel={() => { setStage({ t: 'idle' }); setErr(null); }} />
-        </CenteredDialog>
-      ) : null}
-      {stage.t === 'word' ? (
-        <CenteredDialog title="New template from a Word document" onClose={() => { setStage({ t: 'idle' }); setErr(null); }} width={920} z={140}>
-          <WordSheet s={stage} busy={busy} err={err} onChange={setStage} onSave={(b, sg) => void createWord(stage, b, sg)} onCancel={() => { setStage({ t: 'idle' }); setErr(null); }} />
+        <CenteredDialog title="Your document" onClose={() => { setStage({ t: 'idle' }); setErr(null); }} width={680} z={140}>
+          <PdfSheet s={stage} workspaceId={workspaceId} busy={busy} err={err} onChange={setStage} onCreate={() => void createPdf(stage)}
+            onSendOnce={onSendOnce ? () => { const f = new File([stage.file], `${stage.name.trim() || baseName(stage.file.name)}.pdf`, { type: 'application/pdf' }); setStage({ t: 'idle' }); setErr(null); onSendOnce(f); } : undefined}
+            onCancel={() => { setStage({ t: 'idle' }); setErr(null); }} />
         </CenteredDialog>
       ) : null}
       {batch ? (
@@ -238,7 +218,7 @@ function BatchView({ batch, onClose }: { batch: { rows: Imported[]; done: boolea
           );
         })}
       </div>
-      {batch.skipped ? <div style={{ fontSize: '12px', color: 'var(--tx-amber, #b45309)' }}>{batch.skipped} file{batch.skipped === 1 ? ' was' : 's were'} not a PDF and {batch.skipped === 1 ? 'was' : 'were'} skipped; drop a Word file on its own.</div> : null}
+      {batch.skipped ? <div style={{ fontSize: '12px', color: 'var(--tx-amber, #b45309)' }}>{batch.skipped} file{batch.skipped === 1 ? ' was' : 's were'} not a PDF or Word file and {batch.skipped === 1 ? 'was' : 'were'} skipped.</div> : null}
       {batch.done ? (
         <>
           <div style={{ fontSize: '12.5px', color: 'var(--muted, #52525b)', lineHeight: 1.5 }}>
@@ -252,15 +232,15 @@ function BatchView({ batch, onClose }: { batch: { rows: Imported[]; done: boolea
   );
 }
 
-function PdfSheet({ s, workspaceId, busy, err, onChange, onCreate, onCancel }: {
+function PdfSheet({ s, workspaceId, busy, err, onChange, onCreate, onCancel, onSendOnce }: {
   s: Extract<Stage, { t: 'pdf' }>; workspaceId: number; busy: boolean; err: string | null;
-  onChange: (s: Stage) => void; onCreate: () => void; onCancel: () => void;
+  onChange: (s: Stage) => void; onCreate: () => void; onCancel: () => void; onSendOnce?: () => void;
 }) {
   const setRole = (i: number, patch: Partial<Role>) => onChange({ ...s, roles: s.roles.map((r, j) => (j === i ? { ...r, ...patch } : r)) });
   return (
     <div style={{ display: 'grid', gap: '12px' }}>
       <div style={{ fontSize: '12.5px', color: '#065f46', background: 'var(--tint-green, #ecfdf5)', border: '1px solid #a7f3d0', borderRadius: '9px', padding: '9px 11px' }}>
-        {s.blanks ? <><b>{s.blanks} blank{s.blanks === 1 ? '' : 's'} found</b> in {s.file.name}. Confirm who is on it; the next screen shows every field on the pages, already mapped.</>
+        {s.blanks ? <><b>{s.blanks} blank{s.blanks === 1 ? '' : 's'} found</b> in {s.file.name}. Save it as a template to reuse, or send it one time. Either way it opens on its own pages with every field already mapped.</>
           : <>No text blanks found in {s.file.name} (it may be a scan). You can still place fields by hand on the next screen.</>}
       </div>
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
@@ -292,67 +272,10 @@ function PdfSheet({ s, workspaceId, busy, err, onChange, onCreate, onCancel }: {
       {err ? <div role="alert" style={{ fontSize: '12.5px', color: 'var(--tx-red, #b91c1c)', background: 'var(--negative-soft, #fee2e2)', border: '1px solid var(--tint-red-2, #fecaca)', borderRadius: '9px', padding: '8px 10px' }}>{err}</div> : null}
       <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
         <button type="button" onClick={onCancel} style={btn()}>Cancel</button>
-        <button type="button" disabled={busy} onClick={onCreate} style={btn(true, busy)}>{busy ? 'Uploading…' : 'Create and map fields'}</button>
+        {onSendOnce ? <button type="button" disabled={busy} onClick={onSendOnce} style={btn(false, busy)} title="Send this document to someone now, without keeping it as a template">Send it one time</button> : null}
+        <button type="button" disabled={busy} onClick={onCreate} style={btn(true, busy)}>{busy ? 'Uploading…' : 'Save as a template'}</button>
       </div>
     </div>
   );
 }
 
-const varLabel = (k: string) => VAR_HELP.find(([v]) => v === k)?.[1] ?? k;
-
-function WordSheet({ s, busy, err, onChange, onSave, onCancel }: {
-  s: Extract<Stage, { t: 'word' }>; busy: boolean; err: string | null;
-  onChange: (s: Stage) => void; onSave: (body: string, signers: TextTemplate['signers']) => void; onCancel: () => void;
-}) {
-  const [body, setBody] = useState(s.tpl.body_md);
-  const [signers, setSigners] = useState(s.tpl.signers);
-  const roles = [...new Set(Array.from(body.matchAll(/\{\{\s*sign:([a-z0-9_]+)\s*\}\}/gi), (m) => m[1].toLowerCase()))];
-  const missing = signers.filter((x) => !x.optional && !roles.includes(x.role));
-  return (
-    <div style={{ display: 'grid', gap: '12px' }}>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
-        <label><span style={cap}>Name</span><input value={s.name} onChange={(e) => onChange({ ...s, name: e.target.value })} style={field} /></label>
-        <label><span style={cap}>Type</span>
-          <select value={s.kind} onChange={(e) => onChange({ ...s, kind: e.target.value as ContractKind })} style={field}>
-            {(Object.keys(KIND_LABELS) as ContractKind[]).map((k) => <option key={k} value={k}>{KIND_LABELS[k]}</option>)}
-          </select>
-        </label>
-      </div>
-      <div>
-        <span style={cap}>Signers</span>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-          {signers.map((x, i) => (
-            <span key={x.role} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '4px 8px', border: `1px solid ${LINE}`, borderRadius: '8px', fontSize: '12.5px' }}>
-              <input value={x.label} onChange={(e) => setSigners(signers.map((y, j) => (j === i ? { ...y, label: e.target.value } : y)))} aria-label="Signer" style={{ border: 0, outline: 0, width: '80px', fontWeight: 600, fontFamily: 'inherit' }} />
-              <select value={x.party} onChange={(e) => setSigners(signers.map((y, j) => (j === i ? { ...y, party: e.target.value } : y)))} aria-label="Who this is" style={{ border: 0, fontSize: '12px', color: MUTED, background: 'transparent' }}>
-                {PARTIES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-              </select>
-            </span>
-          ))}
-        </div>
-      </div>
-      {s.tpl.mapped.length ? (
-        <div>
-          <span style={cap}>Mapped · {s.tpl.mapped.length}</span>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {s.tpl.mapped.map((m, i) => {
-              const fill = m.to.startsWith('Fill.');
-              return <span key={i} style={{ fontSize: '12px', padding: '3px 8px', borderRadius: '999px', background: fill ? 'var(--surface-2, #f4f4f5)' : 'var(--tint-green, #ecfdf5)', color: fill ? 'var(--muted, #52525b)' : '#065f46' }}>{m.label} → {fill ? 'typed when sending' : varLabel(m.to)}</span>;
-            })}
-          </div>
-        </div>
-      ) : null}
-      <label>
-        <span style={cap}>Template text · {'{{variables}}'} fill from the record, [Fill.*] are asked for when sending, {'{{sign:role}}'} places a signature block</span>
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} spellCheck={false} style={{ ...field, height: '300px', padding: '10px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12px', lineHeight: 1.5, resize: 'vertical' }} />
-      </label>
-      {missing.length ? <div style={{ fontSize: '12px', color: 'var(--tx-amber, #b45309)' }}>{missing.map((x) => x.label).join(', ')} {missing.length === 1 ? 'has' : 'have'} no {'{{sign:…}}'} block in the text.</div> : null}
-      {err ? <div role="alert" style={{ fontSize: '12.5px', color: 'var(--tx-red, #b91c1c)', background: 'var(--negative-soft, #fee2e2)', border: '1px solid var(--tint-red-2, #fecaca)', borderRadius: '9px', padding: '8px 10px' }}>{err}</div> : null}
-      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-        <span style={{ flex: 1, fontSize: '12px', color: MUTED }}>When the layout matters, upload the PDF instead: it keeps every page exactly as it is.</span>
-        <button type="button" onClick={onCancel} style={btn()}>Cancel</button>
-        <button type="button" disabled={busy || !!missing.length || !s.name.trim()} onClick={() => onSave(body, signers)} style={btn(true, busy || !!missing.length || !s.name.trim())}>{busy ? 'Saving…' : 'Save template'}</button>
-      </div>
-    </div>
-  );
-}

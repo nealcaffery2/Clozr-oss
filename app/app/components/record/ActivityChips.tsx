@@ -3,14 +3,14 @@
 // The classic record's chip row over the activity stream (All, Calls, Texts,
 // Email, Notes), with the timeline's User filter on the right. The chips are
 // the view's `personTab`, so they switch instantly and a hand-off that names
-// a tab still lands. The deal page (Settings › Try new design) draws the
+// a tab still lands. The deal page draws the
 // record's tab row instead (RecordTabs in ActivityStream.tsx).
 
 import React from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { keepInView } from '@/components/ds/keepInView';
 import { Chevron, CZ, MenuCheck } from '@/components/ds/chrome';
-import { ArrowDownUp, List, Mail, MessageSquare, Phone, StickyNote } from 'lucide-react';
+import { ArrowDownUp, List, Mail, MessageSquare, Phone, StickyNote } from '@/lib/icons';
 import type { StreamOrder } from './ActivityStream';
 
 const CHIP_ICON: Record<string, React.ReactNode> = {

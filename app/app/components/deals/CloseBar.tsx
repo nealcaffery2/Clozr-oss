@@ -7,6 +7,7 @@
 
 import React from 'react';
 import type { CloseBadge, CloseTone } from '@/lib/close-date';
+import { Calendar } from '@/lib/icons';
 
 // Text on each fill is at least 4.5:1: white on #18181b 17:1, on #b45309 5:1,
 // on #b91c1c 6.5:1; #8a3f0a on #fff6df 7:1; #0b6045 on #eaf8f1 6.9:1.
@@ -21,10 +22,7 @@ const TONE: Record<CloseTone, { bg: string; fg: string; border?: string }> = {
 
 function CalendarIcon() {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none' }}>
-      <rect x="3" y="4.5" width="18" height="16.5" rx="2.5" />
-      <path d="M3 9.5h18M8 2.5v4M16 2.5v4" />
-    </svg>
+    <Calendar aria-hidden size={14} style={{ flex: 'none' }} />
   );
 }
 

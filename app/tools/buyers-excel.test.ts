@@ -22,7 +22,7 @@ const plan = buildPlan({ podio: [
   { 'Buyer Status': 'A-List Buyer', 'Buyer Name': 'Darnell', 'Buyer Phone Number - Work': '(314) 555-0170', 'Buyer Email - Home': "O'Neil@Example.com", 'Buyer Notes': 'Pays fast',
     'Buying Locations 1 - City': 'Houston', 'Buying Locations 1 - State': 'Texas', 'Buyer Bought Address': '1 Main St, Houston, TX' },
   { ...base, 'Buyer Name': 'Selene Ruiz', 'Buyer Phone Number - Home': '3145550170' },
-  { 'Buyer Name': 'Drew Collins', 'Company Name': 'Amherst', 'Buyer Phone Number - Home': '2105550100' },
+  { 'Buyer Name': 'Jordan Lee', 'Company Name': 'Amherst', 'Buyer Phone Number - Home': '2105550100' },
   { 'Buyer Name': 'Dana Cole', 'Company Name': 'Amherst', 'Buyer Phone Number - Home': '2105550199' },
   { 'Buyer Name': 'NULL' },
 ] });
@@ -75,9 +75,9 @@ const ex = (o: Partial<ExistingBuyer>): ExistingBuyer => ({ id: 1, name: 'X', co
 const now = '2026-01-01T00:00:00.000Z';
 check('apply: earlier-run row wins over a phone match', findTarget([ex({ id: 5, phone_key: m.phone }), ex({ id: 9, source: 'podio', source_id: m.source_ids[1] })], m)?.row.id === 9);
 check('apply: never fills another imported buyer (shared phone, different person)', findTarget([ex({ id: 5, phone_key: m.phone, source: 'podio', source_id: 'buyers-list:someoneelse' })], m) === null);
-const drew = ex({ id: 6, name: 'Drew Collins', company: 'Amherst', notes: 'keep me' });
-const fill = patchFor(drew, { ...m, name: 'Drew Collins', company: 'Amherst' }, false, now);
-check('apply: existing buyer only filled, notes kept, do-not-call applied, source untouched', findTarget([drew], { ...m, phone: null, email: null, name: 'Drew Collins', company: 'Amherst' })?.ours === false
+const drew = ex({ id: 6, name: 'Jordan Lee', company: 'Amherst', notes: 'keep me' });
+const fill = patchFor(drew, { ...m, name: 'Jordan Lee', company: 'Amherst' }, false, now);
+check('apply: existing buyer only filled, notes kept, do-not-call applied, source untouched', findTarget([drew], { ...m, phone: null, email: null, name: 'Jordan Lee', company: 'Amherst' })?.ours === false
   && fill.notes === undefined && fill.phone === m.phone && fill.wants_calls === false && fill.source === undefined && (fill.tags as string[]).includes('dispogenius'), fill);
 const again = ex({ ...insertRow(m, 11, null, now), id: 7 } as never);
 check('apply: re-run of an unchanged buyer patches nothing', Object.keys(patchFor(again, m, true, now)).length === 0, patchFor(again, m, true, now));

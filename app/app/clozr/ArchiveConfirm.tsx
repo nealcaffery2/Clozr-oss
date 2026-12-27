@@ -45,8 +45,13 @@ export function ArchiveConfirm({ ask, onAnswer }: { ask: ArchiveAsk; onAnswer: (
     seller: n === 1 ? 'person' : 'people', buyer: n === 1 ? 'buyer' : 'buyers',
     deal: n === 1 ? 'deal' : 'deals', vendor: n === 1 ? 'vendor' : 'vendors',
   }[ask.kind];
-  const who = n === 1 ? ask.names[0] : `${n.toLocaleString('en-US')} ${noun}`;
-  const shown = ask.names.slice(0, 4).join(', ') + (n > 4 ? ` and ${(n - 4).toLocaleString('en-US')} more` : '');
+  // Submissions ticked beside people on the People list go with them.
+  const subs = ask.subs ?? [];
+  const m = subs.length;
+  const names = [...ask.names, ...subs.map((x) => x.addr)];
+  const all = n + m;
+  const who = (n === 1 ? ask.names[0] : `${n.toLocaleString('en-US')} ${noun}`) + (m ? ` and ${m.toLocaleString('en-US')} submission${m === 1 ? '' : 's'}` : '');
+  const shown = names.slice(0, 4).join(', ') + (all > 4 ? ` and ${(all - 4).toLocaleString('en-US')} more` : '');
   const d = ask.deals.length;
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="archive-ask-title" data-testid="archive-confirm"
@@ -56,10 +61,10 @@ export function ArchiveConfirm({ ask, onAnswer }: { ask: ArchiveAsk; onAnswer: (
         style={{ width: '100%', maxWidth: '400px', background: 'var(--surface, #fff)', borderRadius: '14px', padding: '18px', boxShadow: '0 28px 60px -24px rgba(18,22,45,.4)' }}>
         <div id="archive-ask-title" style={{ fontSize: '15px', fontWeight: 650, color: 'var(--ink, #18181b)' }}>Archive {who}?</div>
         <div style={{ fontSize: '12.5px', color: 'var(--muted, #52525b)', marginTop: '6px', lineHeight: 1.5 }}>
-          {n > 1 ? <>{shown}. </> : null}
+          {all > 1 ? <>{shown}. </> : null}
           {ask.kind === 'deal'
             ? 'It leaves the Deals board, the deal list and Dispo everywhere, including its dispo campaign lists. Nothing is deleted: Deals → Archived brings it back.'
-            : 'They leave every list, but nothing is deleted.'}
+            : `They leave every list${m ? ' (the submissions leave the Deals board and Dispo too)' : ''}, but nothing is deleted.`}
         </div>
         {ask.kind === 'deal' && ask.seller ? (
           <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', marginTop: '10px', fontSize: '12.5px', color: 'var(--ink-2, #27272a)', cursor: 'pointer' }}>

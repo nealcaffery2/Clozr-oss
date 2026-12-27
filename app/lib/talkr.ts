@@ -71,7 +71,25 @@ async function parseError(res: Response): Promise<TalkrError> {
   return new TalkrError(res.status, code, message, body);
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** How long a request may take before it fails. Without one, a stalled connection left a dial on "connecting" for good. */
+export const TALKR_TIMEOUT_MS = 8_000;
+/** Uploads, carrier orders and the AI's reading of a call take longer by nature. */
+const TALKR_SLOW_TIMEOUT_MS = 60_000;
+
+/** The caller's own signal (if any) and the timeout, whichever fires first. */
+function timeoutSignal(own: AbortSignal | null | undefined, ms: number): AbortSignal | undefined {
+  if (typeof AbortSignal === 'undefined' || typeof AbortSignal.timeout !== 'function') return own ?? undefined;
+  const timeout = AbortSignal.timeout(ms);
+  if (!own) return timeout;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([own, timeout]) : own;
+}
+
+const timedOut = (err: unknown) => (err as { name?: string } | null)?.name === 'TimeoutError';
+const tooSlow = () => new TalkrError(0, 'timeout', 'Talkr took too long to answer. Try again.');
+
+// The event stream is an EventSource (keepEventStream), not this helper, so
+// the timeout never cuts a long-lived stream.
+async function request<T>(path: string, init: RequestInit = {}, timeoutMs = TALKR_TIMEOUT_MS): Promise<T> {
   // A read-only preview (lib/read-only.ts) sends no changes to Talkr either.
   if (isReadOnly() && isTalkrWrite(path, init.method)) throw await parseError(readOnlyResponse(path, 'read_only'));
   const token = await talkrToken();
@@ -79,18 +97,26 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   try {
     res = await fetch(`${talkrUrl()}${path}`, {
       ...init,
+      signal: timeoutSignal(init.signal, timeoutMs),
       headers: {
         ...(init.body ? { 'content-type': 'application/json' } : {}),
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...(init.headers as Record<string, string> | undefined),
       },
     });
-  } catch {
+  } catch (err) {
+    if (timedOut(err)) throw tooSlow();
     throw new TalkrError(0, 'unreachable', `Can't reach Talkr at ${talkrUrl()}.`);
   }
   if (!res.ok) throw await parseError(res);
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  try {
+    return (await res.json()) as T;
+  } catch (err) {
+    // The headers came but the body stalled.
+    if (timedOut(err)) throw tooSlow();
+    throw err;
+  }
 }
 
 // ---- shapes -----------------------------------------------------------------
@@ -302,6 +328,7 @@ export type TranscriptResponseDto = {
       asking_price?: string | null;
       objections?: string[];
       next_step?: string | null;
+      outcome?: string | null;
       sentiment?: string | null;
       rep_talk_ratio?: number | null;
     };
@@ -348,6 +375,10 @@ export type SummaryIntelDto = {
   condition: string | null;
   follow_up: string | null;
   suggested_task: string | null;
+  /** How the call went; the outcome it is logged with (lib/call-outcomes autoOutcome). Older Talkr builds leave it out. */
+  outcome?: string | null;
+  /** The agreed callback or walkthrough time, ISO, when a day was agreed. */
+  follow_up_at?: string | null;
 };
 
 // ---- the client -------------------------------------------------------------
@@ -373,7 +404,7 @@ export const talkr = {
   searchNumbers: (q: { area_code?: string; contains?: string; limit?: number }) =>
     request<{ numbers: AvailableNumberDto[] }>(`/v1/numbers/available${qs(q)}`),
   buyNumber: (input: { phone_e164: string; assigned_user_id?: string | null; label?: string | null }) =>
-    request<{ number: PhoneNumberDto }>('/v1/numbers', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ number: PhoneNumberDto }>('/v1/numbers', { method: 'POST', body: JSON.stringify(input) }, TALKR_SLOW_TIMEOUT_MS),
   updateNumber: (id: string, patch: { assigned_user_id?: string | null; label?: string | null; forward_to_e164?: string; route_callbacks_to_last_contact?: boolean }) =>
     request<{ number: PhoneNumberDto }>(`/v1/numbers/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   releaseNumber: (id: string) => request<void>(`/v1/numbers/${id}`, { method: 'DELETE' }),
@@ -381,7 +412,7 @@ export const talkr = {
   carrierNumbers: () => request<{ numbers: CarrierNumberDto[] }>('/v1/numbers/carrier'),
   /** Adopt a carrier-owned number (idempotent). */
   importNumber: (input: { phone_e164: string; assigned_user_id?: string | null; label?: string | null }) =>
-    request<{ number: PhoneNumberDto; already_imported: boolean }>('/v1/numbers/import', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ number: PhoneNumberDto; already_imported: boolean }>('/v1/numbers/import', { method: 'POST', body: JSON.stringify(input) }, TALKR_SLOW_TIMEOUT_MS),
   setCompanyLine: (id: string, on: boolean) =>
     request<{ number: PhoneNumberDto }>(`/v1/numbers/${id}`, { method: 'PATCH', body: JSON.stringify({ is_company_line: on }) }),
   routing: (id: string) => request<{ flow: CallFlowDto | null; legacy_ivr: unknown; is_company_line: boolean }>(`/v1/numbers/${id}/routing`),
@@ -411,7 +442,7 @@ export const talkr = {
     request<{ member: TalkrMemberDto }>(`/v1/team/members/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   /** Upload a file (greetings: MP3/WAV); the returned url is public and immutable. */
   uploadMedia: (input: { content_type: string; data_base64: string; filename?: string }) =>
-    request<{ id: string; url: string; content_type: string; byte_size: number }>('/v1/media', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ id: string; url: string; content_type: string; byte_size: number }>('/v1/media', { method: 'POST', body: JSON.stringify(input) }, TALKR_SLOW_TIMEOUT_MS),
 
   // voice
   /** A browser credential plus which carrier SDK to load and who opens the outbound leg (lib/softphone-engine.ts). */
@@ -421,12 +452,20 @@ export const talkr = {
     request<{ mode: 'client' | 'server'; provider_call_id: string | null }>(`/v1/calls/${callId}/browser-leg`, { method: 'POST', body: '{}' }),
   /** End a call the browser could not join, so the carrier leg does not sit open. */
   hangupCall: (id: string) => request<{ ok?: boolean }>(`/v1/calls/${id}/hangup`, { method: 'POST', body: '{}' }),
+  /** A session line is a machine: Talkr plays the recording to it and frees the rep's line. 409 for a call it did not dial for a session. */
+  vmDrop: (id: string, audioUrl?: string) =>
+    request<{ ok: boolean; moved: boolean; parked?: boolean }>(`/v1/calls/${id}/vm-drop`, { method: 'POST', body: JSON.stringify(audioUrl ? { audio_url: audioUrl } : {}) }),
   createCall: (input: { to_number?: string; contact_id?: string; lead_id?: string; from_phone_number_id?: string }) =>
     request<{ call: CallDto }>('/v1/calls', { method: 'POST', body: JSON.stringify(input) }),
   calls: () => request<{ calls: CallDto[] }>('/v1/calls'),
   call: (id: string) => request<{ call: CallDto; events?: { type: string; occurred_at: string }[] }>(`/v1/calls/${id}`),
   /** The inbound call ringing this browser from `from`; a Telnyx invite carries no call id. */
   ringingCall: (from: string) => request<{ call: CallDto }>(`/v1/calls/ringing?from=${encodeURIComponent(from)}`),
+  /** The transfer or supervisor leg ringing this rep's browser from one of our own numbers. */
+  offeredCall: () =>
+    request<{ call: CallDto; role: 'teammate' | 'supervisor'; monitor_mode: string | null; from_rep: string | null; customer_number: string }>(
+      '/v1/calls/offered',
+    ),
   dispositions: () => request<{ dispositions: DispositionDto[] }>('/v1/dispositions'),
   setDisposition: (id: string, input: { disposition: string; note?: string; follow_up_at?: string }) =>
     request<{ call: CallDto }>(`/v1/calls/${id}/disposition`, { method: 'POST', body: JSON.stringify(input) }),
@@ -453,7 +492,7 @@ export const talkr = {
     request<M extends 'live' ? LiveIntelDto : SummaryIntelDto>(`/v1/calls/${callId}/intel`, {
       method: 'POST',
       body: JSON.stringify(input),
-    }),
+    }, TALKR_SLOW_TIMEOUT_MS),
   transcript: (callId: string) => request<TranscriptResponseDto>(`/v1/calls/${callId}/transcript`),
 
   // messaging
@@ -471,7 +510,7 @@ export const talkr = {
   markRead: (conversationId: string) =>
     request<{ ok: boolean }>(`/v1/conversations/${conversationId}/read`, { method: 'POST', body: '{}' }),
   sendMessage: (input: { conversation_id?: string; to_number?: string; body: string; from_phone_number_id?: string; media_urls?: string[] }) =>
-    request<{ message: MessageDto; conversation_id: string }>('/v1/messages', { method: 'POST', body: JSON.stringify(input) }),
+    request<{ message: MessageDto; conversation_id: string }>('/v1/messages', { method: 'POST', body: JSON.stringify(input) }, TALKR_SLOW_TIMEOUT_MS), // a short timeout here invites a retry that texts twice
 };
 
 /** Realtime: Talkr's SSE fan-out. EventSource cannot set headers, so the token rides in the query. */

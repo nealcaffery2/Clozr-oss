@@ -1339,6 +1339,10 @@ export const api = {
       campaign: CampaignDto | null;
       latest_call: DialSessionCallDto | null;
       card: LeadCardDto | null;
+      /** The last batch, line by line: who won it and what answered. Absent on an older Talkr. */
+      lines?: { id: string; status: string; answered_by: string | null; abandoned: boolean; winner: boolean }[];
+      /** The rep's parked leg for that batch: `up` after a machine was let go means it is waiting again. */
+      agent_leg?: string | null;
     }>(`/v1/dial-sessions/${id}`),
   dialSessionAction: (id: string, action: 'pause' | 'resume' | 'end') =>
     request<{ session: DialSessionDto }>(`/v1/dial-sessions/${id}/${action}`, {
@@ -1347,6 +1351,17 @@ export const api = {
     }),
   dialSessionNext: (id: string) =>
     request<DialNextDto>(`/v1/dial-sessions/${id}/next`, { method: 'POST', body: JSON.stringify({}) }),
+  /**
+   * Ring this browser for a batch that is still ringing, and park the leg on
+   * Talkr's side until a seller answers (talkr docs/dialers.md, the parked rep
+   * leg). Sent once the softphone is listening for the invite. `agent_leg:
+   * false`: nothing was rung, and the seller's answer rings the browser.
+   */
+  // `hold`: this softphone keeps its parked leg when Talkr lets a machine go
+  // (lib/softphone.ts repark), so Talkr may leave the other lines ringing
+  // until its detector says a person answered.
+  ringAgentLeg: (id: string, batchId: string) =>
+    request<{ agent_leg: boolean }>(`/v1/dial-sessions/${id}/agent-leg`, { method: 'POST', body: JSON.stringify({ batch_id: batchId, hold: true }) }),
   // Sequences (docs/sequences.md) — DTOs at the end of this file.
   listSequences: () => request<{ sequences: SequenceDto[] }>('/v1/sequences'),
   getSequence: (id: string) =>
@@ -1590,6 +1605,7 @@ export interface ConversationDto {
     /** queued|sending|sent|delivered|undelivered|failed — a row marks the last two. */
     status: string;
   } | null;
+  last_inbound_at?: string;
   unread_count: number;
   created_at: string;
   // Who this is, in Contacts' vocabulary, so the inbox reads like the rest of

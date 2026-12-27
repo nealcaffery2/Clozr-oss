@@ -46,8 +46,7 @@ and in the third-party platforms' own configuration. The full design is in
   workspace and role come from the `workspace_members` table, never from the
   client. Accounts may enroll **TOTP two-factor** (Account → Two-factor
   authentication); when enrolled, a code is required at sign-in (`aal1 → aal2`
-  step-up) and the app refuses to open without it. Sign-up, sign-in, magic-link
-  and reset forms carry an **hCaptcha** token when the project enables it.
+  step-up) and the app refuses to open without it.
 - **Tenant isolation**: every table carries `workspace_id`; RLS partitions all
   rows by membership, with role-based policies (owner, admin, acquisitions,
   dispositions, TC) on buyers, offers, transactions, invites and members.
@@ -101,7 +100,7 @@ and in the third-party platforms' own configuration. The full design is in
   privilege from the anonymous role; admin-gated the key, secret, replay and
   token-rotation functions; added the append-only audit log, the shared rate
   limiter, generic error bodies, CORS allow-listing, prompt-injection fencing,
-  TOTP two-factor with sign-in step-up, optional hCaptcha, the CSP and
+  TOTP two-factor with sign-in step-up, the CSP and
   hardening headers, and the CI security gates.
 
 ## In scope
@@ -114,8 +113,8 @@ and in the third-party platforms' own configuration. The full design is in
 
 ## Out of scope / not eligible
 
-- Third-party services we depend on (Supabase, Vercel, Twilio, Deepgram,
-  Anthropic, Google Maps Platform, hCaptcha): please report those directly to
+- Third-party services we depend on (Supabase, Cloudflare, Vercel, Telnyx, Twilio, Deepgram,
+  Anthropic, Google Maps Platform): please report those directly to
   their security teams.
 - The Talkr Platform itself, which has its own policy in its repository.
 - Self-XSS or attacks requiring physical access to the victim's device.

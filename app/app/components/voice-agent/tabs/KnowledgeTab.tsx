@@ -3,7 +3,7 @@
 'use client';
 
 import React from 'react';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/lib/icons';
 import { LIMITS } from '@/lib/voice-agent';
 import { fieldId, moveItem, removeAt, uniqueId } from '@/lib/voice-agent-console';
 import { AreaField, Empty, Field, ItemControls, LINE, Section, TextField, ghost, INK, MUTED } from '../kit';

@@ -39,8 +39,11 @@ export function tcPlace(columns: TcColumn[], id: string): TcPlace | null {
   };
 }
 
-/** A deal that is over: its TC file is history, not work. */
-const DONE_STAGES = new Set(['Closed', 'Terminated', 'Realtor Referral']);
+/**
+ * A deal that is over, or back at Prospect (an accepted offer that never went
+ * under contract, migration 509): its TC file is not work.
+ */
+const DONE_STAGES = new Set(['Closed', 'Terminated', 'Realtor Referral', 'Prospect']);
 
 /**
  * The transaction files still being worked, soonest close first (no close

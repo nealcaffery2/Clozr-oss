@@ -55,6 +55,7 @@ import { firstNonGsmChar, smsSegments } from '@/app/components/talkr/contacts';
 import { SpamRiskBadge } from '@/app/components/deliverability/SpamRiskBadge';
 import { TemplateFilters, ownerLabel } from '@/app/components/templates/TemplatePicker';
 import { type TemplateFilter, filterTemplates, useTemplates } from '@/app/components/templates/useTemplates';
+import { blastPrice, dispoSendBlock, formatUsd, usesSpreadFallback } from '@/lib/dispo-price';
 
 export type Channel = 'sms' | 'email' | 'rvm';
 
@@ -79,7 +80,12 @@ export type BulkPerson = {
 };
 
 /** A deal whose fields a blast can carry ({{arv}}, {{marketing_link}}, …). */
-export type BulkDeal = { id: number; label: string; fields: Record<string, string> };
+export type BulkDeal = {
+  id: number; label: string; fields: Record<string, string>;
+  /** offer_amount. Set by the Buyers bulk bar so a send can be refused under the floor. */
+  contract?: number | null;
+  marketedPrice?: number | null;
+};
 
 export type BulkComposeProps = {
   /** Which list the selection came from — sets the template audience and where the send is logged. */
@@ -319,10 +325,24 @@ function Composer({
   const rvmNeedsClip = channel === 'rvm' && canWrite && workspaceId !== null && !rvmClip;
   // The check is still reading: wait for it, so nobody it would skip is queued.
   const rvmChecking = rvmKey !== null && !facts;
+  // The Buyers bulk bar passes the contract. A send about that deal uses the
+  // same floor as a dispo blast. A list with no deal (a seller nudge) does not.
+  const priceReason = deal && ('contract' in deal || 'marketedPrice' in deal)
+    ? dispoSendBlock({
+      contract: deal.contract, marketedPrice: deal.marketedPrice,
+      subject,
+      body: channel === 'rvm'
+        ? renderMerge((rvmClip?.script?.trim() || body), sample ?? {})
+        : channel === 'sms' ? smsOut : (preview?.text ?? body),
+      bodyHtml: channel === 'email' ? preview?.html ?? null : null,
+    })
+    : null;
   const ready = (channel === 'rvm' ? !rvmNeedsClip && rvmOk && !rvmChecking : Boolean(body.trim() || tpl)) && go.length > 0 && !tooMany
     && (channel !== 'email' || subject.trim().length > 0)
-    && (!mustPickDeal || deal !== null);
-  const blocked = tooMany ? `${go.length} recipients; ${MAX_RECIPIENTS} is the most in one send. Select fewer.`
+    && (!mustPickDeal || deal !== null)
+    && !priceReason;
+  const blocked = priceReason ? priceReason
+    : tooMany ? `${go.length} recipients; ${MAX_RECIPIENTS} is the most in one send. Select fewer.`
     : channel === 'rvm' && !rvmOk ? 'Ringless voicemail goes to sellers and buyers, not vendors.'
     : rvmNeedsClip ? 'Pick a saved recording or record one.'
     : rvmChecking ? 'Checking who can get it…'
@@ -432,6 +452,10 @@ function Composer({
   };
 
   const send = async () => {
+    if (priceReason) {
+      setResult({ summary: 'Nothing sent', lines: [priceReason] });
+      return;
+    }
     if (!canWrite || workspaceId === null) {
       setResult({ summary: `${go.length} would be sent (demo)`, lines: ['Sign in to a workspace to send for real.'] });
       return;
@@ -555,6 +579,15 @@ function Composer({
                   {deals.map((d) => <option key={d.id} value={d.id}>{d.label}</option>)}
                 </select>
                 {deal && <span style={{ display: 'block', marginTop: 5, font: '400 11px/1.4 var(--sans)', color: 'var(--muted)' }}>Fills {'{{address}} {{city}} {{asking_price}} {{arv}} {{marketing_link}}'} and the rest of the deal&apos;s fields.</span>}
+                {deal && ('contract' in deal || 'marketedPrice' in deal) ? (
+                  <span data-testid="bulk-blast-price" role={priceReason ? 'alert' : undefined} style={{ display: 'block', marginTop: 8, padding: '8px 10px', borderRadius: 8, background: priceReason ? '#fef2f2' : 'var(--panel)', color: priceReason ? '#991b1b' : 'var(--text)', font: '500 12.5px/1.45 var(--sans)' }}>
+                    {deal.contract == null ? 'Contract missing' : `Contract ${formatUsd(deal.contract)}`}
+                    {' · '}
+                    {blastPrice(deal.marketedPrice, deal.contract) == null ? 'Blast price missing' : `Blast price ${formatUsd(blastPrice(deal.marketedPrice, deal.contract)!)}`}
+                    {usesSpreadFallback(deal.marketedPrice, deal.contract) ? '. No marketed price is set. This blast uses the contract plus $20,000.' : ''}
+                    {priceReason ? ` ${priceReason}` : ''}
+                  </span>
+                ) : null}
               </label>
             )}
 

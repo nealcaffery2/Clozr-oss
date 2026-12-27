@@ -33,7 +33,7 @@ eq('every row false is unsafe', emailSafety([false, false]), 'unsafe');
 eq('false mixed with null is not known-bad', emailSafety([false, null]), 'unverified');
 
 eq('unsafe bulk is refused', blockUnverified('unsafe', 'bulk', {}), true);
-eq('unsafe one-to-one is refused', blockUnverified('unsafe', 'one_to_one', {}), true);
+eq('unsafe one-to-one still sends (a rep\'s own email is never verification-gated)', blockUnverified('unsafe', 'one_to_one', {}), false);
 eq('unverified bulk still sends', blockUnverified('unverified', 'bulk', {}), false);
 eq('unverified one-to-one still sends', blockUnverified('unverified', 'one_to_one', {}), false);
 eq('require_verified_email refuses a null on bulk', blockUnverified('unverified', 'bulk', { requireVerified: true }), true);
@@ -42,7 +42,7 @@ eq('allowUnverified sends a known-bad address', blockUnverified('unsafe', 'bulk'
 eq('transactional mail is exempt', blockUnverified('unsafe', 'transactional', { requireVerified: true }), false);
 eq('a safe address is not refused', blockUnverified('safe', 'bulk', { requireVerified: true }), false);
 
-type Row = { id?: number; email?: string; email_key?: string; email_safe_to_send?: boolean | null; buyer_id?: number; safe?: boolean | null };
+type Row = { id?: number; email?: string; email_key?: string; email_safe_to_send?: boolean | null; email_status?: string | null; buyer_id?: number; safe?: boolean | null };
 type TableSpec = Row[] | { error: string };
 
 const MAILBOX = {
@@ -89,7 +89,8 @@ function fakeAdmin(tables: Record<string, TableSpec>, settings: Record<string, u
   return { seen, claims: () => claims, from, rpc };
 }
 
-const BAD = [{ email: 'bad@example.com', email_safe_to_send: false }];
+const BAD = [{ email: 'bad@example.com', email_safe_to_send: false, email_status: 'invalid' }];
+const CATCH_ALL = [{ email: 'bad@example.com', email_safe_to_send: false, email_status: 'catch_all' }];
 const SAFE = [{ email: 'ok@example.com', email_safe_to_send: true }];
 const NULLS = [{ email: 'new@example.com', email_safe_to_send: null }];
 
@@ -144,7 +145,7 @@ async function send(kind: SendKind, tables: Record<string, TableSpec>, opts: Gua
 }
 {
   const { guard, admin } = await send('one_to_one', { sellers: { error: 'timeout' } }, {}, {}, 'ok@example.com');
-  eq('a failed verification read holds a one-to-one send', [guard.ok, !guard.ok && guard.code, admin.claims()], [false, 'check_failed', 0]);
+  eq('a one-to-one send never reads verification, so a failed read does not hold it', [guard.ok, admin.claims()], [true, 1]);
 }
 {
   const { guard, admin } = await send('bulk', { workspaces: { error: 'timeout' } }, {}, {}, 'ok@example.com');
@@ -179,7 +180,7 @@ async function send(kind: SendKind, tables: Record<string, TableSpec>, opts: Gua
 {
   const admin = fakeAdmin({ buyers: BAD, buyer_emails: [], buyer_contacts: [], sellers: [] });
   const guard = await guardSendResend(admin as never, { id: 4, workspace_id: 7 } as never, ['bad@example.com'], 'one_to_one');
-  eq('resend guard refuses the same known-bad address', [guard.ok, !guard.ok && guard.code, admin.claims()], [false, 'unverified_unsafe', 0]);
+  eq('resend guard sends a one-to-one to a known-bad address', [guard.ok, admin.claims()], [true, 1]);
 }
 {
   const admin = fakeAdmin({ email_suppressions: { error: 'timeout' } });
@@ -196,7 +197,7 @@ async function send(kind: SendKind, tables: Record<string, TableSpec>, opts: Gua
 {
   verifyDeps.resolveDns = (_n, type) => Promise.resolve(type === 'MX' ? [{ preference: 0, exchange: '.' }] : []);
   const { guard } = await send('one_to_one', {}, {}, {}, 'sam@nullmx.com');
-  eq('a null MX (RFC 7505) is refused on a one-to-one too', [guard.ok, !guard.ok && guard.code], [false, 'unverified_unsafe']);
+  eq('a one-to-one is not verified at send, even on a null MX', guard.ok, true);
 }
 {
   verifyDeps.resolveDns = () => Promise.resolve([{ preference: 10, exchange: 'mx.ok.com' }]);
@@ -227,3 +228,16 @@ async function send(kind: SendKind, tables: Record<string, TableSpec>, opts: Gua
 
 if (failed) { console.log(`\n${failed} FAILED`); Deno.exit(1); }
 console.log('\nmailguard: ok');
+
+{
+  const { guard, admin } = await send('one_to_one', { sellers: CATCH_ALL });
+  eq('a catch_all address takes a one-to-one email', [guard.ok, admin.claims()], [true, 1]);
+}
+{
+  const { guard } = await send('bulk', { sellers: CATCH_ALL });
+  eq('a catch_all address is still refused bulk', guard.ok, false);
+}
+{
+  const { guard } = await send('one_to_one', { sellers: BAD });
+  eq('an invalid address still takes a one-to-one email', guard.ok, true);
+}

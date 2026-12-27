@@ -5,7 +5,7 @@
 
 import { supabase } from './supabase';
 import { rowToDealMemory, type DealMemory, type SourceEntry } from './deal-memory';
-import { clozrPdfUrl, contractPdf } from './contracts';
+import { clozrPdfUrl } from './contracts';
 
 const missing = (e: { code?: string; message?: string } | null) =>
   !!e && (e.code === '42P01' || e.code === 'PGRST205' || e.code === 'PGRST202' || /does not exist|schema cache/i.test(e.message ?? ''));
@@ -78,7 +78,8 @@ export async function sourceDocUrl(workspaceId: number, e: SourceEntry): Promise
     return { url: null, error: 'That file is no longer on the deal.' };
   }
   if (e.contract_id) {
-    const r = e.provider === 'pandadoc' ? await contractPdf(workspaceId, e.contract_id) : await clozrPdfUrl(workspaceId, e.contract_id).then((x) => (x.ok ? { ok: true as const, data: x.data.url } : x));
+    if (e.provider === 'pandadoc') return { url: null, error: 'That contract was sent through PandaDoc, which CLOZR no longer connects to.' };
+    const r = await clozrPdfUrl(workspaceId, e.contract_id).then((x) => (x.ok ? { ok: true as const, data: x.data.url } : x));
     return r.ok ? { url: r.data } : { url: null, error: r.message };
   }
   return { url: null, error: 'This source has no file to open.' };

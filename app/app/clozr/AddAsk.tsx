@@ -52,6 +52,7 @@ export function AddAsk({ V }: { V: ClozrView }) {
   const d = ask.dupe;
   const first = d.name.split(' ')[0] || d.name;
   const seller = d.kind === 'seller';
+  const property = V.addOpen === 'property' && seller;
   const typedAddr = !!(V.addFields.find((f) => f.key === 'addr')?.value ?? '').trim();
   const typedName = (V.addFields.find((f) => f.key === 'name')?.value ?? '').trim();
   const typedFirst = typedName.split(' ')[0] || 'them';
@@ -71,7 +72,9 @@ export function AddAsk({ V }: { V: ClozrView }) {
         <div style={{ fontSize: '14px', fontWeight: 700, color: 'var(--ink, #18181b)', marginTop: '4px' }}>{d.name}</div>
         {d.detail.length ? <div style={{ fontSize: '12px', color: 'var(--muted, #52525b)', marginTop: '1px' }}>{d.detail.join(' · ')}</div> : null}
         {d.archived ? (
-          <div style={{ fontSize: '12px', color: 'var(--tx-amber-deep, #92400e)', marginTop: '6px', fontWeight: 600 }}>This {seller ? 'seller' : 'buyer'} is archived. Add to or Override takes them out of the archive and opens the record.</div>
+          <div style={{ fontSize: '12px', color: 'var(--tx-amber-deep, #92400e)', marginTop: '6px', fontWeight: 600 }}>
+            {property ? 'This seller is archived. Pick an active seller or add a new one.' : "This record is archived. Add to or Override restores it."}
+          </div>
         ) : null}
         {d.otherPerson ? (
           <div style={{ fontSize: '12px', color: 'var(--tx-amber-deep, #92400e)', marginTop: '6px' }}>A different name at this address — a co-owner or an heir, most likely. Create new adds them as another seller on the property.</div>
@@ -82,14 +85,14 @@ export function AddAsk({ V }: { V: ClozrView }) {
           note={`A new contact at ${d.company}${typedTitle ? ` (${typedTitle})` : ''}, alongside ${first}. Keeps ${typedFirst}’s own email; the company’s buy box carries over${d.by === 'phone' ? ', and the shared phone stays on ' + first : ''}.`}
           onClick={() => V.resolveAddAsk('colleague')} />
       ) : null}
-      <Choice primary={!d.colleague} testId="ask-dupe-fill" label={`Add to ${first}`}
-        note={`Fills only ${first}’s empty fields with what you typed${seller ? (typedAddr ? ', and the address if they have none' : '') : '; new markets join the buy box'}. Nothing is blanked or replaced.`}
+      <Choice primary={!d.colleague} testId="ask-dupe-fill" disabled={property && d.archived} label={property ? 'Create submission for ' + first : 'Add to ' + first}
+        note={property ? 'Saves the entered address as a new submission under this contact.' : `Fills only ${first}’s empty fields with what you typed${seller ? (typedAddr ? ', and the address if they have none' : '') : '; new markets join the buy box'}. Nothing is blanked or replaced.`}
         onClick={() => V.resolveAddAsk('fill')} />
-      <Choice testId="ask-dupe-overwrite" label={`Override ${first}`}
+      {!property ? <Choice testId="ask-dupe-overwrite" label={`Override ${first}`}
         note={`Writes every field you filled in over ${first}’s${seller && typedAddr ? '; a different address moves them, with their open deals' : ''}. Empty fields leave theirs alone.`}
-        onClick={() => V.resolveAddAsk('overwrite')} />
+        onClick={() => V.resolveAddAsk('overwrite')} /> : null}
       {seller ? (
-        <Choice testId="ask-dupe-create" label="Create new anyway" disabled={!d.canCreate}
+        <Choice testId="ask-dupe-create" label={property ? 'Create submission with a new seller' : 'Create new anyway'} disabled={!d.canCreate}
           note={d.canCreate ? (d.by === 'address' ? 'A separate seller on the same property.' : 'A separate seller record.') : 'Not possible: two sellers cannot share a phone number. Change the phone, or add to the record above.'}
           onClick={() => V.resolveAddAsk('create')} />
       ) : null}

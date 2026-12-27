@@ -201,6 +201,8 @@ export function TemperatureBadge({
   const band = tempBand(temperature, score);
   const color = BAND_COLOR[band];
   const scalding = band === 'scalding';
+  // The accent green is 4.4:1 on a selected (mint) row; as text it takes the deeper shade (DESIGN.md §2).
+  const ink = scalding ? 'var(--tx-mint-deep, #08694C)' : color;
   return (
     <span
       className="inline-flex items-center gap-1.5"
@@ -214,10 +216,10 @@ export function TemperatureBadge({
       style={{ whiteSpace: 'nowrap' }}
     >
       <TempDot temperature={temperature} score={score} />
-      <span style={{ font: '700 11px/1 var(--sans)', color }}>{BAND_LABEL[band]}</span>
+      <span style={{ font: '700 11px/1 var(--sans)', color: ink }}>{BAND_LABEL[band]}</span>
       {/* The number is the point, so a scalding lead states it in its own
           colour instead of the usual quiet grey. */}
-      <span style={{ font: `${scalding ? 700 : 500} 10.5px/1 var(--sans)`, color: scalding ? color : 'var(--muted-2)' }}>
+      <span style={{ font: `${scalding ? 700 : 500} 11px/1 var(--sans)`, color: scalding ? ink : 'var(--muted-2)' }}>
         {degrees(score)}
       </span>
       {locked && (
@@ -239,7 +241,7 @@ export function TagChip({ children, onRemove }: { children: ReactNode; onRemove?
         borderRadius: 6,
         border: '1px solid var(--line)',
         background: 'var(--panel)',
-        font: '600 10.5px/1 var(--sans)',
+        font: '600 11px/1 var(--sans)',
         color: 'var(--text)',
         whiteSpace: 'nowrap',
       }}

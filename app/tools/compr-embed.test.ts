@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { comprLeadIdOfDeal } from '../lib/compr-embed';
 
+
 assert.equal(comprLeadIdOfDeal(undefined), null);
 assert.equal(comprLeadIdOfDeal({ underwritingUrl: 'https://thecompr.com/r/lead-1' }), 'lead-1');
 assert.equal(

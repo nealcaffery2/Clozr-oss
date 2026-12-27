@@ -13,6 +13,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import './filter-panel.css';
+import { Check, ChevronDown, Filter, ListFilter, Plus, X } from '@/lib/icons';
 
 export type FilterMenu = {
   key: string;
@@ -34,7 +35,7 @@ function Section({ menu, onRemove }: { menu: FilterMenu; onRemove: () => void })
         {menu.label}
         {menu.multi ? <span className="cz-fp-hint">Pick any</span> : null}
         <button type="button" className="cz-fp-remove" onClick={onRemove} aria-label={`Remove the ${menu.label.toLowerCase()} filter`} title="Remove this filter">
-          <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+          <X aria-hidden size={12} />
         </button>
       </legend>
       {long ? (
@@ -45,7 +46,7 @@ function Section({ menu, onRemove }: { menu: FilterMenu; onRemove: () => void })
             {options.map((o) => (
               <button key={o.label} type="button" className="cz-fp-row" aria-pressed={o.on} onClick={o.go}>
                 <span className={'cz-fp-box' + (menu.multi ? '' : ' is-radio')} aria-hidden>
-                  {o.on ? <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg> : null}
+                  {o.on ? <Check aria-hidden size={10} /> : null}
                 </span>
                 <span className="cz-fp-grow">{o.label}</span>
                 {o.meta ? <span className="cz-fp-meta">{o.meta}</span> : null}
@@ -101,7 +102,7 @@ export function FilterPanel({ menus, active, onReset, showLabel, children, onClo
     <>
       <button ref={trigger} type="button" className={'cz-fp-trigger' + (active ? ' is-on' : '')} onClick={() => setOpen(!open)}
         aria-haspopup="dialog" aria-expanded={open} data-testid="filters-open">
-        <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" /></svg>
+        <Filter aria-hidden size={14} />
         Filters
         {active ? <span className="cz-fp-count">{active}</span> : null}
       </button>
@@ -113,7 +114,7 @@ export function FilterPanel({ menus, active, onReset, showLabel, children, onClo
             <div className="cz-fp-head">
               <h2>Filters</h2>
               <button type="button" className="cz-fp-x" onClick={close} aria-label="Close filters">
-                <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+                <X aria-hidden size={14} />
               </button>
             </div>
             <div className="cz-fp-add">
@@ -125,7 +126,7 @@ export function FilterPanel({ menus, active, onReset, showLabel, children, onClo
                 <div className="cz-fp-choices" role="listbox" aria-label="Filters you can add">
                   {choices.map((m) => (
                     <button key={m.key} type="button" role="option" aria-selected={false} className="cz-fp-choice" onClick={() => add(m)}>
-                      <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
+                      <Plus aria-hidden size={12} />
                       {m.label}
                     </button>
                   ))}
@@ -135,7 +136,7 @@ export function FilterPanel({ menus, active, onReset, showLabel, children, onClo
             <div className="cz-fp-body">
               {rows.length === 0 ? (
                 <div className="cz-fp-empty">
-                  <svg aria-hidden width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M4 6h16M7 12h10M10 18h4" /></svg>
+                  <ListFilter aria-hidden size={28} />
                   <span>No filters added yet</span>
                   <span className="cz-fp-empty-hint">Pick one above. Every lead shows until you do.</span>
                 </div>
@@ -144,7 +145,7 @@ export function FilterPanel({ menus, active, onReset, showLabel, children, onClo
                 <details className="cz-fp-more" open={moreActive > 0}>
                   <summary>
                     {moreLabel}{moreActive ? <span className="cz-fp-count">{moreActive}</span> : null}
-                    <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+                    <ChevronDown aria-hidden size={12} />
                   </summary>
                   <div className="cz-fp-more-body">{children}</div>
                 </details>

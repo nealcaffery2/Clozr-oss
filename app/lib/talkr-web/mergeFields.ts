@@ -90,14 +90,14 @@ export const MERGE_FIELD_GUIDE: readonly MergeFieldSpec[] = [
     field: 'rep_name',
     label: 'Your full name',
     hint: "The signed-in rep's display name.",
-    example: 'Diego Ruiz',
+    example: 'Marco Ortiz',
     aliases: ['rep', 'me', 'my_name', 'myname', 'your_name', 'agent', 'caller', 'sender', 'signature'],
   },
   {
     field: 'rep_first_name',
     label: 'Your first name',
     hint: "The signed-in rep's first name. Scripts only — SMS steps reject it.",
-    example: 'Diego',
+    example: 'Marco',
     aliases: ['repfirst', 'rep_first', 'my_first_name', 'myfirstname', 'agentfirst', 'yourfirstname'],
   },
   {

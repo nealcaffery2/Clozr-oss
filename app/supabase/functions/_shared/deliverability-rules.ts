@@ -457,7 +457,7 @@ export function emailSafety(flags: readonly (boolean | null)[]): EmailSafety {
  */
 export function blockUnverified(safety: EmailSafety, kind: SendKind, opts: { allowUnverified?: boolean; requireVerified?: boolean }): boolean {
   if (kind === 'transactional' || opts.allowUnverified) return false;
-  if (kind !== 'bulk' && kind !== 'one_to_one') return false;
+  if (kind !== 'bulk') return false;
   if (safety === 'unsafe') return true;
   return safety === 'unverified' && kind === 'bulk' && opts.requireVerified === true;
 }
@@ -494,7 +494,9 @@ export function nextWindowStart(m: MailboxSettings, after: Date, nextDay = false
 /** The limits the database claim is checked against, by kind of send. 1:1 mail keeps the caps but not the window or the gap: a rep answering two sellers a minute apart is normal. */
 export function limitsFor(m: MailboxSettings, kind: SendKind, now: Date) {
   const today = localParts(now, m.timezone).date;
-  if (kind === 'transactional') return { daily: 1_000_000, hourly: 1_000_000, gap: 0, dayStart: dayStartUtc(now, m.timezone), allowance: dailyAllowance(m, today) };
+  // Only bulk is capped. A rep's own 1:1 email (and a transactional one) always goes:
+  // the caps never stop a person writing to one person. It is still logged and counted.
+  if (kind !== 'bulk') return { daily: 1_000_000, hourly: 1_000_000, gap: 0, dayStart: dayStartUtc(now, m.timezone), allowance: dailyAllowance(m, today) };
   return { daily: dailyAllowance(m, today), hourly: m.hourly_cap, gap: kind === 'bulk' ? m.min_gap_seconds : 0, dayStart: dayStartUtc(now, m.timezone), allowance: dailyAllowance(m, today) };
 }
 
@@ -504,9 +506,9 @@ const when = (d: Date | null, tz: string) => d
   ? new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }).format(d)
   : 'later';
 
-/** Checks that need no counts: paused, and the window for bulk. */
+/** Checks that need no counts: paused and the window, both bulk only. A rep's 1:1 mail is never held by a pause. */
 export function preflight(m: MailboxSettings, kind: SendKind, now: Date): Refusal | null {
-  if (kind === 'transactional') return null;
+  if (kind !== 'bulk') return null;
   if (m.paused) return { code: 'paused', message: `This mailbox is paused to protect its reputation: ${m.paused_reason ?? 'paused by an admin'}. An admin can resume it in Settings → Outbound OS.`, next_at: null };
   if (kind === 'bulk' && !inWindow(m, now)) {
     const next = nextWindowStart(m, now);

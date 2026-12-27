@@ -2,6 +2,7 @@ import { sites } from '@openai/sites-vite-plugin';
 import tailwindcss from '@tailwindcss/postcss';
 import vinext from 'vinext';
 import { defineConfig } from 'vite';
+import { writeFileSync } from 'node:fs';
 import hostingConfig from './.openai/hosting.json';
 
 const SITE_CREATOR_PLACEHOLDER_DATABASE_ID =
@@ -27,6 +28,14 @@ const isCodexSeatbeltSandbox = process.env.CODEX_SANDBOX === 'seatbelt';
  */
 const placesKey =
   process.env.NEXT_PUBLIC_GOOGLE_PLACES_KEY || process.env.NEXT_GOOGLE_PLACES_KEY || '';
+
+/**
+ * This build's stamp (lib/build-version): the commit Vercel (or Cloudflare Workers Builds) built. It goes into
+ * the bundle and into public/version.json, which an open tab reads to see
+ * whether the site has moved past it. Unset locally, so nothing is written.
+ */
+const build = process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || process.env.WORKERS_CI_COMMIT_SHA || '';
+if (build) writeFileSync(new URL('./public/version.json', import.meta.url), JSON.stringify({ build }) + '\n');
 
 const localBindingConfig = {
   main: 'vinext/server/app-router-entry',
@@ -62,7 +71,10 @@ export default defineConfig(async () => {
 
   return {
     css: { postcss: { plugins: [tailwindcss()] } },
-    define: { 'process.env.NEXT_PUBLIC_GOOGLE_PLACES_KEY': JSON.stringify(placesKey) },
+    define: {
+      'process.env.NEXT_PUBLIC_GOOGLE_PLACES_KEY': JSON.stringify(placesKey),
+      'process.env.CLOZR_BUILD': JSON.stringify(build),
+    },
     server: isCodexSeatbeltSandbox
       ? { watch: { useFsEvents: false, usePolling: true } }
       : undefined,

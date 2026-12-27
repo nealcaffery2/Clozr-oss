@@ -29,7 +29,7 @@ import { AI_PER_RUN, aiKey, classifyDeal } from './gmail-ai.ts';
 import { googleSyncWorkspace } from './google-scope.ts';
 import { rateLimit } from './security.ts';
 import { type Lane, type Moved, HISTORY_PAGES, lendThreads, HISTORY_TYPES, MOVED_FULL_PER_RUN, MOVED_PER_RUN, MOVED_TRIES, STALL_S, addedMail, cmpHistory, firstPending, historyCut, movedIntoView, quickVerdict, stampPoint, upkeepDue, upkeepMark } from './gmail-lanes.ts';
-import { type Stranger, classifyStranger, namesOf, titleDomains } from './contact-suggest.ts';
+import { type PlannedTitle, namesOf, planTitleContacts } from './contact-suggest.ts';
 import { quietPatch } from './google-writes.ts';
 import { type DealMailInput, dealMailKind, wholesalerRows } from './deal-mail.ts';
 import { entityKey } from './podio-keys.ts';
@@ -233,6 +233,20 @@ export async function accessFor(admin: SupabaseClient, account: Account): Promis
     }
     return null;
   }
+}
+
+/**
+ * The workspace's Drive login: the account the deals folder sync reads with
+ * (drive_sync.account_id), when it still holds Drive read access. Opens
+ * folders an agent shared with that person rather than with anyone with the link.
+ */
+export async function workspaceDriveToken(admin: SupabaseClient, workspaceId: number): Promise<string | null> {
+  const { data: sync } = await admin.from('drive_sync').select('account_id').eq('workspace_id', workspaceId).not('account_id', 'is', null).maybeSingle();
+  const accountId = (sync as { account_id?: number } | null)?.account_id;
+  if (!accountId) return null;
+  const { data: account } = await admin.from('google_accounts').select('*').eq('id', accountId).maybeSingle();
+  if (!account || !has(account as Account, SCOPE.driveRead)) return null;
+  return await accessFor(admin, account as Account);
 }
 
 // ---------------------------------------------------------------------- api
@@ -1226,76 +1240,133 @@ const knownAddress = (book: Book, e: string) =>
 
 /**
  * Notes the agents, escrow officers and title reps on this run's mail that
- * CLOZR does not know (contact-suggest.ts, migration 259). Someone at a title
- * company we already use is added as a vendor under that company right away,
- * and onto the deal when the mail is on one. Everyone else becomes a
- * suggestion the TC adds or dismisses from the Inbox. Words alone (no
- * brokerage or title domain) only count on mail filed on a deal, or in the
- * TC's own mailbox, so a wholesaler's blast to a rep does not fill the list.
+ * CLOZR does not know (contact-suggest.ts, migration 259). The sender at a
+ * title company a person already filed is added once, onto the deal, and
+ * only when that company is not on the deal yet. Cc and To become
+ * suggestions. Words alone (no brokerage or title domain) only count on
+ * mail filed on a deal, or in the TC's own mailbox, so a wholesaler's blast
+ * to a rep does not fill the list.
  */
 async function noteStrangers(admin: SupabaseClient, ws: number, account: Pick<Account, 'id' | 'user_id'>, book: Book,
   seen: { m: Any; h: Map<string, string>; from: string; to: string[]; subject: string; link: Link }[]): Promise<void> {
   const live = seen.filter((s) => !isBulk(s.h));
   if (!live.length) return;
-  const [{ data: vendorRows }, { data: me }] = await Promise.all([
-    admin.from('vendors').select('business_name, email').eq('workspace_id', ws).ilike('service_type', 'title%').not('email', 'is', null).limit(500),
+  const [{ data: vendorRows, error: vendorErr }, { data: me }] = await Promise.all([
+    admin.from('vendors').select('id, business_name, email, source, source_id').eq('workspace_id', ws).ilike('service_type', 'title%').not('email', 'is', null).limit(2000),
     admin.from('workspace_members').select('role').eq('workspace_id', ws).eq('user_id', account.user_id).maybeSingle(),
   ]);
-  const titles = titleDomains((vendorRows ?? []) as Any[]);
+  if (vendorErr) console.error('title vendors', vendorErr.message);
+  if ((vendorRows ?? []).length === 2000) console.error('title vendors truncated at 2000');
   const tcMailbox = me?.role === 'tc';
-  const found = new Map<string, Stranger & { deal_id: number | null; subject: string; seen_at: string }>();
-  for (const s of live) {
+  const messages = live.map((s) => {
     const names = namesOf(`${s.h.get('from') ?? ''},${s.h.get('to') ?? ''},${s.h.get('cc') ?? ''}`);
     const files = filesOf(s.m?.payload).map((f) => f.filename).join(' ');
     const text = s.link.deal_id != null || tcMailbox ? `${s.subject} ${String(s.m?.snippet ?? '')} ${files}` : '';
-    const at = new Date(Number(s.m?.internalDate) || Date.now()).toISOString();
-    for (const e of [s.from, ...s.to].map(addrKey)) {
-      if (!e || knownAddress(book, e)) continue;
-      const c = classifyStranger(e, names.get(e) ?? null, text, titles);
-      if (!c) continue;
-      const had = found.get(e);
-      if (!had || (had.deal_id == null && s.link.deal_id != null)) found.set(e, { ...c, deal_id: s.link.deal_id ?? had?.deal_id ?? null, subject: s.subject, seen_at: at });
-    }
+    return {
+      from: s.from, to: s.to, names, text, dealId: (s.link.deal_id ?? null) as number | null,
+      subject: s.subject, seenAt: new Date(Number(s.m?.internalDate) || Date.now()).toISOString(),
+    };
+  });
+  const dealIds = Array.from(new Set(messages.map((m) => m.dealId).filter((id): id is number => id != null)));
+  const parties: { dealId: number; email: string | null; company: string | null; vendorId: number | null }[] = [];
+  let partiesKnown = true;
+  for (let i = 0; i < dealIds.length; i += 200) {
+    const { data, error } = await admin.from('deal_parties').select('deal_id, email, company, vendor_id').eq('workspace_id', ws).eq('role', 'title').in('deal_id', dealIds.slice(i, i + 200));
+    if (error) { partiesKnown = false; console.error('title parties', error.message); break; }
+    for (const r of (data ?? []) as Any[]) parties.push({ dealId: Number(r.deal_id), email: r.email ?? null, company: r.company ?? null, vendorId: r.vendor_id != null ? Number(r.vendor_id) : null });
   }
-  if (!found.size) return;
-  const emails = Array.from(found.keys());
-  const { data: prior } = await admin.from('contact_suggestions').select('email, status').eq('workspace_id', ws).in('email', emails);
-  const statusOf = new Map(((prior ?? []) as Any[]).map((r) => [String(r.email), String(r.status)]));
-  const rows: Any[] = [];
-  for (const c of found.values()) {
-    const row: Any = { email: c.email, name: c.name, company: c.company, kind: c.kind, deal_id: c.deal_id, user_id: account.user_id, subject: c.subject.slice(0, 300), seen_at: c.seen_at };
-    if (c.known_company && !statusOf.has(c.email)) {
-      const sourceId = `gmail-title:${c.email}`;
-      const { data: made, error } = await admin.from('vendors').insert({
-        workspace_id: ws, business_name: c.company, contact_name: c.name, email: c.email,
-        service_type: 'Title Company', source: 'gmail', source_id: sourceId,
-      }).select('id').single();
-      // Two mailboxes syncing at once can both add this person (nothing in the
-      // table is unique on email). Each run reads back after its own insert,
-      // so they agree on the oldest row and the later one removes its own.
-      let v = made as { id: number } | null;
-      if (!error && v) {
-        const { data: same } = await admin.from('vendors').select('id').eq('workspace_id', ws).eq('source', 'gmail').eq('source_id', sourceId).order('id').limit(1);
-        const keep = Number((same as { id: number }[] | null)?.[0]?.id ?? v.id);
-        if (keep !== Number(v.id)) { await admin.from('vendors').delete().eq('id', v.id); v = { id: keep }; }
-      }
-      if (!error && v) {
-        row.status = 'auto';
-        row.vendor_id = v.id;
-        book.vendors.set(c.email, Number(v.id));
-        if (c.deal_id != null) {
-          await admin.from('deal_parties').insert({
-            workspace_id: ws, deal_id: c.deal_id, role: 'title', vendor_id: v.id, name: c.name, company: c.company,
-            email: c.email, source: 'gmail', source_id: `gmail-title:${c.email}`,
-          });
-        }
-      } else if (error) console.error('title contact not added', { email: c.email, err: error.message });
-    }
-    rows.push(row);
+  const emails = Array.from(new Set(messages.flatMap((m) => [m.from, ...m.to].map(addrKey)).filter(Boolean)));
+  const prior = new Set<string>();
+  let priorKnown = true;
+  for (let i = 0; i < emails.length; i += 200) {
+    const { data, error } = await admin.from('contact_suggestions').select('email').eq('workspace_id', ws).in('email', emails.slice(i, i + 200));
+    if (error) { priorKnown = false; console.error('contact suggestions', error.message); break; }
+    for (const r of (data ?? []) as Any[]) prior.add(String(r.email));
   }
+  const plan = planTitleContacts({
+    messages, vendors: (vendorRows ?? []) as Any[], parties,
+    known: (e) => knownAddress(book, e),
+    // A failed read must not add a second title company onto a deal.
+    alreadySuggested: partiesKnown && priorKnown ? prior : new Set(emails),
+  });
+  const added = new Map<string, number>();
+  for (const c of plan.auto) {
+    const vendor = await titleVendorFor(admin, ws, c);
+    if (vendor == null) continue;
+    const partyId = await noteTitleParty(admin, ws, c, vendor.id);
+    if (partyId == null) {
+      if (vendor.created) await admin.from('vendors').delete().eq('id', vendor.id).eq('workspace_id', ws).eq('source', 'gmail');
+      continue;
+    }
+    added.set(c.email, vendor.id);
+    book.vendors.set(c.email, vendor.id);
+  }
+  if (!plan.suggestions.length) return;
+  const rows = plan.suggestions.map((c) => {
+    const vendorId = added.get(c.email);
+    const row: Any = {
+      email: c.email, name: c.name, company: c.company, kind: c.kind, deal_id: c.dealId,
+      user_id: account.user_id, subject: c.subject.slice(0, 300), seen_at: c.seenAt,
+    };
+    if (vendorId != null) { row.status = 'auto'; row.vendor_id = vendorId; }
+    return row;
+  });
   const { error } = await admin.rpc('contact_suggestions_note', { p_ws: ws, p_rows: rows });
   // Before migration 259 there is nowhere to write; the mail itself is unaffected.
   if (error) console.error('contact_suggestions_note', error.message);
+}
+
+/**
+ * The vendor this sender attaches to. An existing row wins: the same email,
+ * then the company's domain (planTitleContacts). A new row is only for a
+ * company that has no vendor yet. Two mailboxes can both insert; they keep
+ * the oldest `gmail-title:` row.
+ */
+async function titleVendorFor(admin: SupabaseClient, ws: number, c: PlannedTitle): Promise<{ id: number; created: boolean } | null> {
+  if (c.vendorId != null) return { id: c.vendorId, created: false };
+  const sourceId = `gmail-title:${c.email}`;
+  const { data: have } = await admin.from('vendors').select('id').eq('workspace_id', ws).eq('source', 'gmail').eq('source_id', sourceId).order('id').limit(1);
+  const kept = Number((have as { id: number }[] | null)?.[0]?.id);
+  if (kept) return { id: kept, created: false };
+  const { data: made, error } = await admin.from('vendors').insert({
+    workspace_id: ws, business_name: c.company, contact_name: c.name, email: c.email,
+    service_type: 'Title Company', source: 'gmail', source_id: sourceId,
+  }).select('id').single();
+  let v = made as { id: number } | null;
+  if (!error && v) {
+    const { data: same } = await admin.from('vendors').select('id').eq('workspace_id', ws).eq('source', 'gmail').eq('source_id', sourceId).order('id').limit(1);
+    const keep = Number((same as { id: number }[] | null)?.[0]?.id ?? v.id);
+    if (keep !== Number(v.id)) { await admin.from('vendors').delete().eq('id', v.id); v = { id: keep }; return { id: keep, created: false }; }
+  }
+  if (error) console.error('title vendor not added', error.message);
+  return v ? { id: Number(v.id), created: true } : null;
+}
+
+/**
+ * One title party. deal_party_note_title (migration 497) locks the deal and
+ * domain, refuses a company already on the deal, and does nothing when the
+ * address is already a title party. Before that migration, a plain insert
+ * ignores a unique collision the same way.
+ */
+async function noteTitleParty(admin: SupabaseClient, ws: number, c: PlannedTitle, vendorId: number): Promise<number | null> {
+  if (c.dealId == null) return null;
+  const sourceId = `gmail-title:${c.email}`;
+  const { data, error } = await admin.rpc('deal_party_note_title', {
+    p_ws: ws, p_deal: c.dealId, p_vendor: vendorId, p_name: c.name, p_company: c.company,
+    p_email: c.email, p_source_id: sourceId,
+  });
+  if (!error) return data != null ? Number(data) : null;
+  const missing = error.code === 'PGRST202' || /could not find the function|schema cache/i.test(error.message);
+  if (!missing) { console.error('title party not added', error.message); return null; }
+  const ins = await admin.from('deal_parties').insert({
+    workspace_id: ws, deal_id: c.dealId, role: 'title', vendor_id: vendorId, name: c.name, company: c.company,
+    email: c.email, source: 'gmail', source_id: sourceId,
+  }).select('id').maybeSingle();
+  if (ins.error) {
+    if (ins.error.code !== '23505') console.error('title party not added', ins.error.message);
+    return null;
+  }
+  return ins.data?.id != null ? Number(ins.data.id) : null;
 }
 
 // ------------------------------------------------------------- deal mail
@@ -1310,7 +1381,7 @@ const isDealMail = (s: { m: Any; h: Map<string, string>; from: string; subject: 
 
 /**
  * Wholesaler blasts and assignment mail into wholesaler_entities (source
- * 'gmail', migration 441), so the end-buyer chase and Deal Machine know an
+ * 'gmail', migration 441), so the end-buyer chase knows an
  * LLC from its first blast. Stored rows are read in full (the signature is
  * at the bottom); the rest by snippet. New names only: an LLC already on the
  * list keeps what a deed or a person wrote there. Never throws: the mail is

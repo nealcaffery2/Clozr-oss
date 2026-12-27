@@ -19,6 +19,7 @@
 import { liveCallerBlock, mergeLineProviders, type LinePools } from '@/lib/caller-spin';
 import { pushCallerIdPick, reconcileCallerId } from '@/lib/caller-id-link';
 import { loadLinePools } from '@/lib/line-pools';
+import { neverConnected } from '@/lib/ring-guard';
 import { useSession } from '@/lib/session';
 import { carrierCheck, carrierReport } from '@/lib/carrier-safe';
 import { getSmsFrom } from '@/lib/sms-from';
@@ -36,6 +37,7 @@ import { fileCallOnRecord } from '@/lib/call-file';
 import { fromLine, recordSentText, sentTextRow } from '@/lib/sms-record';
 import { TALKR_EVENT_TYPES, eventFacts, publishTalkrEvent, type TalkrEvent } from '@/lib/talkr-events';
 import { heartbeatStatus, usePresence } from '@/lib/talkr-presence';
+import { useSilentUntil } from '@/lib/silent-mode';
 import { createPresenceLeader, PRESENCE_BEAT_MS, type PresenceLeader } from '@/lib/presence-leader';
 import { foldLists } from '@/lib/talkr-lists';
 import { callOwner, inInbox, lineOwners, threadOwner } from '@/lib/inbox-owner';
@@ -639,34 +641,43 @@ export function useTalkrPhone({
     };
   }, [leader, phoneReady, presence]);
 
-  // Do not disturb: a call that rings here is declined, so the caller reaches
-  // voicemail and nothing rings over what the rep is doing.
+  // Do not disturb, and silent mode (lib/silent-mode): a call that rings here
+  // is declined, so the caller reaches the next rep or voicemail and nothing
+  // rings or pops up over what the rep is doing.
   const ringing = sp.incoming;
   const declineIncoming = sp.rejectIncoming;
+  const silent = useSilentUntil() > 0;
   useEffect(() => {
-    if (presence === 'dnd' && ringing) declineIncoming();
-  }, [presence, ringing, declineIncoming]);
+    if ((presence === 'dnd' || silent) && ringing) declineIncoming();
+  }, [presence, silent, ringing, declineIncoming]);
 
   // ---- the live transcript follows the call ---------------------------------
   const inCall = sp.phase === 'in_call';
-  const { status: txStatus, start: txStart } = tx;
+  // Only once a person is on the line: never while the seller's phone rings
+  // (the rep's leg is already in the room), never on a machine.
+  const sellerUp = sp.sellerUp;
+  const txCallId = sp.call?.id ?? null;
+  const { status: txStatus, start: txStart, stop: txStop } = tx;
   useEffect(() => {
-    if (!inCall || !aiEnabled) return;
+    if (!sellerUp || !aiEnabled) return;
     if (txStatus !== 'idle') return;
     // The SDK exposes the streams a beat after `accept`; start polls the getter.
-    const t = setTimeout(() => void txStart(() => sp.getStreams()), 250);
+    const t = setTimeout(() => void txStart(() => sp.getStreams(), txCallId), 250);
     return () => clearTimeout(t);
-  }, [inCall, aiEnabled, txStatus, txStart, sp]);
+  }, [sellerUp, aiEnabled, txStatus, txStart, txCallId, sp]);
+  useEffect(() => {
+    if (inCall && sp.machine && txStatus !== 'idle') txStop();
+  }, [inCall, sp.machine, txStatus, txStop]);
 
   // A dropped socket mid-call gets two more tries, a few seconds apart; a
   // refused key says so and stops, since retrying cannot change the answer.
   const txRetries = useRef(0);
   useEffect(() => {
-    if (!inCall) { txRetries.current = 0; return; }
+    if (!sellerUp) { txRetries.current = 0; return; }
     if (tx.status !== 'error' || txRetries.current >= 2 || /refused the transcription key|could not get a Deepgram key/i.test(tx.error ?? '')) return;
     const t = setTimeout(() => { txRetries.current += 1; tx.stop(); }, 4000);
     return () => clearTimeout(t);
-  }, [inCall, tx]);
+  }, [sellerUp, tx]);
 
   useEffect(() => {
     if (inCall) return;
@@ -725,7 +736,7 @@ export function useTalkrPhone({
     const seconds = sp.call?.duration_seconds ?? (sp.startedAt ? Math.round((Date.now() - sp.startedAt) / 1000) : 0);
     // The ring guard hung up because the seller's line rang out, was busy, or
     // never rang (lib/ring-guard.ts): nobody was there, whatever the clock says.
-    if (sp.ringOut || (aiEnabled && turns.length === 0 && seconds > 0 && seconds < NO_ANSWER_SECONDS)) {
+    if (sp.ringOut || neverConnected(sp.startedAt, sp.call?.duration_seconds) || (aiEnabled && turns.length === 0 && seconds > 0 && seconds < NO_ANSWER_SECONDS)) {
       setSummaryStatus('no_answer');
       return;
     }
@@ -772,6 +783,7 @@ export function useTalkrPhone({
               condition: null,
               follow_up: ai.next_step ?? null,
               suggested_task: ai.next_step ?? null,
+              outcome: ai.outcome ?? null,
             });
             settled = true;
             setSummaryStatus('ready');

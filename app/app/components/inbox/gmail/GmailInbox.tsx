@@ -28,6 +28,9 @@
 //              for an owner or admin — any teammate's, read-only.
 //   Receipts   sent mail shows whether it has been opened (mail-extras.ts).
 
+import { blastedAbout } from '@/lib/inbox-blast-tags';
+import { useBlastTags } from '@/lib/use-blast-tags';
+import { type Folder, type FolderItem, folderCounts, inFolder, matchesInboxName, matchesInboxSearch } from '@/lib/inbox-folders';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { syncGoogle } from '@/lib/google';
 import { useMailOnFocus } from '@/app/clozr/useMailOnFocus';
@@ -42,7 +45,6 @@ import { FileChip, GmailThread } from './GmailThread';
 import { type DealFolder, FOLDERS, FOLDER_OF, useDealTeam, useMailExtras, useScopedThreads, useTeam } from './mail-extras';
 import { GmailCheck, GmailIcon } from './GmailIcon';
 import { GmailRow } from './GmailRow';
-import type { BlastTag } from '@/lib/inbox-blast-tags';
 import { NewContacts, useSuggestionCount } from './NewContacts';
 import { participantsOf, snippetOf } from './format';
 import '@/app/clozr/gmail-inbox.css';
@@ -68,11 +70,15 @@ export type QuickDraft = {
 };
 
 export function GmailInbox({
-  workspaceId, demo, userId, email, recordFor, dealFor, deals = [], seesAllMail = false, mergeFor, picker, placeCall, openKey, toast, onCompose, onPicked,
-  mailbox: mailboxProp, blastFor,
+  workspaceId, demo, userId, email, recordFor, dealFor, deals = [], seesAllMail = false, mergeFor, picker, placeCall, openKey, focusId = null, toast, onCompose, onPicked,
+  mailbox: mailboxProp, inboxFolder, folderItem, dealBlast = null, onFolderCounts, mailboxAddress = null, onReadState,
 }: {
-  /** CLOZR: the deal blasts that reached a thread's counterpart (lib/use-blast-tags), for the row's green deal label. */
-  blastFor?: (address: string | null) => BlastTag | null;
+  inboxFolder?: Folder;
+  folderItem?: (thread: EmailThread, mailbox: string | null, unread: boolean, archived: boolean, viewingOther: boolean) => FolderItem;
+  dealBlast?: number | null;
+  onReadState?: (thread: EmailThread, read: boolean) => void;
+  onFolderCounts?: (counts: Record<Folder, number>) => void;
+  mailboxAddress?: string | null;
   /**
    * CLOZR: whose mailbox, picked in the Inbox header (the same switch as
    * texts and calls). Given, the rail's own Mailbox picker is not drawn; the
@@ -93,6 +99,8 @@ export function GmailInbox({
   picker: PickerRender;
   placeCall: (e164: string) => void;
   openKey?: string | null;
+  /** With `openKey`: the message a reply notification is about, scrolled to and flashed (lib/msg-focus). */
+  focusId?: number | null;
   toast: (msg: string) => void;
   /**
    * CLOZR: Compose and Reply open the app's docked quick email instead of the
@@ -149,30 +157,46 @@ export function GmailInbox({
   const ownList = scope.kind === 'mailbox' && scope.userId === userId;
   const scoped = useScopedThreads(workspaceId, ownList ? { kind: 'all' } : scope, tick + (email.version ?? 0));
   const source = scoped ? scoped.threads : email.threads;
+  const counterparts = useMemo(() => source.map((t) => t.counterpart), [source]);
+  const sourceBlast = useBlastTags(workspaceId, [], counterparts, demo);
+  const [lastInboxView, setLastInboxView] = useState({ inboxFolder, dealBlast });
+  if (lastInboxView.inboxFolder !== inboxFolder || lastInboxView.dealBlast !== dealBlast) {
+    setLastInboxView({ inboxFolder, dealBlast });
+    setPage(0);
+    setChecked(new Set());
+  }
   const openDeal = dealId ? dealFor?.(dealId) ?? deals.find((d) => d.id === dealId) ?? null : null;
   const dealTeam = useDealTeam(dealId, tick);
 
   const idsOf = useCallback((t: EmailThread) => t.rows.map((r) => r.id), []);
 
-  /** Bucket (or deal folder), then search. Archived is hidden in the Inbox only. */
-  const threads = useMemo(() => {
-    const needle = q.trim().toLowerCase();
-    return source.filter((t) => {
+  /** Use the selected mailbox's threads and read state for both results and badges. */
+  const matchingThreads = useMemo(() => source.filter((t) => {
       const ids = t.rows.map((r) => r.id);
       if (dealId) {
         if (party && !t.rows.some((r) => [...addrs(r.from_email), ...addrs(r.to_email), ...addrs(r.cc_email)].includes(party))) return false;
       } else {
         const isArchived = ids.every((id) => archived.has(id));
-        if (bucket === 'inbox' && isArchived) return false;
+        if (!folderItem && bucket === 'inbox' && isArchived) return false;
         if (bucket === 'starred' && !ids.some((id) => starred.has(id))) return false;
         if (bucket === 'sent' && !t.rows.some((r) => r.direction === 'outbound')) return false;
         if (bucket === 'unfiled' && (t.deal_id != null || (t.seller_id == null && t.buyer_id == null))) return false;
       }
-      if (!needle) return true;
-      return [participantsOf(t, recordFor), t.counterpart, t.subject, snippetOf(t.last)]
-        .some((v) => v?.toLowerCase().includes(needle));
-    });
-  }, [source, q, bucket, dealId, party, archived, starred, recordFor]);
+      if (dealBlast != null && !blastedAbout(sourceBlast(null, t.counterpart), dealBlast)) return false;
+      const counterpartName = recordFor?.(t.counterpart ?? '')?.name;
+      return matchesInboxName(q, counterpartName) || matchesInboxSearch(q, participantsOf(t, recordFor), t.counterpart, counterpartName, t.subject, snippetOf(t.last));
+  }), [source, q, bucket, dealId, party, archived, starred, recordFor, folderItem, dealBlast, sourceBlast]);
+  const folderItems = useMemo(() => matchingThreads.map((t) => folderItem?.(
+    t, mailboxAddress, threadUnread(t.rows, read, seenThrough), t.rows.every((r) => archived.has(r.id)), viewingOther,
+  )), [matchingThreads, folderItem, mailboxAddress, read, seenThrough, archived, viewingOther]);
+  const folderUnread = useMemo(() => new Map(matchingThreads.map((t, i) => [t.key, folderItems[i]?.unread])), [matchingThreads, folderItems]);
+  const unreadOf = (t: EmailThread) => folderUnread.get(t.key) ?? threadUnread(t.rows, read, seenThrough);
+  const counts = useMemo(() => folderCounts(folderItems.filter((item): item is FolderItem => !!item), 'email'), [folderItems]);
+  useEffect(() => { onFolderCounts?.(counts); }, [onFolderCounts, counts]);
+  const threads = useMemo(() => {
+    if (!inboxFolder || (inboxFolder === 'all' && (dealId || bucket !== 'inbox'))) return matchingThreads;
+    return matchingThreads.filter((_, i) => !folderItems[i] || inFolder(folderItems[i]!, inboxFolder));
+  }, [matchingThreads, folderItems, inboxFolder, dealId, bucket]);
 
   // A search reaches the server too, for mail older than what is loaded
   // (subject, sender, recipient). Its hits join the list, which filters them.
@@ -186,10 +210,11 @@ export function GmailInbox({
   const total = threads.length;
   const shown = useMemo(() => threads.slice(page * PAGE, page * PAGE + PAGE), [threads, page]);
 
-  const unreadCount = useMemo(
+  const ownUnreadCount = useMemo(
     () => source.filter((t) => threadUnread(t.rows, read, seenThrough)).length,
     [source, read, seenThrough],
   );
+  const unreadCount = folderItem ? counts.unread : ownUnreadCount;
 
   // Mail and unread per deal, from the workspace list, for the folder counts.
   // A thread never filed under a deal counts toward its seller's deal when
@@ -226,7 +251,8 @@ export function GmailInbox({
   const open = useCallback((t: EmailThread) => {
     setPicked(t.key);
     markRead(t.rows.filter((r) => r.direction === 'inbound').map((r) => r.id));
-  }, [markRead]);
+    if (!viewingOther) onReadState?.(t, true);
+  }, [markRead, onReadState, viewingOther]);
 
   const thread = picked && picked !== 'new' ? source.find((t) => t.key === picked) ?? null : null;
 
@@ -296,6 +322,7 @@ export function GmailInbox({
   };
   const readChecked = (isRead: boolean) => {
     markRead(checkedThreads.flatMap(idsOf), isRead);
+    if (!viewingOther) checkedThreads.forEach((thread) => onReadState?.(thread, isRead));
     setChecked(new Set<string>());
   };
 
@@ -410,6 +437,7 @@ export function GmailInbox({
                 <GmailThread
                   thread={thread}
                   isNew={picked === 'new'}
+                  focusId={thread?.key === openKey ? focusId : null}
                   workspaceId={workspaceId ?? 0}
                   userId={userId}
                   email={email}
@@ -519,14 +547,7 @@ export function GmailInbox({
                     </button>
                   ) : null}
                 </div>
-                {/* The rail's Compose, on a phone where the rail is folded away. */}
-                <button type="button" aria-label="Compose" title="Compose" className="em-icon-btn em-only-narrow" onClick={() => (onCompose ? onCompose({ dealId }, refresh) : setPicked('new'))}
-                  style={{ background: 'var(--accent)', color: '#fff' }}>
-                  <Icon name="edit" size={16} />
-                </button>
-              </div>
-
-              {/* The rail's mailbox and deal folders, on a phone where the rail is folded away. */}
+              {/* The rail's mailbox and deal folders, on a phone where the rail is folded away, beside the search so the list keeps the height. */}
               <div className="em-narrow-pickers">
 {!headerPicker && seesAllMail && userId ? (
                 <select className="em-select" value={mailbox ?? ''} onChange={(e) => pickMailbox(e.target.value)} aria-label="Whose mail">
@@ -546,6 +567,13 @@ export function GmailInbox({
                   ) : null))}
                 </select>
               </div>
+                {/* The rail's Compose, on a phone where the rail is folded away. */}
+                <button type="button" aria-label="Compose" title="Compose" className="em-icon-btn em-only-narrow" onClick={() => (onCompose ? onCompose({ dealId }, refresh) : setPicked('new'))}
+                  style={{ background: 'var(--accent)', color: '#fff' }}>
+                  <Icon name="edit" size={16} />
+                </button>
+              </div>
+
               {!dealId ? (
               <div className="em-folders" role="group" aria-label="Mail folders">
                 {BUCKETS.map((b) => (
@@ -630,7 +658,7 @@ export function GmailInbox({
                   // Sample data (lib/inbox-demo): the demo's threads, receipts included.
                   <>{shown.map((t) => (
                     <GmailRow key={t.key} thread={t} senders={participantsOf(t, recordFor)} unread={false} starred={false} checked={checked.has(t.key)}
-                      record={t.counterpart ? recordFor?.(t.counterpart) ?? null : null} deal={null} hasFiles={false} blast={blastFor?.(t.counterpart) ?? null}
+                      record={t.counterpart ? recordFor?.(t.counterpart) ?? null : null} deal={null} hasFiles={false} blast={sourceBlast(null, t.counterpart)}
                       opened={t.rows.some((r) => extras.receipts.has(r.id)) ? t.rows.some((r) => (extras.receipts.get(r.id)?.opens ?? 0) > 0) : undefined}
                       onOpen={() => open(t)} onCheck={() => toggleOne(t.key)} onStar={() => undefined} onArchive={() => undefined} onToggleRead={() => undefined} />
                   ))}</>
@@ -638,7 +666,7 @@ export function GmailInbox({
                   <Empty>Loading…</Empty>
                 ) : scoped?.error || email.error ? (
                   <Empty>{scoped?.error || email.error}</Empty>
-                ) : !email.account ? (
+                ) : !email.account && !(demo && source.length) ? (
                   <div style={{ padding: 16, maxWidth: 720 }}>
                     <GoogleConnect workspaceId={workspaceId} demo={demo} userId={userId} />
                   </div>
@@ -653,11 +681,11 @@ export function GmailInbox({
                         key={t.key}
                         thread={t}
                         senders={participantsOf(t, recordFor)}
-                        unread={threadUnread(t.rows, read, seenThrough)}
+                        unread={unreadOf(t)}
                         starred={ids.some((id) => starred.has(id))}
                         checked={checked.has(t.key)}
                         record={t.counterpart ? recordFor?.(t.counterpart) ?? null : null}
-                        blast={blastFor?.(t.counterpart) ?? null}
+                        blast={sourceBlast(null, t.counterpart)}
                         deal={t.deal_id && !dealId ? dealFor?.(t.deal_id) ?? null : null}
                         hasFiles={t.rows.some((r) => (extras.files.get(r.id)?.length ?? 0) > 0)}
                         opened={tracked.length ? tracked.some((r) => (extras.receipts.get(r.id)?.opens ?? 0) > 0) : undefined}
@@ -665,7 +693,11 @@ export function GmailInbox({
                         onCheck={() => toggleOne(t.key)}
                         onStar={() => toggleStar(t.last.id)}
                         onArchive={() => setArchived(ids)}
-                        onToggleRead={() => markRead(ids, !threadUnread(t.rows, read, seenThrough))}
+                        onToggleRead={() => {
+                          const isRead = unreadOf(t);
+                          markRead(ids, isRead);
+                          if (!viewingOther) onReadState?.(t, isRead);
+                        }}
                       />
                     );
                   })}

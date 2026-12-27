@@ -10,12 +10,13 @@
 
 import React, { useEffect, useState } from 'react';
 import {
-  ADDABLE_ROLES, CHAIN_POSITIONS, type ChainPosition, type DealPartyWithDeal, type PartyInput, PARTY_ROLE_LABEL, type TitleSuggestion,
+  ADDABLE_ROLES, CHAIN_POSITIONS, type ChainPosition, type DealPartyWithDeal, mergeSubmitterSeller, type PartyInput, PARTY_ROLE_LABEL, type TitleSuggestion,
   type SeatVendor, chainOf, favoriteFunders, FAVORITE_FUNDERS, loadDealParties, removeDealParty, resolveSellerDeal, saveDealParty, searchSeatVendors,
   roleForContact, setDealPartyPoc, titleSuggestions,
 } from '@/lib/deal-parties';
 import { type Contact, KIND_LABEL } from '@/lib/contact-search';
 import { RecipientPicker } from '@/components/RecipientPicker';
+import { ShoppedBy } from '@/components/ShoppedBy';
 import type { SeatRole } from '@/lib/deal-types';
 import { loadDealPickers } from '@/lib/deal-sheet';
 import { sessionRole, useSession } from '@/lib/session';
@@ -156,7 +157,7 @@ export function DealTeam({ dealId, sellerId, buyerId, vendorId, onCall, onOpenSe
   }, [key, nonce, dealId, sellerId, buyerId, vendorId, workspaceId]); // eslint-disable-line react-hooks/exhaustive-deps -- pickers load once
 
   const cur = state?.key === key ? state : null;
-  const allRows = (cur?.rows ?? []).filter((r) => seeBuyers || (r.role !== 'buyer' && !r.buyer_id));
+  const allRows = mergeSubmitterSeller((cur?.rows ?? []).filter((r) => seeBuyers || (r.role !== 'buyer' && !r.buyer_id)));
   if (onDeals && !allRows.length) return null;
   // The first row in each seat's role shows in that seat; anyone else in the role stays in the list.
   const seated = new Map((onDeals ? [] : seats ?? []).map((role) => [role, allRows.find((r) => r.role === role) ?? null]));
@@ -370,7 +371,7 @@ export function DealTeam({ dealId, sellerId, buyerId, vendorId, onCall, onOpenSe
                 : r.vendor_id && openVendor && r.vendor_id !== vendorId
                   ? <button style={{ ...act, color: 'var(--ink, #18181b)', fontWeight: 600, textDecoration: 'underline', textDecorationColor: 'var(--line, #d4d4d8)', textUnderlineOffset: '2px' }} title="Open their contact" onClick={() => openVendor({ id: r.vendor_id!, name: r.name || r.company || '', role: r.role })}>{r.name || r.company || '—'}</button>
                   : <span style={{ fontWeight: 600 }}>{r.name || r.company || '—'}</span>}
-            {r.company && r.company !== r.name ? <span style={{ color: 'var(--meta, #71717a)' }}> · {r.company}</span> : null}
+            {r.name && r.company && r.company !== r.name ? <span style={{ color: 'var(--meta, #71717a)' }}> · {r.company}</span> : null}
             {r.phone || r.email ? <span style={{ display: 'block', color: 'var(--meta, #71717a)', fontSize: '11.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{[r.phone, r.email].filter(Boolean).join(' · ')}</span> : null}
             <span style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', marginTop: '2px' }}>
               {r.phone ? (onCall ? <button style={act} onClick={() => onCall(r.name || r.company || r.phone!, r.phone!)}>Call</button> : <a style={act} href={`tel:${r.phone}`}>Call</a>) : null}
@@ -382,6 +383,7 @@ export function DealTeam({ dealId, sellerId, buyerId, vendorId, onCall, onOpenSe
           </span>
         </div>
       ))}
+      {!onDeals && teamDeal ? <ShoppedBy dealId={teamDeal} sellerId={sellerId} onOpenSeller={openSeller} /> : null}
     </>
   );
   return bare ? <div style={{ marginTop: '14px' }}>{body}</div> : <div style={card}>{body}</div>;

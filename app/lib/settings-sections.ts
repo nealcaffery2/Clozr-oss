@@ -35,9 +35,10 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     s('team', 'Team', 'workspace', 'team', 'Who is in the workspace and what each role can see. The database enforces the role, not just the menu.'),
     s('round-robin', 'Round robin', 'workspace', 'roundrobin', 'Who new leads and new deals are dealt to: an acquisitions rotation per lead source (yourcompany.com, Jotform), a dispositions rotation for novations. Take anyone out of a rotation and put them back.'),
     s('integrations', 'Integrations', 'workspace', 'integrations', 'Contracts through PandaDoc, the Podio import, Zapier webhooks, and the ingest keys other systems post with.'),
-    s('ai-agent', 'AI Agent', 'workspace', 'agent', 'The phone agent that answers sellers and buyers with what the record already knows: connect it to ElevenLabs, choose its voice, and test it before it takes a call.'),
+    s('ai-agent', 'AI agents', 'workspace', 'agent', 'Your AI agents: Autopilot, and the phone agent that answers sellers and buyers with what the record already knows. Connect it to ElevenLabs, choose its voice, and test it before it takes a call.'),
     s('server-keys', 'Server keys', 'workspace', 'keys', 'Project secrets the edge functions read, named here so nothing has to be guessed — the values are never entered or shown.'),
     s('archive', 'Archive', 'workspace', 'archive', 'Every archived seller and buyer. Search them and put anyone back on every list.'),
+    s('duplicates', 'Possible duplicates', 'workspace', 'duplicates', 'Sellers that may be one person or company. Pick the record to keep and merge them, or mark them as different. Merges never delete and can be undone.'),
     s('history', 'Skip trace & import history', 'workspace', 'history', 'Every skip trace and import: who ran it, how many records, what came back, and the skip-trace credits it used.'),
   ] },
   { slug: 'dialer', label: 'Dialer', sections: [
@@ -51,6 +52,7 @@ export const SETTINGS_GROUPS: readonly SettingsGroup[] = [
     s('deliverability', 'Email deliverability', 'email', 'email', 'Resend on a sending subdomain for dispo blasts: domain authentication, the daily ramp, suppressions, and the checklist that refuses a blast that would burn reputation.'),
     s('google', 'Google', 'email', 'google', 'Gmail for one-to-one email and campaign replies, Calendar sync, and the Google Drive deals folder. CLOZR never adds open-tracking pixels to one-to-one email.'),
     s('email-keys', 'Email keys', 'email', 'keys', 'The Resend and Google secrets on the project, and the Resend webhook that lands bounces and complaints on the suppression list.'),
+    s('decline-notices', 'Decline notices', 'workspace', 'decline', 'Email the person who sent a deal when it moves to Underwrite Declined. Off until you turn drafts on. The template is the letter that goes out.'),
   ] },
   { slug: 'sequences', label: 'Sequences', sections: [
     s('templates', 'Templates', 'templates', 'templates', 'SMS and email templates for People, Inbox and bulk sends. Build once, insert anywhere, share with the team. Import from Talkr copies the dialer’s own SMS templates in.'),

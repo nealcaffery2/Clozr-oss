@@ -2,7 +2,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import { ArrowRight, Sparkles } from '@/lib/icons';
 import { LIMITS } from '@/lib/voice-agent';
 import { addLanguage, fieldId } from '@/lib/voice-agent-console';
 import { aiAgentApi, type AgentInfo, type HandoffTrigger } from '@/lib/ai-agent-client';

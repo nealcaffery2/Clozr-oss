@@ -8,7 +8,7 @@
 // focus stays inside, the page behind is inert.
 
 import React, { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { X } from '@/lib/icons';
 import { EMPTY_FILTER, type InboxFilter, filterCount, withDefaults } from '@/lib/inbox-folders';
 import type { DealOption } from '@/lib/inbox-blast-tags';
 

@@ -8,6 +8,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { safeNext } from '@/lib/nav-hash';
 import { useEffect, useState } from 'react';
 import { ClozrMark } from '@/components/ds/ClozrMark';
 import { useSession } from '@/lib/session';
@@ -28,8 +29,14 @@ export default function AuthCallbackPage() {
     }
     if (!s.ready) return;
     const flagged = recovery || (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('clozr.recovery') === '1');
-    if (s.session) router.replace(flagged ? '/login/reset' : '/app');
-    else router.replace('/login');
+    // Where sign-in was asked from (the login page keeps it for an emailed link), checked by safeNext.
+    // Signr's sign-in stores /signr/app there too.
+    let next = '/app';
+    try { next = safeNext(localStorage.getItem('clozr.auth.next')); localStorage.removeItem('clozr.auth.next'); } catch { /* private mode */ }
+    // Older Signr builds left this key behind; clear it so it can never route anyone.
+    try { localStorage.removeItem('clozr.afterAuth'); } catch { /* private mode */ }
+    if (s.session) router.replace(flagged ? '/login/reset' : next);
+    else router.replace(next.startsWith('/signr') ? '/signr/login' : '/login');
   }, [s.ready, s.session, router]);
 
   // If neither branch fires the link was already used or has expired; say so

@@ -27,6 +27,8 @@ export type BellComm = {
   phone?: string | null;
   /** When it happened (ISO), to tell which of two in the same minute came first. */
   at?: string;
+  /** A call logged from Talkr (communications.source_id 'call:<id>'): its Talkr id, so the row opens that call in the Inbox. */
+  callId?: string | null;
 };
 
 export type BellItem = {
@@ -44,6 +46,10 @@ export type BellItem = {
   count?: number;
   /** A text's tone (lib/reply-tone), read from its newest message. */
   tone?: ReplyTone;
+  /** A text: the newest one, by when it came in, for the Inbox to scroll to (lib/msg-focus). */
+  focus?: { at: string };
+  /** A missed call or voicemail: the newest one's Talkr id, opened on the Inbox's Calls or Voicemail tab. */
+  call?: { id: string; voicemail: boolean };
 };
 
 const MISSED = /^(no_answer|missed|voicemail|completed|busy|failed|canceled|cancelled|unanswered|rejected)$/i;
@@ -106,19 +112,20 @@ export function bellFromComms(comms: BellComm[], limit = 25): BellItem[] {
     const at = (k: 'Call' | 'SMS'): NotifLink => (base.screen === 'person' ? { ...base, tab: commTab(k) } : base);
     const party = c.party || 'Unknown';
     const extra = { owner: c.owner ?? null, time: c.time, unread: true, ...(c.phone ? { phone: c.phone } : {}), ...(count > 1 ? { count } : {}) };
+    const call = cat === 'Call' && c.callId ? { call: { id: c.callId, voicemail: c.channel === 'voicemail' } } : {};
     if (cat === 'Call') {
       // The Calls tab lists calls only; a voicemail shows on Activity.
       const link = c.channel === 'voicemail' || base.screen === 'inboxSms' ? base : at('Call');
       items.push({
         ts: c.ts,
-        item: { id: 'bell-call-' + c.id, cat: 'Call', text: c.channel === 'voicemail' ? (count > 1 ? `${count} voicemails from ${party}` : `Voicemail from ${party}`) : count > 1 ? `${count} missed calls from ${party}` : `Missed call from ${party}`, link, ...extra },
+        item: { id: 'bell-call-' + c.id, cat: 'Call', text: c.channel === 'voicemail' ? (count > 1 ? `${count} voicemails from ${party}` : `Voicemail from ${party}`) : count > 1 ? `${count} missed calls from ${party}` : `Missed call from ${party}`, link, ...extra, ...call },
       });
     } else {
       const preview = (c.preview || '').trim();
       const head = count > 1 ? `${count} texts from ${party}` : `Text from ${party}`;
       items.push({
         ts: c.ts,
-        item: { id: 'bell-sms-' + c.id, cat: 'SMS', text: preview && preview !== '—' ? `${head} — ${preview}` : head, link: at('SMS'), tone: replyTone(preview), ...extra },
+        item: { id: 'bell-sms-' + c.id, cat: 'SMS', text: preview && preview !== '—' ? `${head} — ${preview}` : head, link: at('SMS'), tone: replyTone(preview), ...(c.ts > 0 ? { focus: { at: new Date(c.ts).toISOString() } } : {}), ...extra },
       });
     }
   }

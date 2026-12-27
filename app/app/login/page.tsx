@@ -4,17 +4,17 @@
 // magic link, and a reset. All of it runs in the browser against Supabase —
 // the app is a static export, so there is no server to post to.
 //
-// Two extra gates, both optional per project: hCaptcha on every form when a
-// site key is configured, and a TOTP step-up after sign-in when the account
-// has an authenticator enrolled (Supabase aal1 → aal2).
+// One extra gate: a TOTP step-up after sign-in when the account has an
+// authenticator enrolled (Supabase aal1 → aal2).
 'use client';
 
+import { LaneMark } from '@/components/ds/LaneMark';
 import { useRouter } from 'next/navigation';
 import { safeNext } from '@/lib/nav-hash';
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { ClozrMark } from '@/components/ds/ClozrMark';
-import { HCAPTCHA_SITE_KEY, captchaEnabled, loadHcaptcha } from '@/lib/captcha';
 import { useSession } from '@/lib/session';
+import { useLoginBrand } from './brand';
 
 type Mode = 'signin' | 'signup' | 'magic' | 'reset' | 'mfa';
 
@@ -64,10 +64,14 @@ export default function LoginPage() {
   const installed = useSyncExternalStore(noSubscribe, isInstalledApp, () => false);
   const s = useSession();
   const router = useRouter();
+  const brand = useLoginBrand();
+  const lane = brand === 'lane';
   const [mode, setMode] = useState<Mode>(() => {
     if (typeof window === 'undefined') return 'signin';
     const q = new URLSearchParams(window.location.search);
-    return q.has('reset') || q.get('mode') === 'reset' ? 'reset' : 'signin';
+    if (q.has('reset') || q.get('mode') === 'reset') return 'reset';
+    // The landing page's "Create account" links here.
+    return q.get('mode') === 'signup' ? 'signup' : 'signin';
   });
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -77,7 +81,7 @@ export default function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   // Where the app sent you from (`?next=`), checked: CLOZR app addresses only.
-  const [next] = useState(() => (typeof window === 'undefined' ? '/app' : safeNext(new URLSearchParams(window.location.search).get('next'))));
+  const [next] = useState(() => (typeof window === 'undefined' ? '/app' : safeNext(new URLSearchParams(window.location.search).get('next') ?? (lane ? '/lane/app' : null))));
 
   // A session exists (fresh sign-in, or arriving back from a magic link).
   // Before going to the app, ask whether this account owes a second factor.
@@ -106,42 +110,8 @@ export default function LoginPage() {
     };
   }, [sessionId, s.mfa, router, next]);
 
-  // hCaptcha, only when a site key is configured for this build.
-  const captchaBox = useRef<HTMLDivElement | null>(null);
-  const widgetId = useRef<string | null>(null);
-  const showCaptcha = captchaEnabled() && mode !== 'mfa' && !s.demo;
-  useEffect(() => {
-    if (!showCaptcha || !captchaBox.current) return;
-    const box = captchaBox.current;
-    let live = true;
-    void loadHcaptcha()
-      .then((h) => {
-        if (!live || widgetId.current) return;
-        widgetId.current = h.render(box, { sitekey: HCAPTCHA_SITE_KEY });
-      })
-      .catch(() => {
-        if (live) setNote({ ok: false, text: 'The captcha could not load. Check your connection and try again.' });
-      });
-    return () => {
-      live = false;
-      // The box unmounts with the MFA step; a re-mounted one needs a new widget.
-      const id = widgetId.current;
-      widgetId.current = null;
-      if (id) window.hcaptcha?.remove?.(id);
-    };
-  }, [showCaptcha]);
-
-  const c = COPY[mode];
+  const c = lane && mode === 'signin' ? { ...COPY.signin, sub: 'Your open TC files, and Lane on every one.' } : COPY[mode];
   const needsPassword = mode === 'signin' || mode === 'signup';
-
-  function captchaToken(): string | undefined {
-    if (!showCaptcha) return undefined;
-    const t = window.hcaptcha?.getResponse(widgetId.current ?? undefined) ?? '';
-    return t || undefined;
-  }
-  function resetCaptcha() {
-    if (showCaptcha && widgetId.current) window.hcaptcha?.reset(widgetId.current);
-  }
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -163,20 +133,14 @@ export default function LoginPage() {
       return;
     }
 
-    const token = captchaToken();
-    if (showCaptcha && !token) {
-      setBusy(false);
-      setNote({ ok: false, text: 'Please complete the captcha first.' });
-      return;
-    }
-    const opts = token ? { captchaToken: token } : undefined;
+    // An emailed link lands on /auth/callback, which reads this to come back here.
+    try { localStorage.setItem('clozr.auth.next', next); } catch { /* private mode */ }
     const r =
-      mode === 'signin' ? await s.signIn(email, password, opts)
-      : mode === 'signup' ? await s.signUp(email, password, name, opts)
-      : mode === 'magic' ? await s.sendMagicLink(email, opts)
-      : await s.sendReset(email, opts);
+      mode === 'signin' ? await s.signIn(email, password)
+      : mode === 'signup' ? await s.signUp(email, password, name)
+      : mode === 'magic' ? await s.sendMagicLink(email)
+      : await s.sendReset(email);
     setBusy(false);
-    resetCaptcha();
     if (r.message) setNote({ ok: r.ok, text: r.message });
     else if (!r.ok) setNote({ ok: false, text: 'Something went wrong.' });
   }
@@ -196,9 +160,15 @@ export default function LoginPage() {
   return (
     <main style={{ minHeight: '100dvh', display: 'grid', placeItems: 'center', background: 'var(--canvas, #fafafa)', padding: '24px 16px' }}>
       <div style={{ width: '100%', maxWidth: '400px' }}>
-        <a href="/" style={{ display: 'inline-flex', marginBottom: '22px', textDecoration: 'none' }}>
-          <ClozrMark size={22} />
-        </a>
+        {lane ? (
+          <a href="/lane" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', marginBottom: '22px', textDecoration: 'none', color: 'var(--ink, #18181b)', fontSize: '17px', fontWeight: 700, letterSpacing: '-0.015em' }}>
+            <LaneMark size={24} />Lane
+          </a>
+        ) : (
+          <a href="/" style={{ display: 'inline-flex', marginBottom: '22px', textDecoration: 'none' }}>
+            <ClozrMark size={22} />
+          </a>
+        )}
 
         <div style={{ background: 'var(--surface, #fff)', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '14px', padding: '24px', boxShadow: '0 1px 2px rgba(18,20,28,.05), 0 10px 28px -10px rgba(18,22,40,.13)' }}>
           <h1 style={{ margin: 0, fontSize: '19px', fontWeight: 700, letterSpacing: '-0.02em' }}>{c.title}</h1>
@@ -207,7 +177,7 @@ export default function LoginPage() {
           {s.demo ? (
             <div style={{ marginBottom: '16px', padding: '11px 12px', borderRadius: '10px', background: 'var(--caution-soft, #fef3c7)', border: '1px solid var(--tint-amber-2, #fde68a)', fontSize: '12.5px', color: 'var(--tx-amber-deep, #92400e)', lineHeight: 1.5 }}>
               Supabase isn&rsquo;t configured for this deployment, so sign-in is inactive.{' '}
-              <a href="/demo" style={{ color: 'var(--tx-amber-deep, #92400e)', fontWeight: 600 }}>Open the demo</a> to browse CLOZR on sample data.
+              <a href={lane ? '/lane/demo' : '/demo'} style={{ color: 'var(--tx-amber-deep, #92400e)', fontWeight: 600 }}>Open the demo</a> to browse {lane ? 'Lane' : 'CLOZR'} on sample data.
             </div>
           ) : null}
 
@@ -240,7 +210,7 @@ export default function LoginPage() {
             {mode !== 'mfa' ? (
               <div style={{ marginBottom: '13px' }}>
                 <label htmlFor="email" style={label}>Work email</label>
-                <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@acmehomes.com" autoComplete="email" required style={field} />
+                <input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={lane ? 'you@company.com' : 'you@acmehomes.com'} autoComplete="email" required style={field} />
               </div>
             ) : null}
 
@@ -251,15 +221,13 @@ export default function LoginPage() {
               </div>
             ) : null}
 
-            {showCaptcha ? <div ref={captchaBox} style={{ marginBottom: '13px', minHeight: '78px' }} /> : null}
-
             {note ? (
               <div role="status" style={{ margin: '4px 0 13px', padding: '10px 11px', borderRadius: '9px', fontSize: '12.5px', lineHeight: 1.5, background: note.ok ? 'var(--positive-soft, #dcfce7)' : 'var(--negative-soft, #fee2e2)', border: `1px solid ${note.ok ? 'var(--tint-green-3, #bbf7d0)' : 'var(--tint-red-2, #fecaca)'}`, color: note.ok ? 'var(--tx-green, #15803d)' : '#b91c1c' }}>
                 {note.text}
               </div>
             ) : null}
 
-            <button type="submit" disabled={busy || s.demo || (mode === 'mfa' && code.length < 6)} className="dc3" style={{ width: '100%', height: '40px', borderRadius: '10px', border: '1px solid #0A8560', background: '#0A8560', opacity: busy || s.demo ? 0.5 : 1, color: '#fff', fontSize: '13.5px', fontWeight: 600, cursor: busy || s.demo ? 'not-allowed' : 'pointer' }}>
+            <button type="submit" disabled={busy || s.demo || (mode === 'mfa' && code.length < 6)} className="dc3" style={{ width: '100%', height: '40px', borderRadius: '10px', border: `1px solid ${lane ? '#be185d' : '#0A8560'}`, background: lane ? '#be185d' : '#0A8560', opacity: busy || s.demo ? 0.5 : 1, color: '#fff', fontSize: '13.5px', fontWeight: 600, cursor: busy || s.demo ? 'not-allowed' : 'pointer' }}>
               {busy ? 'Working…' : c.submit}
             </button>
           </form>
@@ -286,10 +254,10 @@ export default function LoginPage() {
         </div>
 
         <p style={{ margin: '16px 2px 0', fontSize: '12px', color: 'var(--meta, #71717a)', display: 'flex', gap: '14px' }}>
-          <a href="/" style={{ color: 'var(--meta, #71717a)' }}>Back to clozr.com</a>
+          <a href={lane ? '/lane' : '/'} style={{ color: 'var(--meta, #71717a)' }}>{lane ? 'Back to Lane' : 'Back to clozr.com'}</a>
           {/* Still reachable once sign-in works, for anyone who landed here
               wanting a look rather than an account. */}
-          <a href="/demo" style={{ color: 'var(--meta, #71717a)' }}>Browse the demo</a>
+          <a href={lane ? '/lane/demo' : '/demo'} style={{ color: 'var(--meta, #71717a)' }}>Browse the demo</a>
         </p>
       </div>
     </main>

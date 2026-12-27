@@ -15,6 +15,7 @@ export type NotifListItem = {
   mute: () => void;
   /** The open button's label; '' when there is nothing to open (no button). */
   actionLabel?: string;
+  href?: string | null;
   /** A reply's tone (lib/reply-tone), shown as a Good or Not interested tag. */
   tone?: 'good' | 'bad' | 'auto' | null;
 };
@@ -88,7 +89,14 @@ const NotifRow = ({ row, onOpen, onMark, onGone }: { row: Row; onOpen: (id: stri
             </div>
             <div style={{ fontSize: '13px', color: 'var(--ink, #18181b)', marginTop: '3px', lineHeight: 1.45 }}>{row.text}</div>
             <div className="notif-row-actions" style={{ display: 'flex', gap: '4px', marginTop: '7px', opacity: row.leaving ? 0 : 1 }}>
-              {row.actionLabel !== '' ? (
+              {row.actionLabel !== '' && row.href ? (
+                <a href={row.href} className="dc6" onClick={(e) => {
+                  e.stopPropagation();
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) { e.preventDefault(); onOpen(row.id); }
+                }} style={{ display: 'inline-flex', alignItems: 'center', height: '26px', padding: '0 9px', borderRadius: '7px', border: '1px solid var(--c-btn-line)', background: 'var(--c-btn-bg)', fontSize: '11.5px', fontWeight: 600 }}>
+                  {row.actionLabel || 'Open record'}
+                </a>
+              ) : row.actionLabel !== '' ? (
                 <button type="button" className="dc6" onClick={(e) => { e.stopPropagation(); onOpen(row.id); }} style={{ height: '26px', padding: '0 9px', borderRadius: '7px', border: '1px solid var(--c-btn-line)', background: 'var(--c-btn-bg)', fontSize: '11.5px', fontWeight: 600, cursor: 'pointer' }}>
                   {row.actionLabel || 'Open record'}
                 </button>

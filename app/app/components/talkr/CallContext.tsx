@@ -95,6 +95,21 @@ export interface ClozrRecord {
   sellerId?: number | null;
   buyerId?: number | null;
   email?: string;
+  /** A buyer called about one deal (queued from it): the house being pitched. */
+  pitch?: PitchDeal | null;
+}
+
+/** The house a buyer call is about, as the rep needs it to pitch: what it is, the price, the numbers. */
+export interface PitchDeal {
+  dealId: string;
+  address: string;
+  price: string; arv: string; rehab: string;
+  bedsBaths: string; sqft: string; year: string; type: string; condition: string;
+  stage: string;
+  photo: string;
+  /** The buyer page or report, to send while on the line. */
+  link: string;
+  open: () => void;
 }
 
 export const CALL_CONTEXT_TABS: Array<{ value: CallContextTab; label: string }> = [

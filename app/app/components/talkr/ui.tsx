@@ -4,7 +4,8 @@
  * so these encode the rules rather than wrapping every element.
  */
 
-import type { CSSProperties, InputHTMLAttributes, ReactNode, SelectHTMLAttributes, TextareaHTMLAttributes } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon, type IconName } from './Icon';
 import { Mark } from '@/components/ds/mark';
 
@@ -99,7 +100,10 @@ export function Button({
   type = 'button',
   className = '',
   style,
+  hotkey,
 }: {
+  /** The key that presses it (components/talkr/CallHotkeys.tsx): its first letter is the key. */
+  hotkey?: string;
   tone?: ButtonTone;
   children: ReactNode;
   onClick?: () => void;
@@ -118,6 +122,8 @@ export function Button({
       disabled={disabled}
       title={title}
       aria-label={ariaLabel}
+      data-hotkey={hotkey}
+      aria-keyshortcuts={hotkey ? hotkey[0]!.toUpperCase() : undefined}
       className={`inline-flex items-center justify-center gap-2 transition-transform duration-100 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
       style={{
         borderRadius: 'var(--r-btn)',
@@ -447,7 +453,17 @@ export function GridRow({
 
 /** Centered modal on a dimmed near-black scrim. */
 export function Modal({ title, children, onClose, width = 560 }: { title: string; children: ReactNode; onClose: () => void; width?: number }) {
-  return (
+  // Drawn at the screen's talkr root, not where it was opened: a blurred sticky
+  // header (backdrop-filter) or a scroller would otherwise clip a "fullscreen"
+  // modal to its own box (the Add contact form cut off in the inbox).
+  const anchor = useRef<HTMLSpanElement>(null);
+  const [host, setHost] = useState<Element | null>(null);
+  useLayoutEffect(() => {
+    const el = anchor.current;
+    setHost(el?.closest('.talkr-inbox, .talkr-dialer') ?? document.body);
+  }, []);
+  if (!host) return <span ref={anchor} hidden />;
+  return createPortal((
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       style={{ background: 'rgba(17,17,17,0.45)' }}
@@ -479,5 +495,5 @@ export function Modal({ title, children, onClose, width = 560 }: { title: string
         <div className="min-h-0 overflow-y-auto px-5 py-4" style={{ overscrollBehavior: 'contain' }}>{children}</div>
       </div>
     </div>
-  );
+  ), host);
 }

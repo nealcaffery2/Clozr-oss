@@ -36,6 +36,15 @@ const MESSAGES: Record<RingOutReason, string> = {
   never_dialed: 'The seller’s number never started ringing, so the call was hung up. Try again.',
 };
 
+/**
+ * A call that ended before the rep's own line ever went live (hung up while
+ * connecting or ringing) and that the carrier never clocked: nobody spoke, so
+ * there is nothing to transcribe or summarise.
+ */
+export function neverConnected(startedAt: number | null, durationSeconds: number | null | undefined): boolean {
+  return startedAt == null && !durationSeconds;
+}
+
 /** Talkr's call statuses that mean the seller's side is over without a conversation. */
 export function ringOutReason(status: string | null | undefined): Exclude<RingOutReason, 'never_dialed'> | null {
   const s = (status ?? '').toLowerCase().replace(/[-\s]/g, '_');

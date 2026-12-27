@@ -4,7 +4,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Play, Search, Square } from 'lucide-react';
+import { Check, Play, Search, Square } from '@/lib/icons';
 import { SILENT_WAV } from '@/lib/phone-audio';
 import { audioSrc, type Api } from '@/lib/voice-agent-client';
 import { TUNING_KEYS, filterVoices, modelDiffers, sampleLine, ttsLabel, voiceTraits, type AgentSettings, type Voice } from '@/lib/voice-agent';

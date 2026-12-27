@@ -14,7 +14,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight } from '@/lib/icons';
 import { OBJECTION_CHIPS, mergeRuns, parseScriptDoc, type ScriptLine } from '@/lib/script-doc';
 import { Icon } from './Icon';
 
@@ -66,11 +66,14 @@ export function ScriptPanel({
   // is not a text field: a rep mid-call has one hand on the mouse at best.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      // A key the call took (K is the keypad on a live call, CallHotkeys) is not the script's.
+      if (e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
       const t = e.target as HTMLElement | null;
       if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
-      if (e.key === 'j' || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
-      else if (e.key === 'k' || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
+      // J and K move the script only with the script in focus (the panel, or its tab on the Dialer); the arrows as before.
+      const here = !!document.activeElement?.closest('.sp, #dcn-work-script');
+      if ((e.key === 'j' && here) || e.key === 'ArrowDown') { e.preventDefault(); move(1); }
+      else if ((e.key === 'k' && here) || e.key === 'ArrowUp') { e.preventDefault(); move(-1); }
       else if (e.key === 'Escape' && rebuttalId) { e.preventDefault(); setRebuttalId(null); }
     };
     document.addEventListener('keydown', onKey);

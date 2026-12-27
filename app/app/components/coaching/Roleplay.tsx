@@ -8,7 +8,7 @@
 // call flow as a real call (lib/roleplay.ts) and stores it (migration 149).
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MessageSquare, Phone, PhoneOff, Send } from 'lucide-react';
+import { Mic, MessageSquare, Phone, PhoneOff, Send } from '@/lib/icons';
 import { COMPR_OBJECTIONS, DIFFICULTIES, OBJECTIONS, PERSONAS, type RoleplayFeedback, type RoleplayLine } from '@/lib/roleplay';
 import { useBuyerListProfile } from '@/lib/buyer-list-profile';
 import { salesManagerApi } from '@/lib/sales-manager-client';

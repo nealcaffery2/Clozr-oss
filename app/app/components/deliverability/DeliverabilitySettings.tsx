@@ -19,7 +19,9 @@
 import React, { useCallback, useState } from 'react';
 import { type Overview, type Postmaster, type Warmup, deliverability } from '@/lib/deliverability';
 import { type ColdOverview, coldPool } from '@/lib/cold-pool';
-import { coldStatus, nextAction, warmStatus } from '@/lib/deliverability-summary';
+import { coldStatus, nextAction, phoneStatus, warmStatus, type PhoneLine } from '@/lib/deliverability-summary';
+import { supabase } from '@/lib/supabase';
+import { openSettings } from '@/lib/settings-sections';
 import { Domains } from './Domains';
 import { Mailboxes } from './Mailboxes';
 import { Suppressions } from './Suppressions';
@@ -38,9 +40,12 @@ type Snap = {
   accountId: number | null;
   cold: ColdOverview | null;
   coldErr: string | null;
+  phone: PhoneLine[] | null;
 };
 
-const blank = (ws: number | null): Snap => ({ ws, data: null, err: null, pm: null, wu: null, accountId: null, cold: null, coldErr: null });
+const blank = (ws: number | null): Snap => ({ ws, data: null, err: null, pm: null, wu: null, accountId: null, cold: null, coldErr: null, phone: null });
+
+const rows = (q: PromiseLike<{ data: unknown }>) => Promise.resolve(q).then((r) => (r.data ?? []) as never[]).catch(() => [] as never[]);
 
 export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: number | null; demo: boolean }) {
   const [snap, setSnap] = useState<Snap>(blank(workspaceId));
@@ -68,6 +73,28 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
     setSnap((cur) => (cur.ws !== ws ? cur : r.ok ? { ...cur, cold: r.data, coldErr: null } : { ...cur, coldErr: r.message }));
   }, [workspaceId]);
 
+  // Phone/text send health comes straight from the nightly number_health rows
+  // and caller_lines (no Talkr call), so the top sentence can read across
+  // channels. Managing the lines stays on Settings → Numbers.
+  const loadPhone = useCallback(async () => {
+    if (!workspaceId || !supabase) return;
+    const ws = workspaceId;
+    const db = supabase;
+    const [callers, health] = await Promise.all([
+      rows(db.from('caller_lines' as never).select('phone_e164,spam_risk,fcr_status').eq('workspace_id', ws)),
+      rows(db.from('number_health' as never).select('phone_e164,paused,spam_risk,ten_dlc_assigned,ten_dlc_status,campaign_approved').eq('workspace_id', ws)),
+    ]) as [
+      { phone_e164: string; spam_risk: string | null; fcr_status: string | null }[],
+      { phone_e164: string; paused: boolean | null; spam_risk: string | null; ten_dlc_assigned: boolean | null; ten_dlc_status: string | null; campaign_approved: boolean | null }[],
+    ];
+    const byPhone = new Map<string, PhoneLine>();
+    const at = (p: string): PhoneLine | null => (p ? (byPhone.get(p) ?? byPhone.set(p, { phone: p, health: null, caller: null }).get(p)!) : null);
+    for (const c of callers) { const l = at(c.phone_e164); if (l) l.caller = { spam_risk: c.spam_risk ?? null, fcr_status: c.fcr_status ?? null }; }
+    for (const h of health) { const l = at(h.phone_e164); if (l) l.health = { paused: h.paused ?? null, spam_risk: h.spam_risk ?? null, ten_dlc_assigned: h.ten_dlc_assigned ?? null, ten_dlc_status: h.ten_dlc_status ?? null, campaign_approved: h.campaign_approved ?? null }; }
+    const lines = [...byPhone.values()];
+    setSnap((cur) => (cur.ws !== ws ? cur : { ...cur, phone: lines }));
+  }, [workspaceId]);
+
   const loadPm = useCallback(async (verify = false) => {
     if (!workspaceId) return;
     const ws = workspaceId;
@@ -91,7 +118,7 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
   }
   if (requested !== wantId) {
     setRequested(wantId);
-    if (wantId) { void load(); void loadCold(); }
+    if (wantId) { void load(); void loadCold(); void loadPhone(); }
   }
 
   const mine = snap.ws === workspaceId;
@@ -101,6 +128,7 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
   const wu = mine ? snap.wu : null;
   const cold = mine ? snap.cold : null;
   const coldErr = mine ? snap.coldErr : null;
+  const phone = mine ? snap.phone : null;
   const accountId = mine ? snap.accountId : null;
   const setAccountId = (id: number) => setSnap((cur) => (cur.ws !== workspaceId ? cur : { ...cur, accountId: id }));
 
@@ -108,6 +136,7 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
   const me = data?.mailboxes.find((m) => m.user_id === data.me.user_id) ?? null;
   const coldNow = coldStatus(cold);
   const warmNow = warmStatus(data, pm, accountId);
+  const phoneNow = phoneStatus(phone ?? []);
   const live = !demo && !!workspaceId;
 
   if (!live || !workspaceId) return <p style={{ fontSize: '12.5px', color: 'var(--meta, #71717a)', margin: 0 }}>Email settings need the live database. Sign in to a real workspace to see them.</p>;
@@ -118,6 +147,7 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
       <StatusSummary
         cold={coldNow} coldErr={coldErr} coldLoading={!cold && !coldErr}
         warm={warmNow} warmLoading={!data && !err}
+        phone={phoneNow} phoneLoading={!phone}
         next={nextAction(cold, warmNow)}
       />
 
@@ -141,6 +171,15 @@ export function DeliverabilitySettings({ workspaceId, demo }: { workspaceId: num
           <WarmupCard workspaceId={workspaceId} admin={data.me.admin} keys={data.warmup} data={wu} onLoad={loadWu} onChange={() => void load()} />
         </>
       )}
+
+      <GroupHeading id="phone-health" title="Phone & text" why="Call and text send health from the nightly number check: 10DLC, spam risk, the caller registry and paused lines. Settings → Numbers is where you add and manage the lines." />
+      <section style={card} aria-label="Phone and text sending">
+        <p role="status" style={{ margin: 0, fontSize: '12.5px', color: 'var(--ink-2, #27272a)', lineHeight: 1.45 }}>{phone ? phoneNow.line : 'Checking phone and text lines…'}</p>
+        <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
+          <button type="button" style={ghost} onClick={() => openSettings('dialer/caller-id-health')}>See line health</button>
+          <button type="button" style={ghost} onClick={() => openSettings('dialer/numbers')}>Manage numbers</button>
+        </div>
+      </section>
 
       {data || cold ? (
         <>

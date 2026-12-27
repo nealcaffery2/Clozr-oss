@@ -39,7 +39,7 @@ const GH = process.env.GITHUB_API_URL || 'https://api.github.com';
 const HOURS = Math.min(24, Math.max(1, Number(process.env.HOURS) || 24));
 const MAX_NEW = Math.max(0, Number(process.env.MAX_NEW ?? 8));
 const DRY = /^(1|true|yes)$/i.test(process.env.DRY_RUN || '');
-const REPO = process.env.GITHUB_REPOSITORY || 'nealcaffery2/clozr';
+const REPO = process.env.GITHUB_REPOSITORY || 'your-org/clozr';
 const SELF = '.github/workflows/bug-signals.yml';
 const LABELS = [
   { name: 'bug', color: 'd73a4a', description: "Something isn't working" },
@@ -78,17 +78,19 @@ const sql = async (query) => {
 
 async function logs(query) {
   const qs = new URLSearchParams({ sql: query, iso_timestamp_start: start.toISOString(), iso_timestamp_end: end.toISOString() });
-  const out = await supa(`/v1/projects/${ref}/analytics/endpoints/logs.all?${qs}`);
+  // logs.all was removed 2026-09-23; `logs` takes ClickHouse SQL over one unified `logs` table.
+  const out = await supa(`/v1/projects/${ref}/analytics/endpoints/logs?${qs}`);
   if (out?.error) throw new Error(`logs query: ${typeof out.error === 'string' ? out.error : JSON.stringify(out.error).slice(0, 300)}`);
   return Array.isArray(out?.result) ? out.result : [];
 }
 
-/** Log timestamps come back as microseconds since the epoch. */
+/** Log timestamps: epoch numbers, or ClickHouse UTC strings with no zone suffix. */
 const logTime = (t) => {
   if (t == null) return null;
   const n = Number(t);
   if (Number.isFinite(n)) return new Date(n > 1e14 ? n / 1000 : n > 1e11 ? n : n * 1000).toISOString();
-  const d = new Date(t);
+  const s = String(t);
+  const d = new Date(/(Z|[+-]\d\d:?\d\d)$/.test(s) ? s : s + 'Z');
   return Number.isNaN(d.getTime()) ? null : d.toISOString();
 };
 
@@ -111,9 +113,9 @@ async function functionNames() {
 async function functionErrors() {
   const names = await functionNames();
   const rows = await logs(`
-    select m.function_id as fn, event_message as msg, count(*) as n, max(function_logs.timestamp) as last
-    from function_logs cross join unnest(metadata) as m
-    where m.level = 'error'
+    select log_attributes['function_id'] as fn, event_message as msg, count() as n, max(timestamp) as last
+    from logs
+    where source = 'function_logs' and log_attributes['level'] = 'error'
     group by fn, msg
     order by n desc
     limit 500`);
@@ -122,12 +124,10 @@ async function functionErrors() {
 
 async function function5xx() {
   const rows = await logs(`
-    select request.pathname as path, response.status_code as status, count(*) as n, max(function_edge_logs.timestamp) as last
-    from function_edge_logs
-      cross join unnest(metadata) as m
-      cross join unnest(m.response) as response
-      cross join unnest(m.request) as request
-    where response.status_code >= 500
+    select log_attributes['request.pathname'] as path, toInt32OrZero(log_attributes['response.status_code']) as status,
+           count() as n, max(timestamp) as last
+    from logs
+    where source = 'function_edge_logs' and toInt32OrZero(log_attributes['response.status_code']) >= 500
     group by path, status
     order by n desc
     limit 200`);

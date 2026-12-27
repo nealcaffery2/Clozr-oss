@@ -2,7 +2,7 @@
  * County deed index, searched by grantor name: who a wholesaler sold to.
  *
  * The portals that answer JSON without a browser are wired here; the ones
- * that need Playwright stay in buyr/scraper (the Python runner on Railway)
+ * that need Playwright are not covered here
  * and this file says so. One adapter so far:
  *
  *   publicsearch.us (GovOS)  Bexar TX, Dallas TX, and any county on that
@@ -34,7 +34,7 @@ export const PORTALS: Record<string, Portal> = {
   'cleveland|ok': { county: 'Cleveland', state: 'OK', platform: 'publicsearch', base: 'https://cleveland.ok.publicsearch.us' },
 };
 
-/** Counties buyr's Python scraper reads (a browser or a county-specific form), so Genius can say where to look. */
+/** Counties whose portal needs a browser or a county-specific form, so the app can say where to look. */
 export const PYTHON_ONLY = ['Harris TX', 'Travis TX', 'Hillsborough FL', 'Duval FL', 'Orange FL', 'Maricopa AZ', 'Pima AZ', 'Denver CO', 'Fulton GA', 'Chatham GA', 'Mecklenburg NC', 'Wake NC', 'Guilford NC', 'Forsyth NC', 'Durham NC', 'Davidson TN', 'Shelby TN', 'Knox TN', 'Hamilton TN', 'Greenville SC', 'Richland SC', 'Charleston SC', 'St. Louis MO', 'Jackson MO', 'Jefferson AL', 'Madison AL', 'Marion IN', 'Franklin OH', 'Hamilton OH', 'Montgomery OH', 'Pulaski AR', 'Tulsa OK'];
 
 export const portalFor = (county: string | null | undefined, state: string | null | undefined): Portal | null =>

@@ -42,7 +42,9 @@ export function useFocusTrap(ref: React.RefObject<HTMLElement | null>, onEscape:
     const onKey = (e: KeyboardEvent) => {
       const el = ref.current;
       if (!el) return;
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); esc.current(); return; }
+      // React listens on the document too (it hydrates the whole page), so a field inside that handled its own
+      // Escape (a search clearing, a menu closing) cannot stop this listener; it marks the event instead.
+      if (e.key === 'Escape') { if (e.defaultPrevented || e.cancelBubble) return; e.preventDefault(); e.stopPropagation(); esc.current(); return; }
       if (e.key !== 'Tab') return;
       const items = [...el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.offsetParent !== null || x === document.activeElement);
       if (!items.length) { e.preventDefault(); return; }

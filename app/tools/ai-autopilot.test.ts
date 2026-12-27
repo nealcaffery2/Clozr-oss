@@ -159,13 +159,13 @@ test('a call of 20 seconds or more is answered; a voicemail, no-answer or short 
 
 // ---- the words ----
 const who = whoOf({ name: 'Ann Lee', agent: 'Riley Bot', company: 'Acme Homes', address: '1204 Oak St, San Antonio, TX 78209', source: 'jotform' });
-test('the first texts: name, company, the street, no price, no dashes, short with the opt-out line', () => {
+test('the first texts: name, company, the street, no price, no dashes, short, no opt-out line added', () => {
   for (const kind of ['first', 'missed_call', 'after_hours'] as const) {
     const t = withOptOut(speedText(kind, who));
     assert.ok(t.includes('Riley') && t.includes('Acme Homes') && t.includes('1204 Oak St'), t);
     assert.equal(mentionsMoney(t), false, t);
     assert.equal(/[–—]/.test(t), false, t);
-    assert.ok(t.endsWith('Reply STOP to opt out.'), t);
+    assert.ok(!/reply stop/i.test(t), t);
     assert.ok(t.length <= 320, String(t.length));
   }
   assert.ok(speedText('first', who).includes('Thanks for reaching out'));

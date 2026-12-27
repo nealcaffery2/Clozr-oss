@@ -46,14 +46,16 @@ export function KeyNumbers({ V }: { V: ClozrView }) {
   );
 }
 
-/** Property facts editable on the card (lot has no column yet). */
+/** Property facts editable on the card. Lot is text so "0.2 ac" types as it reads (lib/crm-write lotSqftOf). */
 const PROP_FIELDS: Record<string, string> = {
   Beds: 'property.beds',
   Baths: 'property.baths',
   Sqft: 'property.sqft',
   Year: 'property.year',
+  Lot: 'property.lot',
   Type: 'property.type',
 };
+const TEXT_FIELDS = new Set(['property.type', 'property.lot']);
 
 function Row({ k, children }: { k: string; children: React.ReactNode }) {
   return (
@@ -94,8 +96,8 @@ export function PropertyDetails({ V, bare }: { V: ClozrView; bare?: boolean }) {
             <Row key={f.k} k={f.k === 'Sqft' ? 'Square feet' : f.k === 'Year' ? 'Year built' : f.k === 'Lot' ? 'Lot size' : f.k === 'Type' ? 'Property type' : f.k}>
               {field ? (
                 <span className="rec-money" data-testid={`compr-${f.k.toLowerCase()}`}>
-                  <InlineField recordId={V.P.id} field={'card:' + field} label={f.k} type={field === 'property.type' ? 'text' : 'number'}
-                    value={value === '—' ? null : field === 'property.type' ? value : Number(value.replace(/,/g, '')) || null}
+                  <InlineField recordId={V.P.id} field={'card:' + field} label={f.k} type={TEXT_FIELDS.has(field) ? 'text' : 'number'}
+                    value={value === '—' ? null : TEXT_FIELDS.has(field) ? value : Number(value.replace(/,/g, '')) || null}
                     format={() => (value === '—' ? '' : value)} placeholder="Add"
                     readOnly={canEdit ? false : 'Read-only: you can’t edit this record'}
                     onSave={(v) => V.saveSellerField(field, v)} />

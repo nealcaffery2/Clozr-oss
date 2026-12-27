@@ -17,8 +17,16 @@ export const EXCLUDE_TAG = 'compr-master-exclude';
 export const DEMO_TAG = 'compr-demo';
 /** Ran the free report on underwriting.example.com and asked for it by email (Compr /api/guest-lead): warm, not cold. */
 export const FREE_REPORT_TAG = 'compr-free-report';
+/**
+ * Asked for something by email: a free report, a newsletter or a
+ * guide, or a vendor we work with. The rule:
+ * anyone who opted in or is a vendor is never limited like a cold prospect, so
+ * they get the workspace's own mail, never the capped warmed inboxes.
+ */
+export const OPT_IN_TAGS = [FREE_REPORT_TAG, 'compr-calculators', 'compr-book', 'compr-brief', 'compr-comp-school', 'vendor'] as const;
 
-const DNC = new Set(['dnc', 'do not contact', 'do-not-contact', 'secret-blacklist']);
+const SECRET = new Set(['secret-blacklist']);
+const DNC_TAG = new Set(['dnc', 'do not contact', 'do-not-contact']);
 
 export type PlanPerson = {
   kind: 'buyer' | 'seller';
@@ -32,6 +40,8 @@ export type PlanPerson = {
   hasSignup: boolean;
   emailSafe: boolean | null;
   emailStatus: string | null;
+  /** A contact_opt_outs row (a STOP reply), not an imported list flag. */
+  optedOut?: boolean;
 };
 
 export type Hours = { enabled?: boolean; start?: string; end?: string; days?: number[] };
@@ -59,9 +69,9 @@ export function isCustomer(p: Pick<PlanPerson, 'tags' | 'hasSignup'>): boolean {
  * time with the rep hears from the rep's own domain.
  */
 export function emailLane(p: PlanPerson, compr: boolean): 'cold' | 'relationship' {
-  if (isCustomer(p)) return 'relationship';
+  if (isCustomer(p) || p.optedIn) return 'relationship';
   const tags = normTags(p.tags);
-  if (tags.includes(DEMO_TAG) || tags.includes(FREE_REPORT_TAG)) return 'relationship';
+  if (tags.includes(DEMO_TAG) || OPT_IN_TAGS.some((t) => tags.includes(t))) return 'relationship';
   if (tags.includes(COLD_TAG)) return 'cold';
   if (compr && p.kind === 'buyer') return 'cold';
   return 'relationship';
@@ -74,16 +84,25 @@ export function autoSendOn(compr: boolean, settings: { auto_send?: boolean } | n
   return compr;
 }
 
-/** Why this step must not go out. Null means send. */
-export function planBlock(p: PlanPerson, channel: 'email' | 'sms', _lane: 'cold' | 'relationship', gate: SendGate): string | null {
+/** A verifier or the record's toggle said this address is no good (migration 475 sets 'invalid'). */
+export const badEmailStatus = (s: string | null | undefined) => ['invalid', 'disposable'].includes((s ?? '').trim().toLowerCase());
+
+/** Why this step must not go out. Null means send. Buyers keep the do-not-call tag. Sellers do not, unless the caller says so (a Compr plan). */
+export function planBlock(
+  p: PlanPerson, channel: 'email' | 'sms', _lane: 'cold' | 'relationship', gate: SendGate, opts?: { honorDncTag?: boolean },
+): string | null {
   if (p.archived) return 'archived';
   const tags = normTags(p.tags);
-  if (p.blacklisted || tags.some((t) => DNC.has(t))) return 'do not contact';
+  if (p.kind === 'seller' && p.optedOut) return 'asked to stop';
+  if (p.blacklisted || tags.some((t) => SECRET.has(t))) return 'do not contact';
+  const honorDnc = opts?.honorDncTag ?? p.kind !== 'seller';
+  if (honorDnc && tags.some((t) => DNC_TAG.has(t))) return 'do not contact';
   if (tags.includes(EXCLUDE_TAG)) return 'excluded from Compr sends';
   if (channel === 'email') {
     const e = (p.email ?? '').trim().toLowerCase();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return 'no email';
     if (gate.suppressed) return 'email unsubscribed or bounced';
+    if (badEmailStatus(p.emailStatus)) return 'email marked bad';
     return null;
   }
   return (p.phone ?? '').replace(/\D/g, '').length >= 10 ? null : 'no mobile number';
@@ -180,4 +199,114 @@ export function skipTitle(channel: string): string {
   if (channel === 'email') return 'Email skipped';
   if (channel === 'tag') return 'Tag skipped';
   return 'Step skipped';
+}
+
+/** A full texting line, with no new-line ramp. A workspace can raise settings.dialer.line_daily_cap. */
+export const SELLER_LINE_CAP_DEFAULT = 600;
+
+export type DialerCaps = {
+  lineDailyCap: number;
+  /** Null: each inbox keeps its own daily_cap. A number replaces every inbox. */
+  inboxDailyCap: number | null;
+  windowStart: string;
+  windowEnd: string;
+  allowColdAiRvm: boolean;
+};
+
+const pos = (v: unknown): number | null => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+
+/** Seller drip caps from settings.dialer. Missing keys use the line's full cap and each inbox's own cap. */
+export function dialerCaps(settings: { dialer?: Record<string, unknown> } | null | undefined): DialerCaps {
+  const d = settings?.dialer ?? {};
+  return {
+    lineDailyCap: pos(d.line_daily_cap) ?? SELLER_LINE_CAP_DEFAULT,
+    inboxDailyCap: pos(d.inbox_daily_cap),
+    windowStart: typeof d.send_window_start === 'string' && d.send_window_start ? d.send_window_start : '09:00',
+    windowEnd: typeof d.send_window_end === 'string' && d.send_window_end ? d.send_window_end : '18:00',
+    allowColdAiRvm: d.allow_cold_ai_rvm === true,
+  };
+}
+
+function hm(v: string, fallback: number): number {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+  if (!m) return fallback;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  if (h > 23 || min > 59) return fallback;
+  return h * 60 + min;
+}
+
+/**
+ * Opted-in seller plans go out as soon as the tick runs, inside 9 AM to 6 PM
+ * local, Monday through Saturday, until the day's cap. Outside that, or once
+ * the cap is hit, they wait for the next open 9 AM. No hourly ramp.
+ */
+export function sellerSendSlot(
+  now: Date, tz: string, windowStart: string, windowEnd: string, sentToday: number, cap: number,
+  days: number[] = [1, 2, 3, 4, 5, 6],
+): { send: boolean; holdUntil: string | null; reason: string | null } {
+  const startMin = hm(windowStart, 9 * 60);
+  const endMin = hm(windowEnd, 18 * 60);
+  const openDay = (t: Date) => days.includes(localParts(t, tz).weekday);
+  const minsOf = (t: Date) => {
+    const p = localParts(t, tz);
+    return p.hour * 60 + p.minute;
+  };
+  const nextStart = (from: Date): Date => {
+    for (let step = 0; step <= 8 * 24 * 4; step++) {
+      const t = new Date(from.getTime() + step * 15 * 60_000);
+      const mins = minsOf(t);
+      if (openDay(t) && mins >= startMin && mins < startMin + 15) return t;
+    }
+    return new Date(from.getTime() + 15 * 3_600_000);
+  };
+  const mins = minsOf(now);
+  const inside = openDay(now) && mins >= startMin && mins < endMin;
+  if (Number.isFinite(cap) && sentToday >= cap) {
+    const after = inside || mins < endMin ? new Date(now.getTime() + Math.max(15, endMin - mins + 30) * 60_000) : now;
+    return { send: false, holdUntil: nextStart(after).toISOString(), reason: 'at the daily cap' };
+  }
+  if (!inside) return { send: false, holdUntil: nextStart(now).toISOString(), reason: 'outside 9 AM to 6 PM' };
+  return { send: true, holdUntil: null, reason: null };
+}
+
+export function hasUnfilledMerge(body: string): boolean {
+  return body.includes('{{');
+}
+
+const MOBILE_KIND = /mobile|cell|wireless/i;
+
+/** Kind is a mobile, or unset (the primary number on the record). Landline is not. */
+export function isMobileKind(kind: string | null | undefined): boolean {
+  const k = (kind ?? '').trim();
+  if (!k) return true;
+  if (/land/i.test(k)) return false;
+  return MOBILE_KIND.test(k);
+}
+
+export type MobileRow = { phone: string | null; kind?: string | null; wrong?: boolean; position?: number };
+
+const digits = (p: string | null | undefined) => (p ?? '').replace(/\D/g, '');
+const samePhone = (a: string | null | undefined, b: string | null | undefined) => {
+  const da = digits(a);
+  const db = digits(b);
+  return da.length >= 10 && db.length >= 10 && da.slice(-10) === db.slice(-10);
+};
+
+/**
+ * Primary when it is a mobile and not marked wrong. Else the first other
+ * mobile that is not wrong. Imported do-not-call flags are ignored.
+ */
+export function textableMobile(primary: string | null | undefined, others: readonly MobileRow[]): string | null {
+  const row = others.find((r) => samePhone(r.phone, primary));
+  const primaryWrong = !!row?.wrong;
+  const primaryMobile = isMobileKind(row ? row.kind : null);
+  if (primary && digits(primary).length >= 10 && primaryMobile && !primaryWrong) return primary;
+  const next = [...others]
+    .filter((r) => !samePhone(r.phone, primary) && !r.wrong && isMobileKind(r.kind) && digits(r.phone).length >= 10)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0))[0];
+  return next?.phone ?? null;
 }

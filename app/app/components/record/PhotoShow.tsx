@@ -7,7 +7,9 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
-import { isGalleryImage } from '@/lib/house-photos';
+import { loadDealAlbum } from '@/lib/deal-files';
+import { collectPhotos, isGalleryImage } from '@/lib/house-photos';
+import { ChevronLeft, ChevronRight, X } from '@/lib/icons';
 
 const EASE = 'cubic-bezier(.23, 1, .32, 1)';
 /** Modals use the lg elevation from DESIGN.md. */
@@ -92,6 +94,7 @@ export function PhotoShow({ V }: { V: ClozrView }) {
               <div role="status" style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--line, #d4d4d8)', marginTop: 2, fontVariantNumeric: 'tabular-nums' }}>{show.index + 1} of {show.photos.length}</div>
             ) : null}
           </div>
+          <DownloadPhotos key={show.id} photos={show.photos} title={show.title} dealId={show.dealId} />
           <IconButton label="Close photos" onClick={V.closePhotoShow}><IconX /></IconButton>
         </div>
         <div
@@ -146,6 +149,56 @@ export function PhotoShow({ V }: { V: ClozrView }) {
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+
+function DownloadPhotos({ photos, title, dealId }: { photos: string[]; title: string; dealId?: number | null }) {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  if (!photos.some(isGalleryImage)) return null;
+
+  async function download() {
+    setBusy(true);
+    try {
+      const { default: JSZip } = await import('jszip');
+      const album = collectPhotos([...(dealId ? await loadDealAlbum(dealId) : []), ...photos]).filter(isGalleryImage);
+      const zip = new JSZip();
+      let saved = 0;
+      for (const [index, photo] of album.entries()) {
+        setMessage(`Preparing ${index + 1} of ${album.length}…`);
+        try {
+          const response = await fetch(photo, { signal: AbortSignal.timeout(30000) });
+          if (!response.ok) continue;
+          const blob = await response.blob();
+          const ext = blob.type.match(/^image\/([a-z0-9]+)/i)?.[1] ??
+            (blob.type === 'application/octet-stream' && new URL(photo).pathname.match(/\.(jpg|jpeg|png|webp|heic|avif)$/i)?.[1]);
+          if (!blob.size || !ext) continue;
+          zip.file(`${String(index + 1).padStart(3, '0')}.${ext === 'jpeg' ? 'jpg' : ext}`, blob);
+          saved++;
+        } catch { /* Keep the rest of the album if a source blocks downloads. */ }
+      }
+      if (!saved) throw new Error('No readable images');
+      const url = URL.createObjectURL(await zip.generateAsync({ type: 'blob' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = (title.replace(/[<>:"/\\|?*]+/g, '').trim() || 'Property') + ' photos.zip';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+      setMessage(saved === album.length ? '' : `Saved ${saved} of ${album.length}. The remaining photos could not be downloaded.`);
+    } catch {
+      setMessage('Could not download photos. Try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ textAlign: 'right', maxWidth: '52%' }}>
+      <button type="button" disabled={busy} className={focusRing} style={{ minHeight: 32, padding: '4px 8px' }} onClick={download}>
+        {busy ? 'Preparing ZIP…' : 'Download all photos'}
+      </button>
+      <div role="status" style={{ fontSize: 12 }}>{message}</div>
     </div>
   );
 }
@@ -219,17 +272,12 @@ function IconButton({ label, onClick, style, children }: {
 
 function IconX() {
   return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-      <path d="M18 6 6 18" />
-      <path d="M6 6l12 12" />
-    </svg>
+    <X aria-hidden size={16} />
   );
 }
 
 function IconChevron({ dir }: { dir: 'left' | 'right' }) {
   return (
-    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      {dir === 'left' ? <path d="m15 18-6-6 6-6" /> : <path d="m9 18 6-6-6-6" />}
-    </svg>
+    dir === 'left' ? <ChevronLeft size={18} aria-hidden="true" /> : <ChevronRight size={18} aria-hidden="true" />
   );
 }

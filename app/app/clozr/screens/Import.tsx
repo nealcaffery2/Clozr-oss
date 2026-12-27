@@ -13,7 +13,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles } from '@/lib/icons';
 import { ReadOnlyNote } from '@/components/ViewAs';
 import type { ClozrView } from '@/app/clozr/view';
 import { Empty } from '@/components/ds/Empty';

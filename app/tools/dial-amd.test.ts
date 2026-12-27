@@ -2,7 +2,28 @@
 // read off Talkr's stream, and what the session does with it.
 // Run: npx tsx tools/dial-amd.test.ts
 import assert from 'node:assert/strict';
-import { MACHINE_HANGUP_EVENT, VM_DROPPED_EVENT, afterVmDrop, isMachineAnsweredBy, lineEvent, lineFromLabel, lineStateLabel, machineFromEvent, nextLineState, onMachine } from '../lib/power-dialer';
+import { MACHINE_HANGUP_EVENT, MIN_TALK_MS, VM_DROPPED_EVENT, afterVmDrop, isMachineAnsweredBy, lineEvent, lineFromLabel, lineStateFromReport, lineStateLabel, machineFromEvent, nextLineState, onMachine, sessionCallNeedsWrapUp } from '../lib/power-dialer';
+
+// ---- a wrap-up is for a call the rep talked on (2026-11-24: a voicemail Talkr
+// pulled off the line after one second opened a wrap-up and a call summary)
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 1_000 }), false, 'a second on the line is not a conversation');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 0 }), false, 'never put on with anyone');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: MIN_TALK_MS - 1 }), false);
+assert.equal(sessionCallNeedsWrapUp({ liveMs: MIN_TALK_MS }), true, 'a real call, verdict not known yet');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 45_000, answeredBy: null }), true, 'a person');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 45_000, answeredBy: 'human' }), true);
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 6_000, answeredBy: 'machine_start' }), false, 'a machine Talkr took off the line');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 9_000, answeredBy: 'machine_rep' }), false, 'the rep called it a machine');
+assert.equal(sessionCallNeedsWrapUp({ liveMs: 9_000, abandoned: true }), false, 'heard the recording, never the rep');
+
+// ---- the panel from Talkr's own account of the batch, for when the stream dropped it
+assert.equal(lineStateFromReport({ id: 'a', status: 'in_progress', answered_by: null, abandoned: false, winner: true }), 'talking');
+assert.equal(lineStateFromReport({ id: 'a', status: 'in_progress', answered_by: null, abandoned: false, winner: false }), 'ringing', 'answered, not this rep\'s call');
+assert.equal(lineStateFromReport({ id: 'a', status: 'in_progress', answered_by: 'machine_start', abandoned: false, winner: true }), 'machine');
+assert.equal(lineStateFromReport({ id: 'a', status: 'completed', answered_by: 'machine_start', abandoned: false, winner: true }), 'machine');
+assert.equal(lineStateFromReport({ id: 'a', status: 'completed', answered_by: null, abandoned: true, winner: false }), 'abandoned');
+assert.equal(lineStateFromReport({ id: 'a', status: 'canceled', answered_by: null, abandoned: false, winner: false }), 'canceled');
+assert.equal(lineStateFromReport({ id: 'a', status: 'ringing', answered_by: null, abandoned: false, winner: false }), 'ringing');
 
 // ---- Talkr's verdicts
 assert.equal(isMachineAnsweredBy('machine_end_beep'), true);
@@ -76,4 +97,52 @@ console.log('dial-amd: ok');
   assert.equal(lineFromLabel('+12105558073', org, fmt), '(210) 555-8073', 'a line with no label is just the number');
   assert.equal(lineFromLabel('+13145550100', org, fmt), '(314) 555-0100', 'a number the org does not list is shown as it came');
   assert.equal(lineFromLabel(null, org, fmt), null);
+}
+
+// ---- a buyer queued from a deal: the pitch script reads that house (2026-11-24:
+// the dialer rang buyers queued from a deal and showed nothing about the house)
+{
+  const { mergeFieldsFor } = await import('../lib/script-doc');
+  const buyer = {
+    kind: 'buyer' as const, name: 'Phu Vo', stage: 'Active', phone: '+17135550100', address: 'Houston',
+    facts: [['On deal', '9 Other St (Closed)'], ['Latest offer', '$90,000']] as Array<[string, string]>, openTasks: [], open: () => undefined,
+  };
+  assert.equal(mergeFieldsFor(buyer, {}).deal_property, '9 Other St', 'no pitch: the deal they are on');
+  const pitch = { dealId: 'd7', address: '418 Mesa Ridge, San Antonio, TX 78201', price: '$185,000', arv: '$260,000', rehab: '$40,000', bedsBaths: '3bd/2ba', sqft: '1,640', year: '1978', type: 'Single family', condition: 'Needs work', stage: 'Ready To Market', photo: '', link: '', open: () => undefined };
+  const v = mergeFieldsFor({ ...buyer, pitch }, {});
+  assert.equal(v.deal_property, '418 Mesa Ridge, San Antonio, TX 78201');
+  assert.equal(v.asking, '$185,000', 'our price, not their last offer on another house');
+  assert.equal(v.arv, '$260,000');
+  assert.equal(v.beds_baths, '3bd/2ba');
+  assert.equal(v.condition, 'Needs work');
+}
+
+// ---- two reps, one buyer: who is left off a call queue, and the sentence that says so
+{
+  const { overlapOf } = await import('../lib/buyer-overlap');
+  const name = (id: string) => ({ n: 'Alex', t: 'Morgan' } as Record<string, string>)[id] ?? 'A teammate';
+  // Alex called 28 of the 128 picked and talked with 8 of them.
+  const rows = Array.from({ length: 28 }, (_, i) => ({ buyerId: i + 1, calledBy: 'n', talkedBy: i < 8 ? 'n' : null, whiteFlag: false }));
+  const o = overlapOf(rows, 128, name);
+  assert.equal(o.held.size, 8);
+  assert.deepEqual([...o.held].sort((a, b) => a - b), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(o.line, 'Alex has called 28 of these 128 and talked with 8. Those 8 stay with Alex.');
+  // Called, never reached: nobody is held, the rep is still told.
+  const rung = overlapOf([{ buyerId: 1, calledBy: 'n', talkedBy: null, whiteFlag: false }], 10, name);
+  assert.equal(rung.held.size, 0);
+  assert.equal(rung.line, 'Alex has called 1 of these 10.');
+  // The white flag list is never held, whoever talked to them.
+  const partner = overlapOf([{ buyerId: 7, calledBy: 'n', talkedBy: 'n', whiteFlag: true }], 5, name);
+  assert.equal(partner.held.size, 0);
+  assert.match(partner.line, /1 buyer on the white flag list kept\.$/);
+  // Nobody else has called any of them: nothing to say.
+  assert.equal(overlapOf([], 40, name).line, '');
+  // Two reps each talked to some.
+  const two = overlapOf([
+    { buyerId: 1, calledBy: 'n', talkedBy: 'n', whiteFlag: false },
+    { buyerId: 2, calledBy: 't', talkedBy: 't', whiteFlag: false },
+    { buyerId: 3, calledBy: 't', talkedBy: null, whiteFlag: false },
+  ], 9, name);
+  assert.equal(two.held.size, 2);
+  assert.match(two.line, /2 buyers left off: they stay with whoever talked to them\.$/);
 }

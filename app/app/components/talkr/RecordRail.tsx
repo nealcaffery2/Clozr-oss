@@ -13,17 +13,21 @@
  */
 
 import { useState, type ReactNode } from 'react';
-import { CheckSquare, ChevronDown, Home, Mail, MapPin, Phone, Sparkles } from 'lucide-react';
+import { CheckSquare, ChevronDown, Home, Mail, MapPin, Phone, Sparkles } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
-import type { ClozrRecord } from './CallContext';
+import type { ClozrRecord, PitchDeal } from './CallContext';
 import { useLeadMemory } from '@/app/components/record/LeadMemoryCard';
 import { demoLeadMemory } from '@/lib/lead-memory-client';
 
 const fact = (r: ClozrRecord, label: string) => r.facts.find(([k]) => k === label)?.[1] ?? '';
 
-export function RecordRail({ V, record, onText, actions, between }: {
+export function RecordRail({ V, record, onText, actions, between, pitch = true, head = true }: {
   V: ClozrView;
   record: ClozrRecord;
+  /** False where the host already shows the name, stage and actions (the Dialer console's record header): the contact rows only. */
+  head?: boolean;
+  /** False where the caller shows the house being pitched itself, above everything (the power dialer on a call). */
+  pitch?: boolean;
   onText: (phone: string) => void;
   /** Request contract and the like, beside Open record. */
   actions?: ReactNode;
@@ -32,7 +36,8 @@ export function RecordRail({ V, record, onText, actions, between }: {
 }) {
   return (
     <div className="rr">
-      <ContactCard record={record} onText={onText} actions={actions} />
+      <ContactCard record={record} onText={onText} actions={actions} head={head} />
+      {pitch && record.pitch && <PitchCard pitch={record.pitch} />}
       <SmartBrief V={V} record={record} />
       {between}
       {record.kind === 'seller' ? <SellerCards record={record} /> : <BuyerCards record={record} />}
@@ -40,20 +45,57 @@ export function RecordRail({ V, record, onText, actions, between }: {
   );
 }
 
-function ContactCard({ record, onText, actions }: { record: ClozrRecord; onText: (phone: string) => void; actions?: ReactNode }) {
+function ContactCard({ record, onText, actions, head }: { record: ClozrRecord; onText: (phone: string) => void; actions?: ReactNode; head: boolean }) {
   return (
     <section className="rr-card" aria-label="Contact">
-      <h2 className="rr-name">{record.name}</h2>
-      <p className="rr-meta">{record.kind === 'buyer' ? 'Buyer' : 'Seller'}{record.stage ? ` · ${record.stage}` : ''}</p>
+      {head && <h2 className="rr-name">{record.name}</h2>}
+      {head && <p className="rr-meta">{record.kind === 'buyer' ? 'Buyer' : 'Seller'}{record.stage ? ` · ${record.stage}` : ''}</p>}
       <ul className="rr-rows">
         <li><Phone size={13} aria-hidden /><span>{record.phone || 'No phone'}</span>{record.phone && <button type="button" className="rr-link" onClick={() => onText(record.phone)}>Text</button>}</li>
         {record.email && <li><Mail size={13} aria-hidden /><span className="rr-ellipsis">{record.email}</span></li>}
         {record.address && <li><MapPin size={13} aria-hidden /><span>{record.address}</span></li>}
       </ul>
-      <div className="rr-actions">
-        <button type="button" className="rr-btn" onClick={record.open}>Open record</button>
-        {actions}
+      {head && (
+        <div className="rr-actions">
+          <button type="button" className="rr-btn" onClick={record.open}>Open record</button>
+          {actions}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/**
+ * The house this buyer is being called about: they were queued from a deal, so
+ * the rep pitches that one. Above everything but the name, because it is what
+ * the call is for.
+ */
+export function PitchCard({ pitch, compact }: { pitch: PitchDeal; compact?: boolean }) {
+  const specs = [pitch.bedsBaths, pitch.sqft ? `${pitch.sqft} sf` : '', pitch.year ? `built ${pitch.year}` : '', pitch.type].filter(Boolean).join(' · ');
+  return (
+    <section className="rr-card rr-pitch" aria-label="The house you are pitching">
+      <h2 className="rr-h"><Home size={13} aria-hidden />Pitching this house</h2>
+      <div className="rr-pitch-body">
+        {/* eslint-disable-next-line @next/next/no-img-element -- a deal photo on any host (COMPR, storage, a listing) */}
+        {pitch.photo && !compact && <img className="rr-pitch-photo" src={pitch.photo} alt="" loading="lazy" />}
+        <div className="min-w-0">
+          <p className="rr-addr">{pitch.address}</p>
+          {specs && <p className="rr-meta">{specs}</p>}
+        </div>
       </div>
+      <Facts rows={[
+        ['Price', pitch.price],
+        ['ARV', pitch.arv],
+        ['Rehab', pitch.rehab],
+        ['Condition', pitch.condition],
+        ...(compact ? [] : [['Stage', pitch.stage] as [string, string]]),
+      ]} />
+      {!compact && (
+        <div className="rr-actions">
+          <button type="button" className="rr-btn" onClick={pitch.open}>Open deal</button>
+          {pitch.link && <a className="rr-btn" href={pitch.link} target="_blank" rel="noreferrer">Buyer page</a>}
+        </div>
+      )}
     </section>
   );
 }
@@ -101,7 +143,7 @@ function SmartBrief({ V, record }: { V: ClozrView; record: ClozrRecord }) {
   );
 }
 
-function Facts({ rows }: { rows: Array<[string, string]> }) {
+export function Facts({ rows }: { rows: Array<[string, string]> }) {
   const shown = rows.filter(([, v]) => v && v !== '—');
   if (shown.length === 0) return null;
   return (

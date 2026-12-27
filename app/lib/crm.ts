@@ -23,6 +23,7 @@
 import { bellFromComms } from './bell-events';
 import { notifLink } from './notif-target';
 import { isReplyCat, replyTone } from './reply-tone';
+import { senderOf } from './sms-banner';
 import {
   D,
   type ActionPlan, type Buyer, type CalendarDay, type Comp, type Communication, type Deal, type Enrollment, type InboxItem,
@@ -34,7 +35,7 @@ import { emailPlain, looksLikeHtml } from './email-html';
 import { supabase } from './supabase';
 import { reportClientError } from './client-errors';
 import { listingUrl } from './dispo';
-import { canonicalPhotos, collectPhotos, isGalleryImage, photosLineUrls, urlsIn } from './house-photos';
+import { canonicalPhotos, collectPhotos, isGalleryImage, photoKey, photosLineUrls, urlsIn } from './house-photos';
 import { contractSla, localIsoDay, plusIsoDays, type ContractSla } from './deal-close';
 import { PIPELINE_STAGES, buyerStageOf, clozrHeldStage, podioStageLabel, type PodioSubmission } from './stages';
 import { teamTc } from './team';
@@ -47,9 +48,12 @@ import { BULK_BUYER_SOURCE, PROSPECT_LISTS, cleanTags, prospectListId } from './
 import { isTireKicker } from './tire-kicker';
 import { type KeyCol, type Page, keysetRead } from './keyset';
 import { DELTA_MAX_AGE_MS, type RowCache, mergeDelta, newestStamp, sinceOf } from './delta-rows';
-import { vendorSellersByDeal, type SellerPartyRow } from './vendor-sellers';
+import { partyFindByDeal, vendorSellersByDeal, type SellerPartyRow } from './vendor-sellers';
+import { parseSlugPath, recordLinkIndex } from './slug-links';
 import { chunkIds } from './lead-refresh';
 import { onWorkspaceReset } from './active-workspace';
+import { loadRows, saveRows } from './row-store';
+import { touchesOf } from './touches';
 
 /** The slice of the graph this module can speak for. */
 export type LiveData = {
@@ -205,11 +209,22 @@ type SellerRow = {
   assigned_to: string | null; tags: string[] | null;
   /** Migration 282: when and how the seller was last reached, kept by trigger. On rows from crm_sellers; a paged row has neither. */
   last_touch_at?: string | null; last_touch_channel?: string | null;
+  /** Migration 477: [calls, answered, texts, emails, rvms, inbound] when any is above zero (lib/touches.ts). */
+  touches?: unknown;
+  /** Migration 479. */
+  dial_state?: string | null; dial_passes?: number | null; dial_last_pass_at?: string | null; dial_state_reason?: string | null;
   properties: PropertyRow | null;
 };
+/** properties.lot_sqft as the record shows it: "8,712 sqft · 0.20 ac", or "—". */
+export function lotLabel(sqft: number | null | undefined): string {
+  if (sqft == null || !(sqft > 0)) return '—';
+  return `${Math.round(sqft).toLocaleString('en-US')} sqft · ${(sqft / 43560).toFixed(2)} ac`;
+}
 type PropertyRow = {
   id: number; line1: string; city: string | null; state: string | null; zip: string | null;
   beds: number | null; baths: number | null; sqft: number | null; year_built: number | null;
+  /** Migration 505 adds it to crm_sellers; COMPR fills it. */
+  lot_sqft?: number | null;
   property_type: string | null; apn: string | null;
   /** Geocoded point, for the People map. */
   lat?: number | null; lng?: number | null;
@@ -238,8 +253,9 @@ type CommRow = {
  * blast used to send that house's facts (or none) for this one.
  */
 export type DealProp = {
+  apn?: string | null;
   line1: string; city: string | null; state: string | null; zip: string | null; lat?: number | null; lng?: number | null;
-  beds?: number | string | null; baths?: number | string | null; sqft?: number | null; year_built?: number | null; property_type?: string | null;
+  beds?: number | string | null; baths?: number | string | null; sqft?: number | null; year_built?: number | null; lot_sqft?: number | null; property_type?: string | null;
 };
 
 type DealRow = {
@@ -252,6 +268,7 @@ type DealRow = {
   hero_image_url: string | null; buyer_report_url: string | null; compr_cma_url: string | null;
   /** Migration 120: the submission's source photo link (Podio Photos, a folder, a listing). */
   photos_url?: string | null;
+  source_id?: string | null;
   contract_date: string | null; close_date: string | null;
   option_ends_on?: string | null; buyer_option_ends_on?: string | null;
   owner_id: string | null;
@@ -266,7 +283,7 @@ type DealRow = {
   dispo_rep_id?: string | null; tc_rep_id?: string | null; marketing_started_on?: string | null;
   // Deal Tracker columns (migration 45).
   tracker_no: number | null; closed_on: string | null; sold_price: number | null;
-  property_id: number | null; lead_stage: string | null; asking_price: number | null; submitted_at: string | null; target_assignment: number | null;
+  property_id: number | null; lead_stage: string | null; asking_price: number | null; motivation: string | null; submitted_at: string | null; target_assignment: number | null;
   marketing_headline: string | null; marketing_description: string | null; marketing_url: string | null; garage_spaces: number | null;
   price_drop: number | null; marketed_price: number | null; marketed_fee: number | null;
   dispo_upsell: number | null; dispo_fee: number | null; transaction_type: string | null;
@@ -310,6 +327,8 @@ type BuyerRow = {
   buyer_type: string | null; criteria: unknown; vetted_at: string | null; vip: boolean; blacklisted_at: string | null;
   preferred_channel: string; created_at: string; last_activity_at: string | null; tags: string[] | null;
   entity_type: string | null;
+  /** Migration 477: [calls, answered, texts, emails, rvms, inbound] when any is above zero (lib/touches.ts). */
+  touches?: unknown;
 };
 type VendorRow = {
   id: number; business_name: string; contact_name: string | null; email: string | null;
@@ -319,6 +338,8 @@ type VendorRow = {
   city?: string | null; state?: string | null; office_address?: string | null; is_main_poc?: boolean;
   /** Migration 398: their job title at the company. */
   title?: string | null;
+  /** Migration 498: their site, and where deals get submitted to them. */
+  website?: string | null; submission_url?: string | null;
   /** Migration 91: the source's true count, kept by refresh_vendor_source_stats. */
   deals_brought?: number | null; offers_sent?: number | null; offers_accepted?: number | null; deals_closed?: number | null;
 };
@@ -329,6 +350,8 @@ export type NotificationRow = {
   user_id?: string | null;
   /** Migration 152: the other side's number on a text notification. */
   phone_key?: string | null;
+  /** An email reply's message (migration 291: { comm_id }). */
+  payload?: { comm_id?: number | string } | null;
 };
 type PinRow = { id: number; pinned_at: string | null; pinned_by: string | null };
 
@@ -351,6 +374,10 @@ export function mapNotificationRow(n: NotificationRow, dispoSeller: number | nul
     link: notifLink(n, dispoSeller),
     // A reply's words say whether it is worth a look (lib/reply-tone).
     ...(isReplyCat(n.category) ? { tone: replyTone(n.body) } : {}),
+    ...(n.category === 'inbound_sms' ? { who: senderOf(n.title), preview: n.body ?? '' } : {}),
+    // The exact message: a text by when it came in and its words, an email reply by its id (lib/msg-focus).
+    ...(n.category === 'inbound_sms' ? { focus: { at: n.created_at, body: n.body ?? '' } }
+      : n.category === 'Email reply' && Number(n.payload?.comm_id) > 0 ? { focus: { commId: Number(n.payload!.comm_id) } } : {}),
   };
 }
 type ActivityRow = {
@@ -424,7 +451,7 @@ function mapProperty(p: PropertyRow | null | undefined, fallbackAddress: string 
     baths: Number(p.baths ?? 0),
     sqft: p.sqft ?? 0,
     year: p.year_built ?? 0,
-    lot: '—',
+    lot: lotLabel(p.lot_sqft),
     type: p.property_type || '—',
     // No photo until a source sends one; the screens fall back to a placeholder.
     img: '',
@@ -444,7 +471,9 @@ function mapVendor(v: VendorRow) {
     contact: v.contact_name || '—',
     phone: v.phone || '—',
     email: v.email || '—',
-    market: marketLabel(markets[0]) || 'All',
+    // The markets they serve, never their office: a Charlotte title company that closes in SC is an SC market.
+    market: markets.length > 1 ? `${markets.slice(0, 2).join(', ')}${markets.length > 2 ? ` +${markets.length - 2}` : ''}` : marketLabel(markets[0]) || 'All',
+    marketsFull: markets.map((m) => marketLabel(m) || m).join(', '),
     rating: 0,
     note: v.notes || '',
     city: place.city || '',
@@ -453,6 +482,8 @@ function mapVendor(v: VendorRow) {
     office: v.office_address || '',
     mainPoc: !!v.is_main_poc,
     title: v.title || '',
+    website: v.website || '',
+    submitUrl: v.submission_url || '',
     subs: v.deals_brought ?? 0,
     offered: v.offers_sent ?? 0,
     accepted: v.offers_accepted ?? 0,
@@ -568,11 +599,11 @@ const commCols = (agent: boolean) => (agent ? COMM_COLS + ',ai_agent_key' : COMM
 const activityCols = (agent: boolean) => (agent ? ACTIVITY_COLS + ',ai_agent_key' : ACTIVITY_COLS);
 /** False once the database says tasks.automated is missing (the app shipped before migration 291 ran). */
 let taskAutoColumn = true;
-/** A task read that leaves out automated steps, and reads them all when the column is not there yet. */
+/** A task read that leaves out automated steps and tasks held by a paused plan (460), and reads them all when the columns are not there yet. */
 async function withTaskAutoColumn<T extends { error: { message: string } | null }>(make: (auto: boolean) => PromiseLike<T>): Promise<T> {
   if (taskAutoColumn) {
     const r = await make(true);
-    if (!r.error || !/automated/.test(r.error.message)) return r;
+    if (!r.error || !/automated|held/.test(r.error.message)) return r;
     taskAutoColumn = false;
   }
   return make(false);
@@ -651,10 +682,18 @@ export async function loadRecordFeedRows(workspaceId: number, sellerId: number, 
     agentFaces(workspaceId),
   ]);
   if (acts.error || comms.error) return null;
+  // Notes on their own, past the 500 newest messages: on a partner with 194
+  // houses the texts and calls crowded older notes out of the feed.
+  // ponytail: 2000 notes per contact; page them if a contact ever has more.
+  const notes = await withAgentColumn((a) => supabase!.from('communications').select(commCols(a))
+    .eq('workspace_id', workspaceId).eq('channel', 'note').or(commOr).order('occurred_at', { ascending: false }).limit(2000));
+  const commRows = (comms.data ?? []) as unknown as CommRow[];
+  const have = new Set(commRows.map((c) => c.id));
+  const extraNotes = ((notes.data ?? []) as unknown as CommRow[]).filter((c) => !have.has(c.id));
   return {
     sellerId,
     acts: (acts.data ?? []) as unknown as ActivityRow[],
-    comms: (comms.data ?? []) as unknown as CommRow[],
+    comms: extraNotes.length ? [...commRows, ...extraNotes] : commRows,
     lines,
     agents,
   };
@@ -974,6 +1013,7 @@ function mapPerson(s: SellerRow, last: LastComm | null, nextTask: TaskRow | unde
   return {
     id: sid(s.id),
     name: s.name || 'No name',
+    touches: touchesOf(s),
     // The seller's own stage. The deal has its own (mapDeal); the database keeps the two in step.
     stage: s.lead_stage || 'Lead',
     // Lead score is a model output CLOZR does not compute yet. No score is
@@ -992,6 +1032,10 @@ function mapPerson(s: SellerRow, last: LastComm | null, nextTask: TaskRow | unde
     offer: money(deal?.offer_amount),
     created: shortDate(s.created_at),
     ...(s.created_at ? { createdAt: s.created_at } : {}),
+    dialState: s.dial_state === 'out' || s.dial_state === 'exhausted' ? s.dial_state : 'active',
+    dialPasses: Number(s.dial_passes ?? 0) || 0,
+    ...(s.dial_last_pass_at ? { dialLastPassAt: s.dial_last_pass_at } : {}),
+    ...(s.dial_state_reason ? { dialStateReason: s.dial_state_reason } : {}),
     tags: cleanTags(s.tags),
     // The Deals and Dispo Market menus are built from this, so it is one
     // label per place: "Charlotte, NC". A state-only market uses the
@@ -1043,6 +1087,15 @@ export function mapPagedSeller(row: PagedSellerRow): Person {
   };
 }
 
+/** A buyers_page row (migration 578) as the Buyers list draws it. The list
+ * does not need matches/offers/deals, so the same empty-array mapBuyer the
+ * realtor page and the archived read use; `assigned` is attached as the
+ * in-memory pipeline does. */
+export type PagedBuyerRow = BuyerRow & { assigned_to?: string | null; archived_at?: string | null };
+export function mapPagedBuyer(row: PagedBuyerRow): Buyer {
+  return { ...mapBuyer(row, [], []), assigned: row.assigned_to ?? null };
+}
+
 const ACTIVE = new Set(['Under Contract Seller', 'Ready To Market', 'Buyer Under Contract', 'In Escrow']);
 /**
  * Which of a contact's deals stands for the contact: an open contract beats a
@@ -1072,9 +1125,11 @@ function mapDeal(d: DealRow, staleDays: number, prop?: DealProp): Deal {
     mao: d.mao == null ? null : Number(d.mao),
     wholesale: d.wholesale_offer == null ? null : Number(d.wholesale_offer),
     institutional: d.institutional_offer == null ? null : Number(d.institutional_offer),
-    underwritingUrl: d.underwriting_url,
+    underwritingUrl: d.underwriting_url ? d.underwriting_url : null,
     ...(d.compr_report_url ? { comprReportUrl: d.compr_report_url } : {}),
     ...(d.hero_image_url ? { heroUrl: d.hero_image_url } : {}),
+    sourcePhotoLink: d.photos_url ?? null,
+    sourceId: d.source_id ?? null,
     ...(d.photos_url && /^https?:\/\//i.test(d.photos_url) ? { sourcePhotos: [d.photos_url.trim()] } : {}),
     ...(d.buyer_report_url ? { buyerReportUrl: d.buyer_report_url } : {}),
     ...(d.compr_cma_url ? { cmaPdfUrl: d.compr_cma_url } : {}),
@@ -1100,9 +1155,9 @@ function mapDeal(d: DealRow, staleDays: number, prop?: DealProp): Deal {
     ...(prop?.lat != null && prop?.lng != null ? { lat: Number(prop.lat), lng: Number(prop.lng) } : {}),
     ...(d.property_id != null ? { propertyId: String(d.property_id) } : {}),
     // Its facts, read as the record reads them (mapProperty): a null is a 0.
-    ...(prop ? { home: { beds: Number(prop.beds ?? 0), baths: Number(prop.baths ?? 0), sqft: prop.sqft ?? 0, year: prop.year_built ?? 0, type: prop.property_type || '—' } } : {}),
-    leadStage: d.lead_stage, asking: n(d.asking_price), submittedAt: d.submitted_at, targetAssignment: n(d.target_assignment),
-    marketing: { headline: d.marketing_headline, description: d.marketing_description, url: d.marketing_url, garage: n(d.garage_spaces) },
+    ...(prop ? { home: { beds: Number(prop.beds ?? 0), baths: Number(prop.baths ?? 0), sqft: prop.sqft ?? 0, year: prop.year_built ?? 0, lot: lotLabel(prop.lot_sqft), type: prop.property_type || '—', apn: prop.apn || '—' } } : {}),
+    leadStage: d.lead_stage, asking: n(d.asking_price), motivation: d.motivation, submittedAt: d.submitted_at, targetAssignment: n(d.target_assignment),
+    marketing: { headline: d.marketing_headline, description: d.marketing_description, url: d.marketing_url ? d.marketing_url : null, garage: n(d.garage_spaces) },
     tracker: {
       no: d.tracker_no, contractDate: d.contract_date, scheduledClose: d.close_date, closedOn: d.closed_on,
       sellerPrice: n(d.offer_amount), priceDrop: n(d.price_drop), marketedPrice: n(d.marketed_price), marketedFee: n(d.marketed_fee),
@@ -1196,6 +1251,7 @@ function mapBuyer(b: BuyerRow, matches: MatchRow[], offers: OfferRowDb[], comms:
     lastActivity: b.last_activity_at ? relative(b.last_activity_at) : '—',
     createdAt: b.created_at,
     lastActivityAt: b.last_activity_at ?? null,
+    touches: touchesOf(b),
     offers: myOffers.length + ' submitted',
     why: mine.length ? Array.from(new Set(mine.flatMap((m) => m.reasons))).slice(0, 4) : [],
     issue: box.location_prefs.length ? '' : 'Buy box has no location — add one to get match scores.',
@@ -1348,7 +1404,7 @@ function mapActivity(a: ActivityRow, repName: (id: string | null) => string, age
     // No actor means a webhook or automation wrote it; name the source.
     who: agent ? agent.name : a.actor_id ? repName(a.actor_id)
       : /pandadoc/i.test(a.title + (a.body ?? '')) ? 'PandaDoc'
-        : a.kind === 'ai_agent' ? 'AI agent' : a.kind === 'contract' ? 'E-sign' : a.kind === 'email' ? 'Gmail' : a.kind === 'task' ? 'Automation' : a.kind === 'tc' ? (/^Lane\b/.test(a.title) ? 'Lane' : 'TC') : 'System',
+        : a.kind === 'ai_agent' ? 'AI agent' : a.kind === 'instant_offer' ? 'Website' : a.kind === 'contract' ? 'E-sign' : a.kind === 'email' ? 'Gmail' : a.kind === 'task' ? 'Automation' : a.kind === 'tc' ? (/^Lane\b/.test(a.title) ? 'Lane' : 'TC') : 'System',
     time: relative(a.occurred_at),
     title: a.title,
     ...(a.body ? { body: a.body } : {}),
@@ -1635,7 +1691,20 @@ async function all<T extends Page>(
 }
 
 type CachedRow = { id: number; updated_at?: string | null };
-const rowCaches = new Map<string, RowCache<CachedRow>>();
+/** `disk`: restored from IndexedDB (lib/row-store.ts) by a new tab, so the backstop is the age of the full read on disk. */
+const rowCaches = new Map<string, RowCache<CachedRow> & { disk?: boolean }>();
+/**
+ * How old a full read on disk may be and still seed a new tab's delta. The
+ * in-tab backstop (DELTA_MAX_AGE_MS) is for edits the delta cannot see; every
+ * table here bumps updated_at by trigger, so a few hours is the trade for not
+ * downloading ~30 MB on every reload and new tab.
+ */
+const DISK_MAX_AGE_MS = 4 * 60 * 60_000;
+/** One disk record per signed-in user, workspace and table: another account on this browser never sees these rows. */
+async function diskKey(name: string, ws: number): Promise<string | null> {
+  const uid = (await supabase?.auth.getSession())?.data.session?.user.id;
+  return uid ? `${uid}:${ws}:${name}` : null;
+}
 const ok200 = <T,>(data: unknown[]) => ({ data, error: null, count: null, status: 200, statusText: 'OK' }) as unknown as T;
 /** A table function's delta (migration 280): every live id, and the rows changed since. For a full read `ids` is null. */
 type TableDelta = { ids: number[] | null; rows: CachedRow[] };
@@ -1677,6 +1746,14 @@ async function cachedRead<T extends Page>(name: string, ws: number, q: {
   extraIds?: (iso: string) => Promise<number[]>;
   order: (a: CachedRow, b: CachedRow) => number;
 }): Promise<T> {
+  if (rowCaches.get(name)?.ws !== ws) {
+    const key = await diskKey(name, ws);
+    const d = key ? await loadRows<CachedRow>(key) : null;
+    if (d && Date.now() - d.at < DISK_MAX_AGE_MS && rowCaches.get(name)?.ws !== ws) {
+      rowCaches.set(name, { ws, at: d.at, cursor: d.cursor, disk: true, rows: new Map(d.rows.map((x) => [x.id, x] as const)) });
+      if (d.rpc) rpcFilled.add(name); else rpcFilled.delete(name);
+    }
+  }
   const c = rowCaches.get(name);
   const readAll = async () => {
     const one = await q.one?.(null);
@@ -1685,9 +1762,14 @@ async function cachedRead<T extends Page>(name: string, ws: number, q: {
     if (!r.error) rowCaches.set(name, { ws, at: Date.now(), cursor: newestStamp(rows), rows: new Map(rows.map((x) => [x.id, x] as const)) });
     else rowCaches.delete(name);
     if (!r.error && one) rpcFilled.add(name); else rpcFilled.delete(name);
+    if (!r.error) {
+      // After the screen has what it needs: the write clones the rows on this thread.
+      const save = () => void diskKey(name, ws).then((key) => key && saveRows(key, { at: Date.now(), cursor: newestStamp(rows), rpc: !!one, rows }));
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(save, { timeout: 10_000 }); else setTimeout(save, 2_000);
+    }
     return r;
   };
-  const since = c && c.ws === ws && Date.now() - c.at < DELTA_MAX_AGE_MS ? sinceOf(c.cursor) : null;
+  const since = c && c.ws === ws && Date.now() - c.at < (c.disk ? DISK_MAX_AGE_MS : DELTA_MAX_AGE_MS) ? sinceOf(c.cursor) : null;
   if (!c || !since) return readAll();
   // The function's delta only over a cache the function filled, and the
   // paged delta only over one the pages filled: the two row shapes differ.
@@ -1779,11 +1861,11 @@ function dealProperty(p: DealRow['properties']): DealProp | undefined {
   return Array.isArray(p) ? p[0] : p;
 }
 
-const SELLER_COLS = 'id,name,email,phone,property_address,asking_price,motivation,timeline,condition,occupancy,mortgage,desired_close,decision_makers,intake,lead_stage,stage_entered_at,notes,source,created_at,created_by,property_id,assigned_to,tags,properties(id,line1,city,state,zip,beds,baths,sqft,year_built,property_type,apn,lat,lng)';
+const SELLER_COLS = 'id,name,email,phone,property_address,asking_price,motivation,timeline,condition,occupancy,mortgage,desired_close,decision_makers,intake,lead_stage,stage_entered_at,notes,source,created_at,created_by,property_id,assigned_to,tags,properties(id,line1,city,state,zip,beds,baths,sqft,year_built,lot_sqft,property_type,apn,lat,lng)';
 
 const BUYER_COLS = 'id,name,company,email,phone,markets,max_purchase_price,buy_box,status,notes,source,buyer_type,entity_type,criteria,vetted_at,vip,blacklisted_at,preferred_channel,created_at,created_by,last_activity_at,tags,updated_at';
 
-const DEAL_COLS ='id,seller_id,property_id,lead_stage,asking_price,submitted_at,target_assignment,marketing_headline,marketing_description,marketing_url,garage_spaces,stage,stage_entered_at,offer_amount,arv,rehab,mao,wholesale_offer,institutional_offer,assignment_fee,hero_image_url,photos_url,buyer_report_url,compr_cma_url,contract_date,close_date,option_ends_on,buyer_option_ends_on,owner_id,market,updated_at,buyer_id,underwriting_url,compr_report_url,title_vendor_id,title_contact,title_email,title_phone,earnest_money,condition_notes,occupancy_notes,dispo_rep_id,tc_rep_id,marketing_started_on,tracker_no,closed_on,sold_price,price_drop,marketed_price,marketed_fee,dispo_upsell,dispo_fee,transaction_type,contract_status,lead_source,acq_agent,dispo_agent,lead_manager,coordinator,created_at,archived_at,archived_reason,properties(line1,city,state,zip,lat,lng,beds,baths,sqft,year_built,property_type)';
+const DEAL_COLS ='id,seller_id,property_id,source_id,lead_stage,asking_price,motivation,submitted_at,target_assignment,marketing_headline,marketing_description,marketing_url,garage_spaces,stage,stage_entered_at,offer_amount,arv,rehab,mao,wholesale_offer,institutional_offer,assignment_fee,hero_image_url,photos_url,buyer_report_url,compr_cma_url,contract_date,close_date,option_ends_on,buyer_option_ends_on,owner_id,market,updated_at,buyer_id,underwriting_url,compr_report_url,title_vendor_id,title_contact,title_email,title_phone,earnest_money,condition_notes,occupancy_notes,dispo_rep_id,tc_rep_id,marketing_started_on,tracker_no,closed_on,sold_price,price_drop,marketed_price,marketed_fee,dispo_upsell,dispo_fee,transaction_type,contract_status,lead_source,acq_agent,dispo_agent,lead_manager,coordinator,created_at,archived_at,archived_reason,properties(line1,city,state,zip,lat,lng,beds,baths,sqft,year_built,lot_sqft,property_type,apn)';
 
 const TASK_COLS = 'id,seller_id,deal_id,buyer_id,title,task_type,priority,due_at,assigned_to,done,notes,completed_at,created_at';
 
@@ -1799,6 +1881,67 @@ export function emptyLiveData(): LiveData {
     tcItems: [], tcBlockers: [], tcFeed: [],
     reporting: { kpis: [], funnel: [], activity: [], leaderboard: [], sources: [], monthly: [] },
   };
+}
+
+/** Resolve a direct readable link while the full workspace is still loading. */
+export async function loadLinkedRecord(workspaceId: number, pathname: string): Promise<LiveData | null> {
+  const target = parseSlugPath(pathname);
+  if (!supabase || !target) return null;
+  const data = emptyLiveData();
+  const words = (target.kind === 'submission' ? target.address : target.slug).split('-');
+  const firstWord = words[0];
+  const cap = 300;
+  const signal = AbortSignal.timeout(8000);
+  const streetPrefix = /^\d+$/.test(firstWord) ? firstWord + ' %' : firstWord + '%';
+  if (target.kind === 'person') {
+    const sellers = await supabase.from('sellers').select(SELLER_COLS.replace('properties(', 'properties!inner(') + ',archived_at')
+      .eq('workspace_id', workspaceId).ilike('properties.line1', streetPrefix).limit(cap).abortSignal(signal);
+    if (sellers.error || !sellers.data || sellers.data.length >= cap) return null;
+    data.archivedPeople = [];
+    for (const seller of sellers.data as unknown as (SellerRow & { archived_at?: string | null })[]) {
+      (seller.archived_at ? data.archivedPeople : data.people).push(mapPerson(seller, null, undefined, undefined));
+    }
+  } else if (target.kind === 'vendor') {
+    const vendors = await supabase.from('vendors')
+      .select('id,business_name,contact_name,email,phone,service_type,markets,status,notes,city,state,office_address,is_main_poc,title,website,submission_url,deals_brought,offers_sent,offers_accepted,deals_closed')
+      .eq('workspace_id', workspaceId).neq('status', 'archived').isDistinct('source', BULK_BUYER_SOURCE)
+      .ilike('business_name', firstWord.slice(0, 2) + '%').limit(cap).abortSignal(signal);
+    if (vendors.error || !vendors.data || vendors.data.length >= cap) return null;
+    data.vendors = (vendors.data as unknown as VendorRow[]).map(mapVendor);
+  } else if (target.kind === 'buyer') {
+    const match = firstWord.slice(0, 2) + '%';
+    const buyers = await supabase.from('buyers').select(BUYER_COLS + ',archived_at')
+      .eq('workspace_id', workspaceId).or('name.ilike.' + match + ',company.ilike.' + match).limit(cap).abortSignal(signal);
+    if (buyers.error || !buyers.data || buyers.data.length >= cap) return null;
+    data.buyers = (buyers.data as unknown as (BuyerRow & { archived_at?: string | null })[]).map((b) =>
+      b.archived_at ? { ...mapBuyer(b, [], []), stage: 'Archived' } : mapBuyer(b, [], []));
+  } else {
+    // A street-number prefix keeps the read small. Check complete slugs in
+    // JS, using the same normalization and collision rules as the workspace.
+    const result = await supabase.from('deals').select(DEAL_COLS.replace('properties(', 'properties!inner('))
+      .eq('workspace_id', workspaceId).ilike('properties.line1', streetPrefix).limit(cap).abortSignal(signal);
+    if (result.error || !result.data || result.data.length >= cap) return null;
+    const deals = result.data as unknown as DealRow[];
+    const ids = [...new Set(deals.flatMap((d) => d.seller_id == null ? [] : [d.seller_id]))];
+    if (!ids.length) return null;
+    const [people, parties] = await Promise.all([
+      supabase.from('sellers').select(SELLER_COLS + ',archived_at').eq('workspace_id', workspaceId).in('id', ids).abortSignal(signal),
+      supabase.from('deal_parties').select('deal_id,vendor_id,role,name,company,email,phone,vendors(id,business_name,contact_name,email,phone)')
+        .eq('workspace_id', workspaceId).eq('role', 'seller').in('deal_id', deals.map((d) => d.id)).abortSignal(signal),
+    ]);
+    if (people.error) return null;
+    const rows = (parties.data ?? []) as unknown as (SellerPartyRow & { vendors: Pick<VendorRow, 'id' | 'business_name' | 'contact_name' | 'email' | 'phone'> | null })[];
+    const vendors = vendorSellersByDeal(rows, rows.flatMap((r) => r.vendors ? [r.vendors] : []));
+    data.deals = deals.map((d) => ({
+      ...mapDeal(d, Math.floor((minutesAgo(d.updated_at) ?? 0) / (60 * 24)), dealProperty(d.properties)),
+      vendorSellers: vendors.get(d.id),
+    }));
+    data.archivedPeople = [];
+    for (const p of (people.data ?? []) as unknown as (SellerRow & { archived_at?: string | null })[]) {
+      (p.archived_at ? data.archivedPeople : data.people).push(mapPerson(p, null, undefined, undefined));
+    }
+  }
+  return recordLinkIndex(data).resolve(pathname) ? data : null;
 }
 
 /** The reads the shell and the full load make alike, by the name loadWorkspace gives each answer. */
@@ -1992,7 +2135,7 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
     withTaskAutoColumn((auto) => all(() => {
       const q0 = supabase!.from('tasks').select(TASK_COLS).eq('workspace_id', w);
       const q = shell ? q0.eq('done', false) : q0;
-      return (auto ? q.eq('automated', false) : q).order('due_at', { ascending: true, nullsFirst: false }).order('id');
+      return (auto ? q.eq('automated', false).eq('held', false) : q).order('due_at', { ascending: true, nullsFirst: false }).order('id');
     }, shell ? PAGE : Number.POSITIVE_INFINITY, shell ? undefined : [{ col: 'due_at', asc: true, nullable: true }, { col: 'id', asc: true }])),
     // The free-agent corpus is six figures of rows in both tables. The shell
     // works the people we actually market to. Buyers › Realtors pages that
@@ -2000,6 +2143,9 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
     // shell indexes; paging the corpus is what timed the request out.
     full(() => cachedRead('buyers', w, {
       one: (since) => tableRpc<TableDelta>('crm_buyers', { p_ws: w, p_since: since }),
+      // shortcut: the Buyers map, search-all and scoring still read this whole
+      // corpus in memory; only the main list reads server-side (buyers_page,
+      // lib/buyer-page.ts). Move these off the corpus when lesson #4/#6 touch them.
       full: () => all(() => supabase!.from('buyers').select(BUYER_COLS)
         .eq('workspace_id', w).isDistinct('source', BULK_BUYER_SOURCE).order('name').order('id'), Number.POSITIVE_INFINITY, BY_NAME),
       ids: () => all(() => supabase!.from('buyers').select('id').eq('workspace_id', w).isDistinct('source', BULK_BUYER_SOURCE).order('id'), Number.POSITIVE_INFINITY, BY_ID),
@@ -2012,7 +2158,7 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
       },
     })),
     full(() => all(() => supabase!.from('vendors')
-      .select('id,business_name,contact_name,email,phone,service_type,markets,status,notes,city,state,office_address,is_main_poc,title,deals_brought,offers_sent,offers_accepted,deals_closed')
+      .select('id,business_name,contact_name,email,phone,service_type,markets,status,notes,city,state,office_address,is_main_poc,title,website,submission_url,deals_brought,offers_sent,offers_accepted,deals_closed')
       .eq('workspace_id', w).neq('status', 'archived').isDistinct('source', BULK_BUYER_SOURCE).order('business_name').order('id'),
       Number.POSITIVE_INFINITY, [{ col: 'business_name', asc: true }, { col: 'id', asc: true }])),
     full(() => all(() => supabase!.from('enrollments').select('id,plan_id,seller_id,buyer_id,status,step_index').eq('workspace_id', w).order('id'), Number.POSITIVE_INFINITY, BY_ID)),
@@ -2038,10 +2184,12 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
     // not bring it (migration 282).
     shell ? Promise.resolve(new Map<number, LastComm>())
       : sellersP.then((r) => (rowsCarryLastTouch(r) ? new Map<number, LastComm>() : loadLastTouch(w))),
-    // Vendors attached as the seller (role seller + vendor_id). A miss leaves
-    // those names off the submission; it does not fail the rest of the load.
+    // Vendors attached as the seller (role seller + vendor_id), and everyone
+    // outside the team on a deal (buyer, title, lender, agents…) so a search
+    // finds a deal by them. A miss leaves those names off the submission and
+    // the search; it does not fail the rest of the load.
     full(() => all(() => supabase!.from('deal_parties').select('id,deal_id,vendor_id,role,name,company,email,phone')
-      .eq('workspace_id', w).eq('role', 'seller').not('vendor_id', 'is', null).order('id'), Number.POSITIVE_INFINITY, BY_ID)),
+      .eq('workspace_id', w).or('and(role.eq.seller,vendor_id.not.is.null),role.not.in.(seller,acquisitions,dispositions,wholesaler,tc)').order('id'), Number.POSITIVE_INFINITY, BY_ID)),
     // Response rate and its counts from buyer-score (migration 106), read from
     // each buyer's whole history. The comms above are only the newest 500, so
     // the list cannot work a reply rate out from them.
@@ -2217,12 +2365,13 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
     ? dealSides.filter((d) => d.offer_low_set_at || d.offer_high_set_at)
     : (bandSetQ.error ? [] : bandSetQ.data ?? []) as unknown as DealSide[])
     .map((r) => [r.id, { lowSet: !!r.offer_low_set_at, highSet: !!r.offer_high_set_at }] as const));
-  const sellersOnDeal = vendorSellersByDeal(
-    (sellerPartiesQ.error ? [] : sellerPartiesQ.data ?? []) as SellerPartyRow[],
-    vendors,
-  );
+  const partyRows = (sellerPartiesQ.error ? [] : sellerPartiesQ.data ?? []) as SellerPartyRow[];
+  const sellersOnDeal = vendorSellersByDeal(partyRows, vendors);
+  const partiesFind = partyFindByDeal(partyRows);
   const mappedDeals = deals.map((d) => {
-    const m0 = mapDeal(d, Math.floor((minutesAgo(d.updated_at) ?? 0) / (60 * 24)), dealProperty(d.properties));
+    const m00 = mapDeal(d, Math.floor((minutesAgo(d.updated_at) ?? 0) / (60 * 24)), dealProperty(d.properties));
+    const pf = partiesFind.get(d.id);
+    const m0 = pf ? { ...m00, partyFind: pf } : m00;
     const uw = underwriterByDeal.get(d.id);
     const vendorSellers = sellersOnDeal.get(d.id);
     const bandSet = bandSetByDeal.get(d.id);
@@ -2387,6 +2536,7 @@ export async function loadWorkspace(workspaceId: number, opts: { shell?: boolean
         // Their number either way, so a call back to a caller with no record clears their missed call.
         phone: comms[i].direction === 'inbound' ? comms[i].from_phone : comms[i].to_phone,
         at: comms[i].occurred_at,
+        callId: comms[i].source_id?.startsWith('call:') ? comms[i].source_id!.slice(5) : null,
         }))).filter((b) => b.cat !== 'SMS' || !notified.has(at(b.link))));
       })(),
       enrollments: enrolls.map((e) => ({
@@ -2594,12 +2744,13 @@ function mapOfferGapPeople(rows: OfferGapPersonRow[]): OfferGapPerson[] {
  * the seller is gone or unreadable; the caller falls back to a full reload.
  */
 export type SellerSlice = { sellerId: number; person: Person | null; deals: Deal[] };
-export async function loadSellerSlice(workspaceId: number, sellerId: number): Promise<SellerSlice | null> {
+export async function loadSellerSlice(workspaceId: number, sellerId: number, dealId?: number): Promise<SellerSlice | null> {
   if (!supabase) return null;
   const w = workspaceId;
+  const dealQuery = supabase.from('deals').select(DEAL_COLS).eq('workspace_id', w).eq('seller_id', sellerId);
   const [sellerQ, dealsQ, taskQ, lastQ, uwQ] = await Promise.all([
     supabase.from('sellers').select(SELLER_COLS + ',archived_at').eq('workspace_id', w).eq('id', sellerId).maybeSingle(),
-    supabase.from('deals').select(DEAL_COLS).eq('workspace_id', w).eq('seller_id', sellerId).order('id'),
+    (dealId == null ? dealQuery : dealQuery.eq('id', dealId)).order('id'),
     supabase.from('tasks').select('id,seller_id,deal_id,buyer_id,title,task_type,priority,due_at,assigned_to,done,notes,completed_at,created_at')
       .eq('workspace_id', w).eq('seller_id', sellerId).eq('done', false)
       .order('due_at', { ascending: true, nullsFirst: false }).order('id').limit(1),
@@ -2665,7 +2816,7 @@ export async function loadSellerSlices(workspaceId: number, ids: number[]): Prom
       // Soonest due first, as the full load reads them, so the first per seller is the next one.
       withTaskAutoColumn((auto) => all(() => {
         const q = supabase!.from('tasks').select(TASK_COLS).eq('workspace_id', w).in('seller_id', chunk).eq('done', false);
-        return (auto ? q.eq('automated', false) : q).order('due_at', { ascending: true, nullsFirst: false }).order('id');
+        return (auto ? q.eq('automated', false).eq('held', false) : q).order('due_at', { ascending: true, nullsFirst: false }).order('id');
       }, Number.POSITIVE_INFINITY, [{ col: 'due_at', asc: true, nullable: true }, { col: 'id', asc: true }])),
     ]);
     if (sellerQ.error || dealsQ.error || tasksQ.error) return null;
@@ -2880,11 +3031,13 @@ async function loadReportComms(workspaceId: number) {
 
 /**
  * Source photo links onto the deal the Photos button reads.
- * A seller's intake or "Photos:" notes speak only for the deal on their own
- * property, or their only deal — a partner contact holds many houses.
+ * A seller's intake or "Photos:" notes speak only when every deal of theirs
+ * is on one house, as deal_photo_links does (migration 452). A partner contact
+ * holds many houses, and sellers.property_id follows their latest one: 1734
+ * Bertram (deal 6525) showed Make A Move's 2512 Elm Crossing Jotform photos.
  * An image URL joins the gallery; a folder or listing stays a link.
  */
-function attachSourcePhotos(deals: Deal[], people: Person[], links: { deal_id: number; url: string }[]): Deal[] {
+export function attachSourcePhotos(deals: Deal[], people: Person[], links: { deal_id: number; url: string }[]): Deal[] {
   const byDeal = new Map<number, string[]>();
   for (const r of links) {
     if (!r.url) continue;
@@ -2904,7 +3057,7 @@ function attachSourcePhotos(deals: Deal[], people: Person[], links: { deal_id: n
     const extra = [...(byDeal.get(id) ?? [])];
     const person = personOf.get(d.personId);
     const theirs = byPerson.get(d.personId) ?? [];
-    const owns = !!person && ((person.property.propertyId && d.propertyId === person.property.propertyId) || theirs.length === 1);
+    const owns = !!person && theirs.every((x) => x.propertyId === d.propertyId);
     if (owns && person) {
       const intake = person.intake?.photos;
       if (typeof intake === 'string') extra.push(...urlsIn(intake));
@@ -2947,12 +3100,24 @@ async function loadCoverPhotos(workspaceId: number): Promise<{ data: DealPhotoRo
 const GALLERY_CAP = 1000;
 /** Every photo on these deals, in upload order, for the gallery of an open deal. Null when the read failed. */
 export async function loadDealGallery(dealIds: number[]): Promise<DealPhotoRow[] | null> {
-  if (!supabase || !dealIds.length) return [];
-  const { data, error } = await supabase.from('deal_files')
-    .select('deal_id,url,source,is_cover,position')
-    .in('deal_id', dealIds).eq('kind', 'photo').not('url', 'is', null)
-    .order('created_at').order('id').limit(GALLERY_CAP * dealIds.length);
-  return error ? null : (data ?? []) as DealPhotoRow[];
+  const db = supabase;
+  if (!db || !dealIds.length) return [];
+  // PostgREST caps each response even when several deals share one gallery read.
+  const { data, error } = await all(() => db.from('deal_files')
+    .select('id,created_at,deal_id,url,storage_path,source,is_cover,position')
+    .in('deal_id', dealIds).eq('kind', 'photo').or('url.not.is.null,storage_path.not.is.null')
+    .order('created_at').order('id'), GALLERY_CAP * dealIds.length, [{ col: 'created_at', asc: true }, ...BY_ID]);
+  if (error) return null;
+  const rows = data ?? [];
+  const paths = [...new Set(rows.flatMap((row) => !row.url && row.storage_path ? [row.storage_path] : []))];
+  const { data: signed } = paths.length
+    ? await db.storage.from('deal-files').createSignedUrls(paths, 3600)
+    : { data: [] };
+  const urls = new Map(signed?.map((row) => [row.path, row.signedUrl]));
+  return rows.flatMap(({ deal_id, storage_path, url, source, is_cover, position }) => {
+    const photoUrl = url || (storage_path ? urls.get(storage_path) : undefined);
+    return photoUrl ? [{ deal_id, url: photoUrl, source, is_cover, position }] : [];
+  });
 }
 
 /**
@@ -2967,7 +3132,10 @@ export function withGallery(d: Deal, rows: DealPhotoRow[]): Deal {
     { url: d.heroUrl, source: null, cover: true },
   ]).filter(isGalleryImage);
   const photos = collectPhotos([...gallery, ...(d.photos ?? [])]);
-  return photos.length ? { ...d, photos, photoUrl: d.photoUrl ?? photos[0] } : d;
+  if (!photos.length) return d;
+  const coverKey = photoKey(d.photoUrl);
+  const photoUrl = photos.find((url) => photoKey(url) === coverKey) ?? d.photoUrl ?? photos[0];
+  return { ...d, photos, photoUrl };
 }
 
 /**
@@ -3201,3 +3369,61 @@ export const dbId = (prefixed: string): number => Number(prefixed.replace(/^[a-z
 
 export type { LiveData as CrmData };
 
+
+// ---- Lane, the standalone TC app (app/_lane) ----------------------------------
+
+/** One open TC file as Lane's list reads it: the mapped transaction plus the deal facts its header shows. */
+export type TcFileRow = {
+  tx: Transaction; address: string; city: string; seller: string; buyer: string;
+  contract: number | null; buyerPrice: number | null; txId: number; dealId: number | null; sellerId: number | null;
+};
+
+/**
+ * Every open TC file in a workspace, for Lane outside Clozr. The same rows and
+ * the same mapping the Clozr TC screen uses (mapTransaction), so a file opened
+ * in either reads the same; the deal's dates win over the file's copy, as there.
+ */
+export async function loadTcFiles(workspaceId: number): Promise<{ ok: boolean; files: TcFileRow[]; message?: string }> {
+  if (!supabase) return { ok: false, files: [], message: 'Supabase is not configured.' };
+  const tx = await supabase.from('transactions')
+    .select('id,deal_id,property_id,seller_id,buyer_id,title_company,escrow_officer,title_email,title_phone,emd_amount,emd_received_at,option_ends_on,close_date,status,created_at,deal_type,contract_date,ctc_target,checklist,hud,tc_review,signoff,buyer_financing,lender,structure')
+    .eq('workspace_id', workspaceId).in('status', ['open', 'Open']).order('close_date', { ascending: true, nullsFirst: false }).limit(500);
+  if (tx.error) return { ok: false, files: [], message: tx.error.message };
+  const rows = (tx.data ?? []) as unknown as TxRowDb[];
+  const ids = (k: 'deal_id' | 'seller_id' | 'buyer_id') => [...new Set(rows.map((r) => r[k]).filter((n): n is number => n != null))];
+  const [deals, sellers, contracts] = await Promise.all([
+    ids('deal_id').length
+      ? supabase.from('deals').select('id,buyer_id,offer_amount,marketed_price,close_date,contract_date,option_ends_on,created_at,properties(line1,city,state)').in('id', ids('deal_id'))
+      : Promise.resolve({ data: [], error: null }),
+    ids('seller_id').length ? supabase.from('sellers').select('id,name,property_address,properties(line1,city,state)').in('id', ids('seller_id')) : Promise.resolve({ data: [], error: null }),
+    ids('deal_id').length ? supabase.from('contracts').select('id,deal_id,seller_id,kind,name,status,sent_at,viewed_at,completed_at,created_at,provider').in('deal_id', ids('deal_id')) : Promise.resolve({ data: [], error: null }),
+  ]);
+  type P = { line1: string | null; city: string | null; state: string | null };
+  type DealLite = { id: number; buyer_id: number | null; offer_amount: number | null; marketed_price: number | null; close_date: string | null; contract_date: string | null; option_ends_on: string | null; created_at: string; properties: P | P[] | null };
+  type SellerLite = { id: number; name: string; property_address: string | null; properties: P | P[] | null };
+  const one = (p: P | P[] | null) => (Array.isArray(p) ? p[0] : p) ?? null;
+  const dealRows = (deals.data ?? []) as unknown as DealLite[];
+  const sellerRows = (sellers.data ?? []) as unknown as SellerLite[];
+  const buyerIds = [...new Set([...ids('buyer_id'), ...dealRows.map((d) => d.buyer_id).filter((n): n is number => n != null)])];
+  const buyers = buyerIds.length ? ((await supabase.from('buyers').select('id,name').in('id', buyerIds)).data ?? []) as { id: number; name: string }[] : [];
+  const contractRows = (contracts.data ?? []) as unknown as ContractRowDb[];
+  const today = new Date();
+  return {
+    ok: true,
+    files: rows.map((t) => {
+      const deal = dealRows.find((d) => d.id === t.deal_id);
+      const seller = sellerRows.find((s) => s.id === t.seller_id);
+      const buyer = buyers.find((b) => b.id === (deal?.buyer_id ?? t.buyer_id));
+      const prop = one(deal?.properties ?? null) ?? one(seller?.properties ?? null);
+      const merged = deal ? { ...t, close_date: deal.close_date ?? t.close_date, contract_date: deal.contract_date ?? t.contract_date, option_ends_on: deal.option_ends_on ?? t.option_ends_on } : t;
+      return {
+        tx: mapTransaction(merged, seller?.name ?? '', buyer?.name ?? '', prop?.state ?? null, contractRows.filter((c) => c.deal_id === t.deal_id), today, 'TC', deal?.created_at ?? null),
+        address: prop?.line1 || seller?.property_address || `File ${t.id}`,
+        city: [prop?.city, prop?.state].filter(Boolean).join(', '),
+        seller: seller?.name || '—', buyer: buyer?.name || '—',
+        contract: deal?.offer_amount ?? null, buyerPrice: deal?.marketed_price ?? null,
+        txId: t.id, dealId: t.deal_id, sellerId: t.seller_id,
+      };
+    }),
+  };
+}

@@ -5,6 +5,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
+import { X } from '@/lib/icons';
 
 const PRIORITIES = ['Urgent', 'High', 'Medium', 'Low'];
 
@@ -78,7 +79,7 @@ function TaskEditForm({ V, t }: { V: ClozrView; t: NonNullable<ClozrView['taskEd
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <h2 id="task-edit-title" style={{ margin: 0, fontSize: '16px', fontWeight: 700, letterSpacing: '-0.015em', flex: 1 }}>Edit task</h2>
           <button type="button" onClick={V.closeTaskEdit} aria-label="Close" style={{ width: '32px', height: '32px', display: 'grid', placeItems: 'center', border: 0, borderRadius: '8px', background: 'none', color: 'var(--muted, #71717a)', cursor: 'pointer' }}>
-            <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+            <X aria-hidden size={16} />
           </button>
         </div>
         <div>

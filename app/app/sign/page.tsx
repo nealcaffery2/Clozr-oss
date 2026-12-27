@@ -11,19 +11,23 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ClozrMark } from '@/components/ds/ClozrMark';
+import { SignrIcon } from '@/components/ds/SignrIcon';
 import { publicFn } from '@/lib/public-fn';
 import { AdoptSignature } from './AdoptSignature';
 import { ApprovalCard, DelegateSheet, SmsCodeGate } from './PeopleActions';
 import { PdfSigning } from './PdfSigning';
+import { SignerMarks } from '@/components/signr-live/SignerMarks';
+import { useLivePosition } from '@/components/signr-live/useLivePosition';
 import { SIGNING_CSS } from './signing.css';
 
-type LockedView = { locked: true; hint: string | null; contract?: { name: string }; company?: { name: string };
+/** The sender's colors, logo and footer line (supabase/functions/_shared/branding.ts pageBrand). */
+type PageBrand = { accent: { go: string; ink: string; dark: string; soft: string; text: string } | null; logo: string; credit: string };
+type LockedView = { locked: true; brand?: PageBrand; hint: string | null; contract?: { name: string }; company?: { name: string };
   /** The link was texted (migration 114): the code can come by text too. */
   sms?: boolean; phone_hint?: string | null };
 type Other = { role: string; label: string | null; name: string | null; status: string; recipient_type?: string };
 type View = {
-  contract: { id: number; name: string; kind: string; status: string; expires_at: string | null; message: string | null; html: string;
+  contract: { id: number; name: string; kind: string; status: string; expires_at: string | null; message: string | null; html: string; offline_signers?: boolean;
     /** 'pdf': an uploaded form with fields laid over it (PdfSigning). */
     mode?: string };
   signer: { id: number; role: string; label: string | null; name: string | null; email: string | null; status: string; signed_at: string | null;
@@ -33,6 +37,7 @@ type View = {
     waiting_on?: string | null };
   others: Other[];
   company: { name: string; legal: string; address: string; email: string; phone: string };
+  brand?: PageBrand;
 };
 
 /** esign: view, sign, fields. docs-public: uploads (collect file). Both take the signing token as the credential. */
@@ -76,6 +81,10 @@ export default function SignPage() {
   const [delegating, setDelegating] = useState(false);
   const [handedTo, setHandedTo] = useState<string | null>(null);
   const paper = useRef<HTMLElement | null>(null);
+  // Signr: the document area, for live watch (page and field) and for pinning change requests.
+  const [docArea, setDocArea] = useState<HTMLDivElement | null>(null);
+  const [marking, setMarking] = useState(false);
+  const [marked, setMarked] = useState(0);
 
   useEffect(() => {
     if (!token) return;
@@ -92,11 +101,9 @@ export default function SignPage() {
     return () => { live = false; };
   }, [token]);
 
-  useEffect(() => {
-    if (!token || !gate || !view) return;
-    const id = window.setInterval(() => { void esign({ action: 'heartbeat', token, gate }); }, 20000);
-    return () => window.clearInterval(id);
-  }, [token, gate, view]);
+  // The heartbeat keeps the reading clock and tells the sender which page and field they are on.
+  const beat = useCallback((at: { page: number | null; field: string | null }) => { if (token && gate) void esign({ action: 'heartbeat', token, gate, ...at }); }, [token, gate]);
+  useLivePosition(view ? docArea : null, token && gate && view ? beat : null);
 
   const c = view?.contract;
   const me = view?.signer;
@@ -224,13 +231,17 @@ export default function SignPage() {
     return 'Waiting';
   };
 
+  const brand = view?.brand ?? locked?.brand;
+  const accent = brand?.accent;
+
   return (
-    <main className="cz-page">
+    <main className="cz-page" style={accent ? { '--cz-go': accent.go, '--cz-go-ink': accent.ink, '--cz-go-dark': accent.dark, '--cz-go-soft': accent.soft, '--cz-go-text': accent.text } as React.CSSProperties : undefined}>
       <style>{SIGNING_CSS}</style>
 
       <div className="cz-bar">
         <div className="cz-bar-in">
-          <ClozrMark size={22} />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {brand?.logo ? <img src={brand.logo} alt={view?.company.name ?? ''} className="cz-bar-logo" /> : <SignrIcon size={26} />}
           <div className="cz-bar-title">
             <p className="cz-bar-name">{c?.name ?? 'Secure signing'}</p>
             <p className="cz-bar-sub">{view?.company.name ? `Sent by ${view.company.name}` : locked?.contract?.name ? 'Confirm your email to open it' : 'Loading…'}</p>
@@ -251,7 +262,7 @@ export default function SignPage() {
           <div className="cz-card">
             <h1 className="cz-h1">We could not open this document</h1>
             <p className="cz-lede">{fatal}</p>
-            <p className="cz-lede" style={{ marginTop: 10 }}>If you were expecting to sign something, ask the sender to send the link again — links expire, and each one only works for one signer.</p>
+            <p className="cz-lede" style={{ marginTop: 10 }}>If you were expecting to sign something, ask the sender to send the link again. Links expire, and each one only works for one signer.</p>
           </div>
         ) : null}
 
@@ -309,11 +320,11 @@ export default function SignPage() {
             {done ? (
               <div className="cz-card cz-done">
                 <div className="cz-check" aria-hidden>✓</div>
-                <h1 className="cz-h1">{done.completed ? 'Thank you. All parties have signed.' : 'Thank you. Your side is done.'}</h1>
+                <h1 className="cz-h1">{done.completed ? (c.offline_signers ? 'Online signing is complete.' : 'Thank you. All parties have signed.') : 'Thank you. Your side is done.'}</h1>
                 <p className="cz-lede" style={{ maxWidth: 440, margin: '8px auto 0' }}>
                   {done.completed
-                    ? 'The contract is fully executed. We have emailed every party the signed contract and the audit trail. You can download both here too.'
-                    : `The other ${(done.waiting ?? 1) === 1 ? 'party still needs' : `${done.waiting} parties still need`} to ${isFiller ? 'finish' : 'sign'}. When everyone has signed, we will email you the fully executed contract and the audit trail.`}
+                    ? (c.offline_signers ? 'Download the signed copy and audit trail. The remaining parties sign on paper.' : 'The contract is fully executed. We have emailed every party the signed contract and the audit trail. You can download both here too.')
+                    : `The other ${(done.waiting ?? 1) === 1 ? 'recipient still needs' : `${done.waiting} recipients still need`} to ${isFiller ? 'finish' : 'sign'}. Signr will email you the signed copy and audit trail after they finish.`}
                 </p>
                 {done.completed ? (
                   <div style={{ display: 'flex', gap: 10, justifyContent: 'center', marginTop: 20, flexWrap: 'wrap' }}>
@@ -327,7 +338,7 @@ export default function SignPage() {
               <div className="cz-card">
                 <h1 className="cz-h1">{c.name}</h1>
                 <p className="cz-lede">
-                  {completed ? 'This document is complete and signed by all parties.'
+                  {completed ? (c.offline_signers ? 'The remaining parties sign on paper.' : 'This document is complete and signed by all parties.')
                     : alreadySigned ? 'You have signed. We are waiting on the other parties.'
                     : c.status === 'declined' ? 'This document was declined.'
                     : closed ? `This document is ${c.status}.`
@@ -363,6 +374,14 @@ export default function SignPage() {
               </div>
             )}
 
+            {!done && !closed && !completed && !readOnly && token ? (
+              <div className="cz-suggest">
+                {marked ? <span><b>{marked} change{marked === 1 ? '' : 's'} sent.</b> {view.company.name} will get back to you. You can still sign it as it is.</span>
+                  : <span>Something you want changed? Tap the spot and say what.</span>}
+                <button type="button" className="cz-linkbtn" onClick={() => setMarking(true)}>Suggest a Change</button>
+              </div>
+            ) : null}
+            <div ref={setDocArea}>
             {pdfMode && token ? (
               <PdfSigning
                 token={token} gate={gate} api={esign} upload={docsPublic} me={me} canAct={canSign && !declining}
@@ -375,9 +394,15 @@ export default function SignPage() {
                   <span style={{ flex: 1 }}>{signedCount} of {total} signed</span>
                   {completed ? <button type="button" onClick={() => void pdf()} className="cz-linkbtn">Download PDF</button> : null}
                 </div>
-                <article className="doc" ref={paper} dangerouslySetInnerHTML={{ __html: c.html }} />
+                <article className="doc" data-page="1" ref={paper} dangerouslySetInnerHTML={{ __html: c.html }} />
               </div>
             )}
+            </div>
+            {marking && token ? (
+              <SignerMarks target={docArea} senderName={view.company.name}
+                call={async (body) => { const r = await esign({ ...body, token, gate }); return r.ok ? { ok: true, data: r.data } : { ok: false, error: r.message }; }}
+                onClose={() => setMarking(false)} onSent={(n) => { setMarking(false); setMarked((x) => x + n); }} />
+            ) : null}
 
             {declining ? (
               <div className="cz-card">
@@ -408,7 +433,7 @@ export default function SignPage() {
         <div className="cz-dock">
           <div className="cz-dock-in">
             <span className="cz-dock-stat">
-              {completed ? <><b>All parties have signed.</b> The signed contract and audit trail were emailed to everyone.</>
+              {completed ? <><b>{c.offline_signers ? 'Online signing is complete.' : 'All parties have signed.'}</b> The signed copy and audit trail were emailed to everyone who signed.</>
                 : done || alreadySigned ? <><b>Your side is done.</b> We will email you the signed contract when everyone has signed.</>
                 : canSign ? <><b>1 signature</b> is needed from you on this document.</>
                 : readOnly && !completed ? <>You are {me.recipient_type === 'cc' ? 'copied on' : 'viewing'} this document. {me.recipient_type === 'cc' ? 'The signed copy comes to you when everyone has signed.' : 'There is nothing for you to sign.'}</>

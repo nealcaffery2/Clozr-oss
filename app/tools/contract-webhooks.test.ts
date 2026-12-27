@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { CONTRACT_EVENTS, contractWebhookPayload } from '../supabase/functions/_shared/contract-webhooks';
 import { WEBHOOK_EVENTS } from '../lib/webhooks';
 
-const row = { id: 42, workspace_id: 1, ref_number: 'CLZ-8K2P1Q', name: 'PSA - 912 Cordial Rd', kind: 'psa', status: 'sent', provider: 'clozr', deal_id: '7', seller_id: 812, buyer_id: null, body_md: 'long text', tokens: [{ name: 'x', value: 'y' }] };
+const row = { id: 42, workspace_id: 1, ref_number: 'CLZ-8K2P1Q', name: 'PSA - 912 Sample Oak Rd', kind: 'psa', status: 'sent', provider: 'clozr', deal_id: '7', seller_id: 812, buyer_id: null, body_md: 'long text', tokens: [{ name: 'x', value: 'y' }] };
 
 const signed = contractWebhookPayload(row, 'contract.signed', { signer: { name: 'Sam Seller', email: 'sam@example.com', role: 'seller', label: 'Seller' } }, 'https://app.example/');
 assert.deepEqual(signed, {
   record_type: 'contract', record_id: 42, id: 42, contract_id: 42, ref_number: 'CLZ-8K2P1Q',
-  name: 'PSA - 912 Cordial Rd', contract_name: 'PSA - 912 Cordial Rd', kind: 'psa', status: 'sent', provider: 'clozr',
+  name: 'PSA - 912 Sample Oak Rd', contract_name: 'PSA - 912 Sample Oak Rd', kind: 'psa', status: 'sent', provider: 'clozr',
   deal_id: 7, seller_id: 812, buyer_id: null,
   signer: { name: 'Sam Seller', email: 'sam@example.com', role: 'Seller' },
   reason: null, fields: null, url: 'https://app.example/app/deals/d7',

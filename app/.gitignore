@@ -34,7 +34,8 @@ yarn-error.log*
 .vercel
 next-env.d.ts
 /dist/
-/.wrangler/
+.wrangler/
+.dev.vars*
 /outputs/
 /work/
 
@@ -47,3 +48,6 @@ deno.lock
 
 # playwright-cli session scratch
 .playwright-cli/
+
+# Written by vite.config.ts on each Vercel build (lib/build-version)
+/public/version.json

@@ -37,9 +37,9 @@ export const MERGE_SOURCES: Record<string, MergeSource> = {
   property_type: P('Property type', "the property's Type on the deal", 'property.type'),
   specs: P('Beds / baths / sq ft', "the property's Beds, Baths and Sqft on the deal, with any that are empty left out"),
   beds_baths: P('Beds and baths', "the property's Beds and Baths on the deal, with either left out when empty"),
-  asking_price: D('Asking', "the deal's marketed price (else contract plus assignment)"),
-  price: D('Price', "the deal's marketed price (else contract plus assignment)"),
-  cash_price: D('Cash price', "the deal's marketed price (else contract plus assignment)"),
+  asking_price: D('Asking', "the deal's marketed price, or the contract plus $20,000 when no marketed price is set"),
+  price: D('Price', "the deal's marketed price, or the contract plus $20,000 when no marketed price is set"),
+  cash_price: D('Cash price', "the deal's marketed price, or the contract plus $20,000 when no marketed price is set"),
   offer: D('Offer', "the deal's contract price"),
   close_date: D('Close date', "the deal's scheduled close"),
   title_company: D('Title co.', "the title company on the transaction"),
@@ -64,6 +64,18 @@ export const MERGE_SOURCES: Record<string, MergeSource> = {
   similar_size: { label: 'Similar-size line', from: "the buyer's latest purchase size against the deal's Sqft", fix: 'buyer' },
   purchase_note: { label: 'Purchase sentence', from: "the buyer's latest purchase and its distance to the deal (dropped when there is none)", fix: 'buyer' },
   purchase_count: { label: 'Purchases on file', from: "the buyer's purchase history", fix: 'buyer' },
+  // Offer Bot's cover email to a listing agent (#824).
+  days_on_market: { label: 'Days on market', from: "the listing's days on market in Offer Bot", fix: 'auto' },
+  earnest_money: { label: 'Earnest money', from: "Offer Bot's default earnest money", fix: 'auto' },
+  buyer_entity: { label: 'Buying entity', from: "Offer Bot's buying entity, else the workspace's legal name", fix: 'auto' },
+  // The offer and decline emails on a seller record (lib/offer-email.ts).
+  greeting: { label: 'Good morning / afternoon', from: "the time of day in Central time, then the contact's first name", fix: 'auto' },
+  rehab: D('Rehab', "the deal's rehab (COMPR, or the rep's override)"),
+  rehab_condition: D('Rehab condition', "the COMPR condition note, blank when there is none"),
+  report_link: D('COMPR report link', "the deal's COMPR report"),
+  offer_accept_link: { label: 'Accept offer link', from: 'a one-time link made when the offer email goes in', fix: 'auto' },
+  offer_counter_link: { label: 'Counter link', from: 'a one-time link made when the offer email goes in', fix: 'auto' },
+  decline_reason: { label: 'Decline reason', from: 'the reason picked when the decline email goes in', fix: 'auto' },
 };
 
 /** "{{beds}} comes from the property's Beds on the deal." Null for a field nobody fills. */

@@ -12,6 +12,7 @@ import type { TimelineEntry } from '@/lib/clozr-types';
 import { counterpartOf, replySubject } from '@/lib/email-thread';
 import { openReach } from './reach';
 import { EmailEntry } from './EmailEntry';
+import { ChevronRight } from '@/lib/icons';
 
 type Email = NonNullable<TimelineEntry['email']>;
 export type ThreadMessage = { id: string; email: Email; commId: number | null; time: string };
@@ -55,10 +56,7 @@ export function EmailThread({ latest, earlier, workspaceId, onOpenInbox, reply }
     <div style={{ minWidth: 0 }}>
       {n > 0 && (
         <button type="button" className="clozr-thread-fold" onClick={() => setShowEarlier(!showEarlier)} aria-expanded={showEarlier} style={fold}>
-          <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
-            style={{ flex: 'none', color: 'var(--meta, #71717a)', transition: 'transform 160ms cubic-bezier(.23,1,.32,1)', transform: showEarlier ? 'rotate(90deg)' : 'none' }}>
-            <path d="m9 18 6-6-6-6" />
-          </svg>
+          <ChevronRight aria-hidden size={14} style={{ flex: 'none', color: 'var(--meta, #71717a)', transition: 'transform 160ms cubic-bezier(.23,1,.32,1)', transform: showEarlier ? 'rotate(90deg)' : 'none' }} />
           <span style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {showEarlier ? 'Hide' : 'Show'} {n} earlier {n === 1 ? 'message' : 'messages'}
           </span>

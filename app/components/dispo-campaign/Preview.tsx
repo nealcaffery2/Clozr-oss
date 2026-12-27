@@ -6,6 +6,7 @@
 
 import React, { useLayoutEffect, useRef, useState } from 'react';
 import type { PlannedMessage } from '@/lib/dispo-campaign';
+import { type BlastCost, money } from '@/lib/dispo-funds';
 import { emailSrcDoc } from '@/lib/email-html';
 import { C, Svg, Icon } from './ui';
 import { smsSegments, whenLabel, tzLabel } from './logic';
@@ -103,6 +104,29 @@ export function EmailView({ messages, tz, now, from }: { messages: PlannedMessag
           </div>
         </div>
       ))}
+    </div>
+  );
+}
+
+/** SMS, MMS and RVM subtotals, the total, and the Telnyx balance. The key never comes to the browser. */
+export function BlastCostView({ cost, balance, balanceNote }: { cost: BlastCost; balance: number | null; balanceNote: string | null }) {
+  const row = (label: string, value: string) => (
+    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px 12px', flexWrap: 'wrap', fontSize: '12.5px', lineHeight: 1.4 }}>
+      <span style={{ color: C.muted }}>{label}</span>
+      <span className="mk-num" style={{ fontWeight: 600, marginLeft: 'auto' }}>{value}</span>
+    </div>
+  );
+  const paid = cost.smsParts + cost.mmsMessages + cost.rvmDrops > 0;
+  return (
+    <div data-testid="blast-cost" style={{ display: 'grid', gap: '4px' }}>
+      {cost.smsParts ? row('Texts', `${money(cost.sms)} · ${cost.smsParts.toLocaleString('en-US')} ${cost.smsParts === 1 ? 'part' : 'parts'}`) : null}
+      {cost.mmsMessages ? row('Photos', `${money(cost.mms)} · ${cost.mmsMessages.toLocaleString('en-US')} ${cost.mmsMessages === 1 ? 'message' : 'messages'}`) : null}
+      {cost.rvmDrops ? row('Voicemails', `${money(cost.rvm)} · ${cost.rvmDrops.toLocaleString('en-US')} ${cost.rvmDrops === 1 ? 'drop' : 'drops'}`) : null}
+      {paid ? row('Telnyx total', money(cost.total)) : <span style={{ fontSize: '12.5px', color: C.muted }}>No texts, photos, or voicemails on this blast.</span>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', fontSize: '12.5px', lineHeight: 1.4 }}>
+        <span style={{ color: C.muted }}>Telnyx balance</span>
+        <span className="mk-num" style={{ fontWeight: 600 }} data-testid="telnyx-balance">{balance == null ? (balanceNote ?? 'Unread') : money(balance)}</span>
+      </div>
     </div>
   );
 }

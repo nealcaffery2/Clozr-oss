@@ -1,5 +1,5 @@
 'use client';
-import { Sparkles } from 'lucide-react';
+import { Sparkles } from '@/lib/icons';
 
 // The template editors. SMS: a textarea with merge chips, the carrier's
 // segment count on what the sample recipient would actually receive, and the
@@ -15,6 +15,7 @@ import {
   type Audience, type Block, type BlockType, type TemplateDraft,
   blocksToEmail, draftTemplate, newBlock, renderEmail, saveTemplate, toBlocks,
 } from '@/lib/message-templates';
+import { EmojiButton } from '@/app/components/talkr/EmojiPicker';
 import { renderMerge } from '@/lib/sms';
 import { useBuyerListProfile } from '@/lib/buyer-list-profile';
 import { sendEmail } from '@/lib/google';
@@ -228,8 +229,18 @@ function EmailEditor({ d, set, ctx, sample, head, footer, track, insert }: {
                   <button type="button" aria-label="Move down" style={iconBtn} disabled={i === blocks.length - 1} onClick={() => move(i, i + 1)}>↓</button>
                   <button type="button" aria-label="Delete block" style={{ ...iconBtn, color: 'var(--red)' }} onClick={() => setBlocks(blocks.filter((x) => x.id !== b.id))}><Icon name="trash" size={12} /></button>
                 </div>
-                {b.type === 'heading' && <input style={input} value={b.text} onChange={(e) => patch(b.id, { text: e.target.value })} {...track((v) => patch(b.id, { text: v }))} />}
-                {b.type === 'paragraph' && <textarea rows={4} style={{ ...input, resize: 'vertical', lineHeight: 1.45 }} value={b.text} onChange={(e) => patch(b.id, { text: e.target.value })} {...track((v) => patch(b.id, { text: v }))} />}
+                {b.type === 'heading' && (
+                  <div className="flex items-start gap-1.5">
+                    <input style={{ ...input, flex: 1 }} value={b.text} onChange={(e) => patch(b.id, { text: e.target.value })} {...track((v) => patch(b.id, { text: v }))} />
+                    <EmojiButton onPick={(e) => patch(b.id, { text: b.text + e })} />
+                  </div>
+                )}
+                {b.type === 'paragraph' && (
+                  <div className="flex items-start gap-1.5">
+                    <textarea rows={4} style={{ ...input, flex: 1, resize: 'vertical', lineHeight: 1.45 }} value={b.text} onChange={(e) => patch(b.id, { text: e.target.value })} {...track((v) => patch(b.id, { text: v }))} />
+                    <EmojiButton onPick={(e) => patch(b.id, { text: b.text + e })} />
+                  </div>
+                )}
                 {b.type === 'button' && (
                   <div className="grid grid-cols-2 gap-1.5">
                     <input style={input} value={b.label} placeholder="Label" onChange={(e) => patch(b.id, { label: e.target.value })} {...track((v) => patch(b.id, { label: v }))} />

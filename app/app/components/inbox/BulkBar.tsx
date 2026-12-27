@@ -7,7 +7,7 @@
 // write People's Assign panel makes.
 
 import React, { useEffect, useState } from 'react';
-import { Archive, Mail, MailOpen, Megaphone, X } from 'lucide-react';
+import { Archive, Mail, MailOpen, Megaphone, X } from '@/lib/icons';
 import type { AssignMate } from '@/app/components/bulk/AssignPanel';
 import { type Disposition, DISPOSITIONS, DISPOSITION_TONE } from '@/lib/inbox-folders';
 import { type SequenceDto, api } from '@/lib/talkr-web/api';

@@ -10,6 +10,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { keepInView } from '@/components/ds/keepInView';
 import { UserAvatar } from '@/components/UserAvatar';
+import { ComprIcon } from '@/components/ds/ComprIcon';
 import { ClozrIcon } from '@/components/ds/ClozrMark';
 import { TalkrMark } from '@/app/components/brand/TalkrMark';
 import { Icon } from '@/app/components/talkr/Icon';
@@ -19,6 +20,8 @@ import { CoachingReviewView } from '@/app/components/talkr/CoachingReviewCard';
 import { demoCoachingReview } from '@/lib/call-coaching';
 import { Chevron, CZ, MenuCheck } from '@/components/ds/chrome';
 import { MentionText } from './MentionField';
+import { MmsImage } from '@/app/components/talkr/MmsAttachments';
+import { kindFromUrl, splitRecordBody } from '@/lib/mms';
 import { EmailThread } from './EmailThread';
 import { Mark } from '@/components/ds/mark';
 import { LinkReceipt } from '@/app/components/inbox/ReceiptLine';
@@ -26,10 +29,13 @@ import { stepTab, tabOf, type RecordTab, type RecordTabKey } from './record-tabs
 import { replyToEmail } from './EmailThread';
 import { openReach } from './reach';
 import { counterpartOf } from '@/lib/email-thread';
-import { ChevronRight, Forward, MoreHorizontal, Reply } from 'lucide-react';
+import { ChevronRight, Forward, MoreHorizontal, Reply } from '@/lib/icons';
 import { menuItem, menuPanel } from './ui';
 import { PendingSends } from './PendingSends';
 import { NoteThread } from './NoteThread';
+import { InstantOfferEntry, OfferStatus } from './InstantOfferEntry';
+import { readOfferBody } from '../../../supabase/functions/_shared/instant-offer';
+import { Pin as PinGlyph } from '@/lib/icons';
 
 const DEMO_REVIEW = demoCoachingReview();
 const PAGE = 30;
@@ -39,10 +45,7 @@ const cap: React.CSSProperties = { fontSize: '11.5px', fontWeight: 600, color: '
 /** Lucide's pin, for Pin to top. */
 function PinIcon() {
   return (
-    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none' }}>
-      <path d="M12 17v5" />
-      <path d="M5 17h14v-1.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1v4.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24Z" />
-    </svg>
+    <PinGlyph aria-hidden size={12} style={{ flex: 'none' }} />
   );
 }
 
@@ -200,11 +203,18 @@ export function saveOrder(o: StreamOrder) {
  * `kind` says whose call insights to load and pins are off.
  * A vendor record passes its own `vendor` (name and id) to file replies on.
  */
-export function ActivityStream({ V, me, empty, items: given, kind = 'seller', order = 'desc', vendor }: {
+export function ActivityStream({ V, me, empty, items: given, kind = 'seller', order: orderProp, vendor }: {
   V: ClozrView; me: string | null; empty?: string; items?: StreamItem[]; kind?: 'seller' | 'buyer' | 'vendor'; order?: StreamOrder;
   vendor?: { id: number; name: string };
 }) {
   const [shown, setShown] = useState(PAGE);
+  // A screen with its own clock toggle (ActivityChips) passes `order`. The rest
+  // (the record, the deal page, the tab panels) get the toggle here, remembered per user.
+  const [ownOrder, setOwnOrder] = useState<StreamOrder>(() => {
+    try { return window.localStorage.getItem(ORDER_KEY) === 'asc' ? 'asc' : 'desc'; } catch { return 'desc'; }
+  });
+  const order = orderProp ?? ownOrder;
+  const flipOrder = () => { const next: StreamOrder = order === 'asc' ? 'desc' : 'asc'; saveOrder(next); setOwnOrder(next); };
   const source = given ?? V.timelineItems ?? [];
   const all = order === 'asc' ? source.slice().reverse() : source;
   const items = all.slice(0, shown);
@@ -223,6 +233,16 @@ export function ActivityStream({ V, me, empty, items: given, kind = 'seller', or
   return (
     <div data-testid="record-activity">
     {kind !== 'vendor' ? <PendingSends V={V} kind={kind} /> : null}
+    {orderProp === undefined && source.length > 1 ? (
+      <div style={{ display: 'flex', justifyContent: 'flex-end', margin: '0 0 6px' }}>
+        <button type="button" className="dc2" onClick={flipOrder} aria-pressed={order === 'desc'}
+          title={order === 'desc' ? 'Showing newest first. Click for oldest first' : 'Showing oldest first. Click for newest first'}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', minHeight: '28px', padding: '0 8px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '7px', background: 'var(--surface, #fff)', cursor: 'pointer', fontSize: '11.5px', fontWeight: 600, color: 'var(--muted, #52525b)' }}>
+          {order === 'desc' ? 'Newest first' : 'Oldest first'}
+          <Chevron dir={order === 'desc' ? 'down' : 'up'} size={11} color="var(--muted, #52525b)" />
+        </button>
+      </div>
+    ) : null}
     {(pins.length) ? (
       <button className="dc2" onClick={V.togglePins} aria-expanded={V.pinsOpen} style={{display: "flex", alignItems: "center", gap: "6px", width: "100%", minHeight: "28px", margin: "0 0 10px", padding: "4px 6px", border: "0", borderRadius: "7px", background: "none", cursor: "pointer", fontSize: "11.5px", color: "var(--tx-mint-deep, #08694c)", fontWeight: "600"}}>
         <Chevron dir={V.pinsOpen ? 'down' : 'right'} size={12} color="var(--tx-mint-deep, #08694c)" />
@@ -230,14 +250,21 @@ export function ActivityStream({ V, me, empty, items: given, kind = 'seller', or
         <span style={{flex: "1", height: "1px", background: "var(--divider, #e4e4e7)", marginLeft: "6px"}}></span>
       </button>
     ) : null}
-    {[...(V.pinsOpen ? pins.map((t) => ({ ...t, inPinned: true })) : []), ...items.map((t) => ({ ...t, inPinned: false }))].map((t, t__i) => (
+    {[...(V.pinsOpen ? pins.map((t) => ({ ...t, inPinned: true })) : []), ...items.map((t) => ({ ...t, inPinned: false }))].map((t, t__i) => {
+      // The website's instant offer: its body is read back into the offer card, never printed raw.
+      const offer = t.chan === 'Instant offer' ? readOfferBody(t.body) : null;
+      return (
       <React.Fragment key={(t.inPinned ? 'pin:' : '') + t.id}>
       {(t__i > 0 && !t.inPinned && V.pinsOpen && pins.length && t__i === pins.length) ? (
         <div style={{margin: "0 0 12px", ...cap, paddingLeft: "6px"}}>All activity</div>
       ) : null}
       <div className="clozr-tl" style={{display: "grid", gridTemplateColumns: "40px minmax(0,1fr)", gap: "10px", paddingBottom: "16px"}}>
         <div style={{display: "flex", flexDirection: "column", alignItems: "center", minWidth: "0"}}>
-          {(t.avatar || t.agent) ? (
+          {t.compr ? (
+            <span title="COMPR" aria-label="COMPR" style={{width: "30px", height: "30px", borderRadius: "8px", background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", display: "grid", placeItems: "center", color: "var(--ink, #18181b)", flex: "none"}}>
+              <ComprIcon size={18} />
+            </span>
+          ) : (t.avatar || t.agent) ? (
             <UserAvatar name={t.who} src={t.avatar || null} size={30} radius="8px" border="1px solid var(--divider, #e4e4e7)" />
           ) : (
           <span title={t.who} aria-label={t.who} style={{width: "30px", height: "30px", borderRadius: "8px", background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: "700", color: "var(--muted, #52525b)", flex: "none", cursor: "default"}}>
@@ -255,9 +282,11 @@ export function ActivityStream({ V, me, empty, items: given, kind = 'seller', or
               <Mark label={t.chan} />
               {t.chan}
             </span>
+            {offer ? <OfferStatus log={offer} /> : (
             <span style={{ fontWeight: 700, fontSize: '13.5px', color: 'var(--ink, #18181b)' }}>
               {t.title}
             </span>
+            )}
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: '3px', fontSize: '12px', color: 'var(--meta, #71717a)', minWidth: 0 }}>
               <span style={{ color: 'var(--ink-2, #27272a)', fontWeight: 500 }}>{t.who}</span>
               {t.toRep || t.email?.to[0] ? <><ChevronRight size={12} aria-hidden style={{ flex: 'none' }} /><span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.toRep || t.email?.to[0]}</span></> : null}
@@ -322,11 +351,30 @@ ${t.email!.body}`,
                 <button type="submit" className="dc3" style={{ height: '30px', padding: '0 12px', borderRadius: '8px', border: '1px solid var(--c-primary, #0a8560)', background: 'var(--c-primary, #0a8560)', color: '#fff', fontSize: '12.5px', fontWeight: 600, cursor: 'pointer' }}>Save note</button>
               </div>
             </form>
+          ) : offer ? (
+            <InstantOfferEntry log={offer} />
           ) : (t.hasBody) ? (
             <>
-            <div style={{fontSize: "13px", color: "var(--ink-2, #27272a)", marginTop: "8px", lineHeight: "1.5", textWrap: "pretty", overflowWrap: "anywhere"}}>
-              <MentionText text={t.body} />
-            </div>
+            {(() => {
+              // A text's photos are Attachment lines in its body (lib/mms recordBody): shown as the photos, not URLs.
+              const { text, media } = t.isSms ? splitRecordBody(t.body) : { text: t.body, media: [] as string[] };
+              return (
+                <>
+                  {media.length ? (
+                    <div style={{display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px"}}>
+                      {media.map((url) => kindFromUrl(url) === 'image'
+                        ? <a key={url} href={url} target="_blank" rel="noreferrer" title="Open full size" style={{display: "block", maxWidth: "230px"}}><MmsImage url={url} mine={false} /></a>
+                        : <MmsImage key={url} url={url} mine={false} />)}
+                    </div>
+                  ) : null}
+                  {text ? (
+                    <div style={{fontSize: "13px", color: "var(--ink-2, #27272a)", marginTop: "8px", lineHeight: "1.5", textWrap: "pretty", overflowWrap: "anywhere"}}>
+                      <MentionText text={text} />
+                    </div>
+                  ) : null}
+                </>
+              );
+            })()}
             {t.smsOut ? <LinkReceipt text={t.body} workspaceId={V.liveIds?.workspaceId ?? null} /> : null}
             </>
           ) : null}
@@ -400,7 +448,8 @@ ${t.email!.body}`,
         </div>
       </div>
       </React.Fragment>
-    ))}
+      );
+    })}
 
       {all.length > shown ? (
         <button type="button" className="dc2 rec-press" onClick={() => setShown((n) => n + PAGE)}

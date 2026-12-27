@@ -7,6 +7,10 @@
 // buyer_emails (22k and 128k rows, too many to load with the workspace), so
 // they are asked for only when a lookup misses: the misses of one render are
 // one batched read, and each answer, found or not, is kept for the session.
+//
+// A realtor from the free-agent list is not in the workspace load at all, so
+// their own main phone misses too: `buyers` is asked by number in the same
+// batch. The caller reads that one buyer to name the thread (useClozr offList).
 
 'use client';
 
@@ -69,13 +73,14 @@ async function readBatch(st: LookupState, setFound: (fn: (cur: Found) => Found) 
   const emails = keys.filter((k) => k.includes('@')).slice(0, BATCH);
   const sent = [...phones, ...emails];
   for (const k of sent) st.pending.delete(k);
-  const [sp, bp, be] = await Promise.all([
+  const [sp, bp, be, bm] = await Promise.all([
     phones.length ? sb.from('seller_phones').select('seller_id, phone_key').eq('workspace_id', ws).in('phone_key', phones) : null,
     phones.length ? sb.from('buyer_phones').select('buyer_id, phone_key').eq('workspace_id', ws).in('phone_key', phones) : null,
     emails.length ? sb.from('buyer_emails').select('buyer_id, email_key').eq('workspace_id', ws).in('email_key', emails) : null,
+    phones.length ? sb.from('buyers').select('id, phone_key').eq('workspace_id', ws).in('phone_key', phones).is('archived_at', null) : null,
   ]);
   if (st.dead) return;
-  const failed = [sp, bp, be].some((r) => r?.error);
+  const failed = [sp, bp, be, bm].some((r) => r?.error);
   if (failed) {
     // Not "nobody": asked again the next time the number is looked up.
     for (const k of sent) st.asked.delete(k);
@@ -90,6 +95,10 @@ async function readBatch(st: LookupState, setFound: (fn: (cur: Found) => Found) 
   }
   for (const r of ((bp?.data ?? []) as { buyer_id: number; phone_key: string | null }[])) {
     if (r.phone_key && !next.get(r.phone_key)) next.set(r.phone_key, { kind: 'buyer', id: r.buyer_id });
+  }
+  // A buyer's own main phone outranks the same number as someone's second one.
+  for (const r of ((bm?.data ?? []) as { id: number; phone_key: string | null }[])) {
+    if (r.phone_key) next.set(r.phone_key, { kind: 'buyer', id: r.id });
   }
   for (const r of ((sp?.data ?? []) as { seller_id: number; phone_key: string | null }[])) {
     if (r.phone_key) next.set(r.phone_key, { kind: 'seller', id: r.seller_id });

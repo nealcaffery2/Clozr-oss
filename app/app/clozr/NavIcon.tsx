@@ -3,27 +3,49 @@
 'use client';
 
 import React from 'react';
-import { NAV_ICONS, type IconPart, type NavIconDef } from '@/lib/nav-icons';
+import { BriefcaseIcon } from '@phosphor-icons/react/dist/ssr/Briefcase';
+import { CalendarBlankIcon } from '@phosphor-icons/react/dist/ssr/CalendarBlank';
+import { ChartBarIcon } from '@phosphor-icons/react/dist/ssr/ChartBar';
+import { CheckSquareIcon } from '@phosphor-icons/react/dist/ssr/CheckSquare';
+import { DatabaseIcon } from '@phosphor-icons/react/dist/ssr/Database';
+import { GearIcon } from '@phosphor-icons/react/dist/ssr/Gear';
+import { HouseIcon } from '@phosphor-icons/react/dist/ssr/House';
+import { KanbanIcon } from '@phosphor-icons/react/dist/ssr/Kanban';
+import { LightningIcon } from '@phosphor-icons/react/dist/ssr/Lightning';
+import { ListChecksIcon } from '@phosphor-icons/react/dist/ssr/ListChecks';
+import { MapTrifoldIcon } from '@phosphor-icons/react/dist/ssr/MapTrifold';
+import { PaperPlaneTiltIcon } from '@phosphor-icons/react/dist/ssr/PaperPlaneTilt';
+import { PhoneIcon } from '@phosphor-icons/react/dist/ssr/Phone';
+import { SparkleIcon } from '@phosphor-icons/react/dist/ssr/Sparkle';
+import { SunIcon } from '@phosphor-icons/react/dist/ssr/Sun';
+import { TargetIcon } from '@phosphor-icons/react/dist/ssr/Target';
+import { TrayIcon } from '@phosphor-icons/react/dist/ssr/Tray';
+import { TrophyIcon } from '@phosphor-icons/react/dist/ssr/Trophy';
+import { UploadSimpleIcon } from '@phosphor-icons/react/dist/ssr/UploadSimple';
+import { UserCircleIcon } from '@phosphor-icons/react/dist/ssr/UserCircle';
+import { UsersIcon } from '@phosphor-icons/react/dist/ssr/Users';
+import type { PhIcon } from '@/lib/icons';
+import { NAV_ICONS, type NavGlyph, type NavIconDef } from '@/lib/nav-icons';
 import { ComprIcon } from '@/components/ds/ComprIcon';
+import { SignrIcon } from '@/components/ds/SignrIcon';
 import { Mark } from '@/components/ds/mark';
 
-function part(p: IconPart, i: number) {
-  switch (p[0]) {
-    case 'path': return <path key={i} d={p[1]} />;
-    case 'circle': return <circle key={i} cx={p[1]} cy={p[2]} r={p[3]} />;
-    case 'rect': return <rect key={i} x={p[1]} y={p[2]} width={p[3]} height={p[4]} rx={p[5]} />;
-    case 'ellipse': return <ellipse key={i} cx={p[1]} cy={p[2]} rx={p[3]} ry={p[4]} />;
-  }
-}
+const GLYPHS: Record<NavGlyph, PhIcon> = {
+  House: HouseIcon, Sun: SunIcon, Users: UsersIcon, Tray: TrayIcon, Phone: PhoneIcon, CheckSquare: CheckSquareIcon,
+  CalendarBlank: CalendarBlankIcon, Kanban: KanbanIcon, PaperPlaneTilt: PaperPlaneTiltIcon,
+  Briefcase: BriefcaseIcon, ListChecks: ListChecksIcon, ChartBar: ChartBarIcon, Target: TargetIcon, Trophy: TrophyIcon,
+  Database: DatabaseIcon, UploadSimple: UploadSimpleIcon, Lightning: LightningIcon, Gear: GearIcon, UserCircle: UserCircleIcon,
+  Sparkle: SparkleIcon, MapTrifold: MapTrifoldIcon,
+};
 
-/** `name` is a place's icon key; an unknown one draws Today's, as the menus always have. */
-export function NavIcon({ name, size = 16, stroke = 2 }: { name: string; size?: number; stroke?: number }) {
+/**
+ * `name` is a place's icon key; an unknown one draws Today's, as the menus always have.
+ * `active` is the place the rep is on: the same glyph, filled. `stroke` is kept for old callers and unused.
+ */
+export function NavIcon({ name, size = 16, active = false }: { name: string; size?: number; stroke?: number; active?: boolean }) {
   const def: NavIconDef = (NAV_ICONS as Record<string, NavIconDef>)[name] ?? NAV_ICONS.today;
-  if ('brand' in def) return def.brand === 'compr' ? <ComprIcon size={size} /> : null;
+  if ('brand' in def) return def.brand === 'compr' ? <ComprIcon size={size} /> : <SignrIcon size={size} />;
   if ('mark' in def) return <Mark label={def.mark} size={size} />;
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
-      {def.parts.map(part)}
-    </svg>
-  );
+  const G = GLYPHS[def.ph];
+  return <G aria-hidden size={size} weight={active ? 'fill' : 'bold'} style={{ flex: 'none' }} />;
 }

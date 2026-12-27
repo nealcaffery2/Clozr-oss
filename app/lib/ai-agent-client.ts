@@ -176,20 +176,6 @@ export const ACTION_TEXT: Record<string, string> = {
 export const actionText = (a: Pick<AgentAction, 'action' | 'status'>) =>
   a.status === 'failed' ? `${ACTION_TEXT[a.action] ?? a.action.replace(/_/g, ' ')} (failed)` : a.status === 'skipped' && a.action !== 'waited' ? `${ACTION_TEXT[a.action] ?? a.action} (skipped)` : ACTION_TEXT[a.action] ?? a.action.replace(/_/g, ' ');
 
-/** Initials and a stable gradient for an agent with no picture yet. */
-export function avatarFallback(name: string): { initials: string; from: string; to: string } {
-  const words = String(name || 'AI').trim().split(/\s+/);
-  const initials = ((words[0]?.[0] ?? 'A') + (words[1]?.[0] ?? '')).toUpperCase();
-  let h = 0;
-  for (const c of name || 'AI') h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  // `from` is the flat fill behind white initials, so each holds 4.5:1 under
-  // white (cyan and amber stepped down from #0891b2 and #d97706); `to` is a
-  // lighter partner the avatar no longer paints (DESIGN.md §1: no gradients).
-  const PAIRS: [string, string][] = [['#0A8560', '#34d399'], ['#4f46e5', '#a78bfa'], ['#be185d', '#f9a8d4'], ['#0e7490', '#67e8f9'], ['#b45309', '#fcd34d'], ['#7c3aed', '#c4b5fd']];
-  const [from, to] = PAIRS[h % PAIRS.length]!;
-  return { initials, from, to };
-}
-
 /** Quick asks for the chat, by record kind. */
 export const QUICK_ASKS: Record<RecordKind, string[]> = {
   seller: [

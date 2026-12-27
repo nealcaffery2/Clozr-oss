@@ -65,6 +65,7 @@ function TypeSegments({ value, onChange }: { value: ContactType; onChange: (t: C
 export function AddContactModal({
   phone,
   nameHint,
+  typeHint,
   onClose,
   onCreated,
 }: {
@@ -72,10 +73,12 @@ export function AddContactModal({
   phone: string;
   /** A name the surface already knows (a caller-ID label, a lead name). */
   nameHint?: string | null;
+  /** The type the thread already shows (a Buyer badge): the form starts there, not on Seller. */
+  typeHint?: ContactType | null;
   onClose: () => void;
   onCreated: AddContactHandler;
 }) {
-  const [type, setType] = useState<ContactType>('seller');
+  const [type, setType] = useState<ContactType>(typeHint || 'seller');
   const [name, setName] = useState((nameHint ?? '').trim());
   const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
@@ -409,6 +412,7 @@ export type AddContactSize = 'icon' | 'sm' | 'md';
 export function AddContactButton({
   phone,
   nameHint,
+  typeHint,
   size = 'sm',
   tone = 'ghost',
   label = 'Add contact',
@@ -418,6 +422,7 @@ export function AddContactButton({
 }: {
   phone: string | null | undefined;
   nameHint?: string | null;
+  typeHint?: ContactType | null;
   size?: AddContactSize;
   tone?: ButtonTone;
   label?: string;
@@ -477,6 +482,7 @@ export function AddContactButton({
         <AddContactModal
           phone={phone}
           nameHint={nameHint}
+          typeHint={typeHint}
           onClose={() => setOpen(false)}
           onCreated={(contact, merged) => {
             setOpen(false);

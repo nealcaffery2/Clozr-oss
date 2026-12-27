@@ -27,6 +27,7 @@
  * Talkr web app.
  */
 
+import { type MsgFocus, flashMessage, pickSmsFocus } from '@/lib/msg-focus';
 import { lineText, useLineNames } from '@/lib/line-names';
 import { isAiLine } from '@/lib/caller-spin';
 import { fromLine, recordSentText, sentTextRow } from '@/lib/sms-record';
@@ -35,13 +36,13 @@ import { everyWhileVisible } from '@/lib/visible-timer';
 import { useSession } from '@/lib/session';
 import { talkrTemplatesFor } from '@/lib/message-templates';
 import { replyLine, textsAsSelf } from '@/lib/thread-line';
-import { type InboxState, isCleared, pinnedFirst, smsKey } from '@/lib/inbox-state';
-import { type Folder, type FolderItem, closedBy, folderCounts, inFolder, leftCampaign, optedOutOf } from '@/lib/inbox-folders';
+import { type InboxState, pinnedFirst, smsFolderItem, smsKey, smsLastInboundAt, useLastInboundTexts } from '@/lib/inbox-state';
+import { type Folder, folderCounts, inFolder, matchesInboxName, matchesInboxSearch } from '@/lib/inbox-folders';
 import type { Scheduled, ScheduledRow } from '@/lib/use-scheduled';
 import { ScheduledBubble, SendLater } from '@/app/components/inbox/SendLater';
 import { slopFindings, slopReport } from '@/supabase/functions/_shared/no-ai-slop';
 import { draftFor, keepDraft } from '@/lib/compose-drafts';
-import { Fragment, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   ApiError,
   api,
@@ -65,6 +66,8 @@ import {
   talkrWebUrl,
 } from '@/lib/talkr-web/api';
 import { TopBar } from './TopBar';
+import { type DeskBar, InboxBar } from './InboxBar';
+import { type ActiveChip, BarInput, FilterGroup, SegCounts } from '@/components/ds/FilterBar';
 import { Icon } from './Icon';
 import { Button, Eyebrow, FIELD, Select } from './ui';
 import { AddContactButton, useIsKnownNumber } from './AddContact';
@@ -98,12 +101,11 @@ import {
   isActive,
   useMessagePreview,
 } from './MessageTemplates';
-import { SuggestedReplies } from '@/app/components/inbox/SuggestedReplies';
 import { MergeFieldHelp, MergeTextArea } from './MergeField';
 import { EmojiButton, insertAtCaret } from './EmojiPicker';
 import { formatPhone, toE164, tzTime, zoneForNumber } from '@/lib/talkr-web/time';
 import { type TalkrEvent, eventFacts, messageFromEvent, onTalkrEvent, useTalkrEvents, withEventMessage } from '@/lib/talkr-events';
-import { type InboxScope, loadOwnerConversations, scopeKey, viewingOther } from '@/app/components/inbox/ownerInbox';
+import { type InboxScope, loadOwnerConversations, scopeKey, viewingOther, withUnread } from '@/app/components/inbox/ownerInbox';
 import { useLinkViews } from '@/app/components/inbox/receipts';
 import { UNASSIGNED, eventTouches, linesFor } from '@/lib/inbox-owner';
 import { TalkrMark } from '@/app/components/brand/TalkrMark';
@@ -112,6 +114,16 @@ import { carrierCheck, carrierReport } from '@/lib/carrier-safe';
 import { type BlastTag, blastedAbout } from '@/lib/inbox-blast-tags';
 import { useBlastTags } from '@/lib/use-blast-tags';
 import { BlastChip, ProspectChip } from '@/app/components/inbox/BlastChips';
+
+// A phone screen: the composer is one line there (iMessage), however wide the pane.
+const PHONE_MQ = '(max-width: 767px)';
+const onPhoneChange = (cb: () => void) => {
+  if (typeof window === 'undefined' || !window.matchMedia) return () => {};
+  const mq = window.matchMedia(PHONE_MQ);
+  mq.addEventListener('change', cb);
+  return () => mq.removeEventListener('change', cb);
+};
+const isPhoneNow = () => typeof window !== 'undefined' && !!window.matchMedia?.(PHONE_MQ).matches;
 
 // What the carrier reported (lib/sms-receipt), drawn as iPhone does under the
 // last text sent. Plain SMS has no read receipts: "Read" shows only when Talkr
@@ -180,16 +192,24 @@ function NewNumberIdentity({ number }: { number: string }) {
   );
 }
 
+// Built once: toLocaleTimeString with options builds a formatter on every call, and a list is 200 rows.
+const ROW_TIME = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
+const ROW_DAY = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
 function timeShort(iso: string | null): string {
   if (!iso) return '';
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Invalid Date';
   const today = new Date().toDateString() === d.toDateString();
-  return today
-    ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+  return (today ? ROW_TIME : ROW_DAY).format(d);
 }
 
+/** The composer grows with its text in CSS (field-sizing) where the browser can; elsewhere it is measured in script. */
+const FIELD_SIZING = typeof CSS !== 'undefined' && CSS.supports('field-sizing', 'content');
+
 /* ── URL filters ──────────────────────────────────────────────────────────── */
+
+/** The contact type segments over the dialer's conversation list. */
+const TYPE_PLURAL: Record<ContactType, string> = { seller: 'Sellers', buyer: 'Buyers', title: 'Title', company: 'Companies', vendor: 'Vendors', other: 'Other' };
 
 const SORT_LABEL: Record<ConversationSort, string> = {
   recent: 'Newest first',
@@ -307,6 +327,8 @@ export interface MessagesScreenProps {
    * a fresh composer addressed to it.
    */
   to?: string | null;
+  /** CLOZR: with `to`, the text a reply notification is about: scrolled to and flashed once it is in the thread (lib/msg-focus). */
+  focus?: MsgFocus | null;
   /** CLOZR: the seller or buyer record behind an E.164, when there is one. */
   recordFor?: (e164: string) => ClozrRecord | null;
   /** CLOZR: this rep's pins and clears (lib/inbox-state, migration 154). */
@@ -354,8 +376,12 @@ export interface MessagesScreenProps {
   /** CLOZR: the Inbox's folder rail on this tab (lib/inbox-folders): the folder in force, the rail to draw beside the threads, and the counts back up. */
   folder?: Folder;
   rail?: React.ReactNode;
+  /** CLOZR: the dialer's inbox pane: one command bar, folder chips and a Filters panel in place of the title bar, the tabs and the rail (InboxBar). */
+  desk?: DeskBar | null;
   /** One pane at a time (list, or the open thread) whatever the viewport: the inbox beside the dialer is half a column wide. */
   onePane?: boolean;
+  /** One pane, but the composer starts as one line and grows (the Dialer console). */
+  oneLine?: boolean;
   /** The dialer: only the thread for `to` (no header, no list, no way back to one). Pass with `onePane`. */
   threadOnly?: boolean;
   railOne?: boolean;
@@ -385,7 +411,7 @@ export interface ClozrRecord {
   rep?: string | null;
 }
 
-export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = null, recordFor, headerSlot, live = null, typing = false, scheduled = null, clozrTemplates, inbox, startNew = 0, conversation: initialConversation = null, onOpen, onThread, onRead, scope = null, receiptsWorkspace = null, titleSlot, senders, orgName = null, folder = 'all', rail = null, railOne = false, onePane = false, threadOnly = false, onFolderCounts, titleLevel = 1, blast = null }: MessagesScreenProps) {
+export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = null, focus = null, recordFor, headerSlot, live = null, typing = false, scheduled = null, clozrTemplates, inbox, startNew = 0, conversation: initialConversation = null, onOpen, onThread, onRead, scope = null, receiptsWorkspace = null, titleSlot, senders, orgName = null, folder = 'all', rail = null, desk = null, railOne = false, onePane = false, oneLine = false, threadOnly = false, onFolderCounts, titleLevel = 1, blast = null }: MessagesScreenProps) {
   // On talkr.example.com the filters and the open thread ride in the URL so a
   // view survives a refresh and can be handed to a teammate. CLOZR is one
   // shell that does not route per screen, so the same query string lives in
@@ -401,6 +427,8 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   const query = useMemo(() => JSON.parse(queryKey) as ConversationListQuery, [queryKey]);
 
   const [conversations, setConversations] = useState<ConversationDto[]>([]);
+  const recentForSearch = useRef<ConversationDto[]>([]);
+  const conversationRead = useRef(0);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState<ConversationListDto['counts'] | null>(null);
   const [loading, setLoading] = useState(true);
@@ -423,8 +451,8 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   // ignores this. Opening a thread flips it, the back arrow flips it back.
   const [listOpenState, setListOpen] = useState(!threadOnly);
   const listOpen = listOpenState && !threadOnly;
-  // Templates live in a third column on a wide screen; below that, a sheet
-  // above the composer.
+  // Templates stay hidden until picked from the "+" tray: then a third column
+  // on a wide screen, a sheet above the composer below that.
   const [templatesOpen, setTemplatesOpen] = useState(false);
   // The composer's "+" tray (attach, emoji, merge fields, templates) and CLOZR's picker above it.
   const [trayOpen, setTrayOpen] = useState(false);
@@ -545,8 +573,12 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
     if (owned && owned.owner === 'me' && !owned.me) return Promise.resolve();
     if (!silent) setLoading(true);
     const limit = PAGE_SIZE * pagesRef.current;
-    return (owned ? loadOwnerConversations(owned, queryRef.current, limit) : api.listConversations({ ...queryRef.current, limit }))
+    const activeQuery = queryRef.current;
+    const read = ++conversationRead.current;
+    return (owned ? loadOwnerConversations(owned, activeQuery, limit) : api.listConversations({ ...activeQuery, limit }))
       .then((r) => {
+        if (read !== conversationRead.current) return;
+        if (!activeQuery.q) recentForSearch.current = r.conversations;
         setConversations(r.conversations);
         setTotal(r.total);
         setCounts(r.counts);
@@ -554,10 +586,10 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
         if (silent && el) requestAnimationFrame(() => { el.scrollTop = scroll; });
       })
       .catch((e: unknown) => {
-        if (!silent) setListError(e instanceof Error ? e.message : 'Could not load conversations');
+        if (!silent && read === conversationRead.current) setListError(e instanceof Error ? e.message : 'Could not load conversations');
       })
       .finally(() => {
-        if (!silent) setLoading(false);
+        if (read === conversationRead.current) setLoading(false);
       });
   }, []);
 
@@ -666,15 +698,18 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   // list's dot and (through onRead) the bell.
   const onReadRef = useRef(onRead);
   onReadRef.current = onRead;
+  const seenThread = inbox?.seen;
   const readThread = useCallback((c: ConversationDto) => {
     // CLOZR: looking through a teammate's inbox leaves their unread as it is,
     // on Talkr and in their bell.
     if (viewingOther(scopeRef.current)) return;
     onReadRef.current?.(c.their_number);
+    seenThread?.(smsKey(c.their_number));
+    recentForSearch.current = recentForSearch.current.map((x) => x.id === c.id ? { ...x, unread_count: 0 } : x);
     if (!c.unread_count) return;
     setConversations((cs) => cs.map((x) => (x.id === c.id ? { ...x, unread_count: 0 } : x)));
     void api.markConversationRead(c.id).then(() => loadConversations(true)).catch(() => undefined);
-  }, [loadConversations]);
+  }, [loadConversations, seenThread]);
 
   // The design never shows an empty centre pane — landing on the inbox opens
   // the newest thread. Only on first load, so hitting "New" still clears it.
@@ -724,7 +759,11 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
     if (here) { openConversation(here.id); setNewNumber(''); return; }
     let live = true;
     const t = setTimeout(() => {
-      void api.listConversations({ q: e164.slice(-10), limit: 10 }).then((r) => {
+      // Only this inbox's threads: an org-wide lookup jumped a TC into another
+      // rep's thread with the same number and wiped what she typed (2026-11-18).
+      const owned = scopeRef.current;
+      const q = { q: e164.slice(-10) };
+      void (owned ? loadOwnerConversations(owned, q, 10) : api.listConversations({ ...q, limit: 10 })).then((r) => {
         const hit = r.conversations.find((c) => c.their_number === e164);
         if (live && hit) { openConversation(hit.id); setNewNumber(''); }
       }).catch(() => undefined);
@@ -780,16 +819,32 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
     bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [messages.length]);
 
+  const phone = useSyncExternalStore(onPhoneChange, isPhoneNow, () => false);
+  // Three lines one pane wide on a desk (beside the dialer); one line on a phone.
+  const tallBox = onePane && !phone && !oneLine;
   // The composer grows with the draft (a template is three lines) and stops at
   // five, so a long one scrolls instead of eating the thread.
+  // Measuring it laid the whole thread out twice on every key, so it runs only without field-sizing.
   useEffect(() => {
     const el = composerRef.current;
-    if (!el) return;
+    if (!el || FIELD_SIZING) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  }, [draft]);
+    // Measured while hidden (a thread still loading) it reads 0; leave it to rows then.
+    if (el.scrollHeight) el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
+  }, [draft, tallBox]);
 
   const selected = openThread && openThread.id === selectedId ? openThread : null;
+  // A reply notification's text: once it is in the open thread, to the middle and a brief flash.
+  // After the scroll to the bottom above; once per focus.
+  const focused = useRef<MsgFocus | null>(null);
+  const focusThread = selected?.their_number === initialTo ? selected?.id : null;
+  useEffect(() => {
+    if (!focus || focused.current === focus || !focusThread) return;
+    const hit = pickSmsFocus(messages, focus);
+    if (!hit) return;
+    focused.current = focus;
+    requestAnimationFrame(() => flashMessage(hit.id));
+  }, [focus, focusThread, messages]);
   const selectedName = selected ? contactNameFor(selected) : null;
   const selectedNumber = selected?.their_number ?? null;
   const onOpenRef = useRef(onOpen);
@@ -1085,10 +1140,18 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   const outBodies = useMemo(() => messages.filter((m) => m.direction === 'outbound').map((m) => m.body), [messages]);
   const linkViews = useLinkViews(outBodies, receiptsWorkspace);
 
+  const searchConversations = useMemo(() => {
+    if (!inbox || !filters.q) return conversations;
+    return withUnread(conversations, recentForSearch.current.filter((c) => {
+      const record = recordFor?.(c.their_number);
+      return matchesInboxName(filters.q, c.contact_name, record?.name)
+        || matchesInboxSearch(filters.q, c.contact_name, record?.name, record?.address, c.their_number, formatPhone(c.their_number), c.last_message?.body);
+    }));
+  }, [inbox, filters.q, conversations, recordFor]);
   // ponytail: filters the loaded page only; move server-side when Talkr's API takes an address param.
   const needle = filters.address.toLowerCase();
-  const blastNumbers = useMemo(() => (blast ? conversations.map((c) => c.their_number) : []), [blast, conversations]);
-  const blastEmails = useMemo(() => (blast && recordFor ? conversations.map((c) => recordFor(c.their_number)?.recipient?.email ?? null) : []), [blast, recordFor, conversations]);
+  const blastNumbers = useMemo(() => (blast ? searchConversations.map((c) => c.their_number) : []), [blast, searchConversations]);
+  const blastEmails = useMemo(() => (blast && recordFor ? searchConversations.map((c) => recordFor(c.their_number)?.recipient?.email ?? null) : []), [blast, recordFor, searchConversations]);
   const blastTag = useBlastTags(blast?.workspace ?? null, blastNumbers, blastEmails, !!blast?.demo);
   const blastOn = !!blast;
   const tagFor = useCallback((c: ConversationDto): BlastTag | null => (blastOn ? blastTag(c.their_number, recordFor?.(c.their_number)?.recipient?.email ?? null) : null), [blastOn, blastTag, recordFor]);
@@ -1096,33 +1159,109 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   // Memoised: a new array each render would send new counts up to the rail every render.
   const matched = useMemo(() => {
     const byAddress = needle
-      ? conversations.filter((c) =>
+      ? searchConversations.filter((c) =>
           [recordFor?.(c.their_number)?.address, c.lead_city, c.lead_state].some((v) => v?.toLowerCase().includes(needle)),
         )
-      : conversations;
+      : searchConversations;
     // Deal blasted: only the threads that deal's blast reached, before the folders and their counts.
     return dealId == null ? byAddress : byAddress.filter((c) => blastedAbout(tagFor(c), dealId));
-  }, [needle, conversations, recordFor, dealId, tagFor]);
+  }, [needle, searchConversations, recordFor, dealId, tagFor]);
   // CLOZR: the rail's folder (lib/inbox-folders) on this tab: a cleared thread
   // stays off the list until a newer message (and is what Archived holds);
   // pinned ones lead. The counts go up to the rail.
-  const folderItem = (c: ConversationDto): FolderItem => ({
-    kind: 'sms', unread: c.unread_count > 0, missed: false, theyLast: c.last_message?.direction === 'inbound',
-    optedOut: optedOutOf(c.contact_status, c.tags, c.last_message?.direction === 'inbound' ? c.last_message.body : null), archived: inbox ? isCleared(c.last_message_at, inbox.state.get(smsKey(c.their_number))) : false,
-    closed: closedBy(inbox?.state.get(smsKey(c.their_number))?.labels) || (c.last_message?.direction === 'outbound' && leftCampaign(c.last_message.body)),
-    scheduled: !!scheduled?.byThread.has(smsKey(c.their_number)),
-  });
   const inboxState = inbox?.state, pendingByThread = scheduled?.byThread;
-  const railCounts = useMemo(() => folderCounts(matched.map((c): FolderItem => ({
-    kind: 'sms', unread: c.unread_count > 0, missed: false, theyLast: c.last_message?.direction === 'inbound',
-    optedOut: optedOutOf(c.contact_status, c.tags, c.last_message?.direction === 'inbound' ? c.last_message.body : null), archived: inboxState ? isCleared(c.last_message_at, inboxState.get(smsKey(c.their_number))) : false,
-    closed: closedBy(inboxState?.get(smsKey(c.their_number))?.labels) || (c.last_message?.direction === 'outbound' && leftCampaign(c.last_message.body)),
-    scheduled: !!pendingByThread?.has(smsKey(c.their_number)),
-  })), 'sms'), [matched, inboxState, pendingByThread]);
+  const inbound = useLastInboundTexts(inbox ? receiptsWorkspace : null, matched);
+  const folderItems = useMemo(() => matched.map((c) => {
+    const key = smsKey(c.their_number);
+    const lastInboundAt = smsLastInboundAt(c, inbound);
+    return smsFolderItem(c, lastInboundAt, inboxState?.get(key), pendingByThread?.has(key));
+  }), [matched, inboxState, pendingByThread, inbound]);
+  const railCounts = useMemo(() => folderCounts(folderItems, 'sms'), [folderItems]);
   useEffect(() => { onFolderCounts?.(railCounts); }, [railCounts, onFolderCounts]);
-  const shown = inbox
-    ? pinnedFirst(matched.filter((c) => c.id === selectedId || inFolder(folderItem(c), folder)), (c) => smsKey(c.their_number), inbox.state)
-    : matched;
+  const shown = useMemo(() => (inbox
+    ? pinnedFirst(matched.filter((_, i) => inFolder(folderItems[i]!, folder)), (c) => smsKey(c.their_number), inbox.state)
+    : matched), [inbox, matched, folderItems, folder]);
+  // The list and the thread are built only when what they show changes. Each key in the
+  // composer redraws this screen, and it used to redraw every row and every bubble with it
+  // (about 150 ms a key on a 200-thread inbox). Their handlers go through refs so they stay current.
+  const openRowRef = useRef<(c: ConversationDto) => void>(() => undefined);
+  openRowRef.current = (c) => { openConversation(c.id); readThread(c); };
+  const openRow = useCallback((c: ConversationDto) => openRowRef.current(c), []);
+  const rowList = useMemo(() => shown.map((c) => (
+    <ConversationRow
+      key={c.id}
+      c={c}
+      unread={inbox ? smsFolderItem(c, '', inbox.state.get(smsKey(c.their_number))).unread : undefined}
+      record={recordFor ? recordFor(c.their_number) : undefined}
+      blast={tagFor(c)}
+      now={now}
+      name={contactNameFor(c)}
+      active={c.id === selectedId}
+      onOpen={openRow}
+      onNamed={rememberContact}
+    />
+  )), [shown, inbox, recordFor, tagFor, now, contactNameFor, selectedId, openRow, rememberContact]);
+  const retryRef = useRef<(m: MessageDto) => void>(() => undefined);
+  retryRef.current = (m) => void retry(m);
+  // `now` (a 30 s tick) is read so a text stuck on "Sending" still turns stale on its own.
+  const bubbles = useMemo(() => {
+    const lastOutbound = messages.map((m) => m.direction).lastIndexOf('outbound');
+    return messages.map((m, i) => {
+      const mine = m.direction === 'outbound';
+      const at = m.sent_at ?? m.created_at;
+      const prev = messages[i - 1];
+      const next = messages[i + 1];
+      // A run ends where the side changes or a stamp would break it; only its last bubble has a tail.
+      const tail = !next || next.direction !== m.direction || needsStamp(at, next.sent_at ?? next.created_at);
+      const last = mine && i === lastOutbound;
+      const pending = mine && smsPending(m.status, at, now ?? undefined);
+      const failed = mine && FAILED_STATUSES.has(m.status);
+      // The CLOZR link inside it was opened: its own quiet line under the receipt (SMS has no read receipts).
+      const view = mine ? linkViews.label(m.body) : null;
+      const stamp = needsStamp(prev ? prev.sent_at ?? prev.created_at : null, at);
+      // Who sent this run and from which line: over the first bubble of
+      // every outbound run, and again when the sender or the line changes
+      // inside one, so a thread two reps worked reads as two voices.
+      const sender = mine ? senderOf(m) : null;
+      const senderLine = mine ? m.from_number ?? ourNumber : null;
+      const showSender = !!sender && (stamp || !prev || prev.direction !== 'outbound'
+        || (prev.created_by ?? null) !== (m.created_by ?? null) || (prev.from_number ?? null) !== (m.from_number ?? null));
+      return (
+        <Fragment key={m.id}>
+          {stamp && <TimeSeparator at={at} />}
+          {showSender && sender && (
+            <div className="flex items-center gap-1.5 self-end" style={{ margin: '2px 2px 4px 0', font: '500 11.5px/1 var(--sans)', color: 'var(--muted-2)' }} title={`Sent by ${sender.name}`}>
+              <span>{[sender.name, lineLabel(senderLine), orgName].filter(Boolean).join(' · ')}</span>
+              <UserAvatar name={sender.name} src={sender.avatar} size={18} />
+            </div>
+          )}
+          <Bubble
+            msgId={m.id}
+            mine={mine}
+            tail={tail}
+            faded={pending}
+            receipt={
+              mine && (last || failed || view) ? (
+                <>
+                  {(last || failed) && <SmsReceiptLine receipt={smsReceipt(m.status, at, m.read_at, now ?? undefined)} onRetry={failed ? () => retryRef.current(m) : undefined} retrying={sending} />}
+                  {view && <span style={{ fontWeight: 400 }} title={linkViews.title(m.body) || undefined}>{view}</span>}
+                </>
+              ) : undefined
+            }
+          >
+            {m.media_urls.length > 0 && (
+              <span className="mb-2 flex flex-col gap-1.5">
+                {m.media_urls.map((url) => (
+                  <MmsImage key={url} url={url} mine={mine} />
+                ))}
+              </span>
+            )}
+            {m.body}
+          </Bubble>
+        </Fragment>
+      );
+    });
+  }, [messages, now, linkViews, senderOf, lineLabel, ourNumber, orgName, sending]);
   if (!authed) {
     // Talkr's page says "Not signed in — open Account"; in CLOZR the sign-in
     // is the rep's own, and what can be missing is Talkr recognising it.
@@ -1144,14 +1283,12 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   const allCount = filters.type ? undefined : total;
   const selectedPinned = !!(inbox && selected && inbox.state.get(smsKey(selected.their_number))?.pinned_at);
   const selectedRecord = selected && recordFor ? recordFor(selected.their_number) : null;
-  const lastOutbound = messages.map((m) => m.direction).lastIndexOf('outbound');
   const clearFilters = () => {
     setQInput('');
     pushedQ.current = '';
     setParams({ q: null, type: null, temp: null, status: null, tag: null, address: null, user: null, line: null, unread: null, from: null, until: null, sort: null });
   };
 
-  // Suggested replies for this thread and stage (reply-suggest) sit above the saved templates.
   const putInDraft = (body: string, id: string | null) => {
     if (id) setTemplateId(id);
     setDraft(body);
@@ -1160,10 +1297,6 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
   };
   const templatePanel = (
     <>
-    {aiSuggest && <SuggestedReplies workspaceId={sessionWs?.id ?? null} threadKey={selectedId || null} messages={messages}
-      templates={pickerTemplates.filter(isActive).map((t) => ({ id: t.id, name: t.name, body: t.body }))}
-      lead={selectedRecord ? { kind: selectedRecord.kind, stage: selectedRecord.stage, name: selectedRecord.name } : null}
-      onUse={putInDraft} />}
     <TemplateManager
       templates={pickerTemplates}
       loading={templatesLoading}
@@ -1176,9 +1309,129 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
     </>
   );
 
+  // The dialer's inbox pane (desk): the panel's filters as labelled groups,
+  // each one that is on a removable chip. Contact type is the segment control
+  // over the results and the search sits in the bar, so neither is a chip.
+  const rangeLabel = rangePreset === 'custom' ? [filters.from, filters.to].filter(Boolean).join(' to ') : RANGES.find((r) => r.value === rangePreset)?.label ?? '';
+  const repName = team.find((m) => m.id === filters.user)?.display_name ?? 'One rep';
+  const lineName = me?.org_numbers.find((n) => n.id === filters.line);
+  const deskChips: ActiveChip[] = desk ? [
+    ...(filters.unread ? [{ key: 'unread', label: 'Unread only', name: 'the unread filter', onRemove: () => setParams({ unread: null }) }] : []),
+    ...(filters.temp ? [{ key: 'temp', label: TEMP_LABEL[filters.temp], name: 'the temperature filter', onRemove: () => setParams({ temp: null }) }] : []),
+    ...(filters.status ? [{ key: 'status', label: STATUS_LABEL[filters.status], name: 'the status filter', onRemove: () => setParams({ status: null }) }] : []),
+    ...(filters.tag ? [{ key: 'tag', label: `Tag: ${filters.tag}`, name: 'the tag filter', onRemove: () => setParams({ tag: null }) }] : []),
+    ...(filters.address ? [{ key: 'address', label: `Address: ${filters.address}`, name: 'the address filter', onRemove: () => setParams({ address: null }) }] : []),
+    ...(filters.user ? [{ key: 'user', label: repName, name: 'the rep filter', onRemove: () => setParams({ user: null }) }] : []),
+    ...(filters.line ? [{ key: 'line', label: lineName && me ? lineText(lineName, me.id) : 'One line', name: 'the line filter', onRemove: () => setParams({ line: null }) }] : []),
+    ...(filters.from || filters.to ? [{ key: 'range', label: rangeLabel, name: 'the date range', onRemove: () => { setCustomRange(false); setParams({ from: null, until: null }); } }] : []),
+  ] : [];
+  const clearPanel = () => {
+    setCustomRange(false);
+    setParams({ temp: null, status: null, tag: null, address: null, user: null, line: null, unread: null, from: null, until: null });
+  };
+  const typeSegs = [
+    { key: 'all' as const, label: 'All', count: allCount ?? null },
+    ...CONTACT_TYPES.filter((t) => filters.type === t || (counts?.by_type[t] ?? 0) > 0 || (!counts && (t === 'seller' || t === 'buyer')))
+      .map((t) => ({ key: t, label: TYPE_PLURAL[t], count: counts ? counts.by_type[t] ?? 0 : null })),
+  ];
+  const deskGroups = desk ? (
+    <>
+      <FilterGroup label="Temperature">
+        {TEMPERATURES.map((t) => (
+          <button key={t} type="button" className="ds-fb-chip" aria-pressed={filters.temp === t} onClick={() => setParams({ temp: filters.temp === t ? null : t })}>
+            <TempDot temperature={t} />{TEMP_LABEL[t]}
+            {counts?.by_temperature[t] ? <span className="ds-fb-chip__n">{counts.by_temperature[t]}</span> : null}
+          </button>
+        ))}
+      </FilterGroup>
+      <FilterGroup label="Read">
+        <button type="button" className="ds-fb-chip" aria-pressed={filters.unread} onClick={() => setParams({ unread: filters.unread ? null : 'true' })}>
+          Unread only
+          {counts?.unread ? <span className="ds-fb-chip__n">{counts.unread}</span> : null}
+        </button>
+      </FilterGroup>
+      <FilterGroup label="Status">
+        <select value={filters.status ?? ''} onChange={(e) => setParams({ status: e.target.value || null })} aria-label="Contact status" className="tk-fsel">
+          <option value="">Any status</option>
+          {CONTACT_STATUSES.map((s) => <option key={s} value={s}>{STATUS_LABEL[s]}</option>)}
+        </select>
+      </FilterGroup>
+      <FilterGroup label="Date">
+        <select
+          value={rangePreset}
+          onChange={(e) => {
+            const value = e.target.value as RangePreset;
+            setCustomRange(value === 'custom');
+            if (value === 'custom') {
+              if (!filters.from && !filters.to) setParams({ from: dayString(6), until: dayString(0) });
+              return;
+            }
+            const range = RANGES.find((r) => r.value === value);
+            setParams({ from: range && range.back !== null ? dayString(range.back) : null, until: range && range.back !== null ? dayString(0) : null });
+          }}
+          aria-label="Date range"
+          className="tk-fsel"
+        >
+          {RANGES.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
+          <option value="custom">Custom…</option>
+        </select>
+        {rangePreset === 'custom' && (
+          <span className="tk-fdates">
+            <input type="date" value={filters.from} max={filters.to || undefined} onChange={(e) => setParams({ from: e.target.value || null })} aria-label="From date" />
+            <span>to</span>
+            <input type="date" value={filters.to} min={filters.from || undefined} onChange={(e) => setParams({ until: e.target.value || null })} aria-label="To date" />
+          </span>
+        )}
+      </FilterGroup>
+      <FilterGroup label="Tag"><TagFilter value={filters.tag} onChange={(tag) => setParams({ tag: tag || null })} /></FilterGroup>
+      <FilterGroup label="Address"><TagFilter label="Address" value={filters.address} onChange={(address) => setParams({ address: address || null })} /></FilterGroup>
+      {team.length > 0 && !scope && (
+        <FilterGroup label="Rep">
+          <select value={filters.user} onChange={(e) => setParams({ user: e.target.value || null })} aria-label="Rep" className="tk-fsel">
+            <option value="">Any rep</option>
+            {team.map((m) => <option key={m.id} value={m.id}>{m.display_name}</option>)}
+          </select>
+        </FilterGroup>
+      )}
+      {me && me.org_numbers.length > 0 && (
+        <FilterGroup label="Sending line">
+          <select value={filters.line} onChange={(e) => setParams({ line: e.target.value || null })} aria-label="Sending line" className="tk-fsel">
+            <option value="">All lines</option>
+            {me.org_numbers.map((n) => <option key={n.id} value={n.id}>{lineText(n, me.id)}</option>)}
+          </select>
+        </FilterGroup>
+      )}
+    </>
+  ) : null;
+
   return (
     <>
-      {!threadOnly && <TopBar
+      {!threadOnly && desk ? (
+        <>
+        {/* The Inbox screen keeps its title bar (presence, clock, New call); beside the dialer the dialer's own bar has those. */}
+        {titleLevel === 1 ? (
+          <TopBar
+            title="Messages"
+            subtitle={`${scope ? `${scope.title} · ` : ''}${total.toLocaleString()} conversation${total === 1 ? '' : 's'}${active ? ' matching' : ''}${unreadTotal ? ` · ${unreadTotal} unread` : ''}`}
+            onNewCall={onNewCall}
+          >
+            {headerSlot}
+          </TopBar>
+        ) : <h2 className="ds-sr">Messages</h2>}
+        <div className="tk-ibar-wrap">
+          <InboxBar
+            bar={desk}
+            counts={railCounts}
+            search={<BarInput label="Search conversations" value={qInput} onChange={setQInput} placeholder="Search name or number…" />}
+            groups={deskGroups}
+            chips={deskChips}
+            extraCount={deskChips.length}
+            onClearExtra={clearPanel}
+          />
+        </div>
+        </>
+      ) : null}
+      {!threadOnly && !desk && <TopBar
         level={titleLevel}
         title="Messages"
         subtitle={`${scope ? `${scope.title} · ` : ''}${total.toLocaleString()} conversation${total === 1 ? '' : 's'}${active ? ' matching' : ''}${unreadTotal ? ` · ${unreadTotal} unread` : ''}`}
@@ -1190,12 +1443,32 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
 
       <div className={rail ? 'ax-desk' : 'contents'} data-one={(rail && railOne) || undefined}>
       {rail}
-      <div className={`${rail ? 'ax-tabcell ' : ''}grid min-h-0 flex-1 grid-cols-1 ${onePane ? '' : 'md:grid-cols-[320px_1fr] xl:grid-cols-[340px_1fr_320px]'}`}>
+      <div className={`${rail ? 'ax-tabcell ' : ''}grid min-h-0 flex-1 grid-cols-1 ${onePane ? '' : 'md:grid-cols-[320px_1fr] xl:grid-cols-[340px_1fr]'}${!onePane && templatesOpen ? ' xl:grid-cols-[340px_1fr_320px]' : ''}`}>
         {/* ── Threads ───────────────────────────────────────────────────── */}
         <div
           className={`msg-list ${listOpen ? 'flex' : 'hidden'} min-h-0 flex-col ${onePane ? '' : 'md:flex md:border-r md:border-[var(--line)]'}`}
           style={{ background: 'var(--panel)' }}
         >
+          {desk ? (
+          <div className="tk-results">
+            <SegCounts label="Contact type" value={filters.type ?? 'all'} items={typeSegs} onChange={(k) => setParams({ type: k === 'all' ? null : k })} />
+            <label className="tk-sort">
+              <span>Sort</span>
+              <select value={filters.sort} onChange={(e) => setParams({ sort: e.target.value === 'recent' ? null : e.target.value })}>
+                {CONVERSATION_SORTS.map((s) => <option key={s} value={s}>{SORT_LABEL[s]}</option>)}
+              </select>
+            </label>
+            <span className="ds-sr" role="status">{`${shown.length} of ${total.toLocaleString()} conversations shown${unreadTotal ? `, ${unreadTotal} unread` : ''}`}</span>
+            {otherInbox && scope && (
+              <p className="inbox-owner-note tk-results-note" role="note">
+                <Icon name="user" size={13} />
+                <span>{scope.owner === UNASSIGNED
+                  ? 'Texts on shared lines nobody owns. A reply goes out on the thread’s line.'
+                  : `${scope.title}. Opening a thread leaves it unread for them; a reply goes out on the thread’s line.`}</span>
+              </p>
+            )}
+          </div>
+          ) : (
           <div className="flex flex-col gap-2 px-3 py-3" style={{ borderBottom: '1px solid var(--line)' }}>
             <div className="flex items-center gap-2">
               <Eyebrow className="mr-auto">Conversations</Eyebrow>
@@ -1241,7 +1514,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                 placeholder="Search"
                 aria-label="Search conversations"
                 className="min-w-0 flex-1 bg-transparent outline-none"
-                style={{ font: '400 15px/1 var(--sans)', padding: '7px 0' }}
+                style={{ font: '400 13px/1 var(--sans)', padding: '7px 0' }}
               />
               {qInput && (
                 <button type="button" aria-label="Clear search" onClick={() => setQInput('')} style={{ color: 'var(--muted-2)', cursor: 'pointer' }}>
@@ -1263,7 +1536,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                   type="button"
                   onClick={clearFilters}
                   className="inline-flex items-center gap-1"
-                  style={{ font: '600 11px/1 var(--sans)', color: 'var(--accent)', cursor: 'pointer', padding: '6px 4px' }}
+                  style={{ font: '600 11.5px/1 var(--sans)', color: 'var(--accent)', cursor: 'pointer', padding: '6px 4px' }}
                 >
                   <Icon name="x" size={11} strokeWidth={2.5} />
                   Clear all
@@ -1412,7 +1685,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                       aria-label="From date"
                       style={{ ...FIELD, padding: '7px 9px', font: '500 11.5px/1 var(--sans)' }}
                     />
-                    <span style={{ font: '500 11px/1 var(--sans)', color: 'var(--muted-2)' }}>to</span>
+                    <span style={{ font: '500 11.5px/1 var(--sans)', color: 'var(--muted-2)' }}>to</span>
                     <input
                       type="date"
                       value={filters.to}
@@ -1426,6 +1699,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
               </div>
             )}
           </div>
+          )}
 
           <div ref={listRef} className="min-h-0 flex-1 overflow-auto">
             {listError && (
@@ -1453,19 +1727,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
               </div>
             )}
 
-            {shown.map((c) => (
-              <ConversationRow
-                key={c.id}
-                c={c}
-                record={recordFor ? recordFor(c.their_number) : undefined}
-                blast={tagFor(c)}
-                now={now}
-                name={contactNameFor(c)}
-                active={c.id === selectedId}
-                onOpen={() => { openConversation(c.id); readThread(c); }}
-                onNamed={(contact) => rememberContact(c.their_number, contact)}
-              />
-            ))}
+            {rowList}
 
             {conversations.length > 0 && conversations.length < total && (
               <div className="p-3">
@@ -1520,7 +1782,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                       {selected.temperature && (
                         <TemperatureBadge temperature={selected.temperature} score={selected.temperature_score ?? 0} />
                       )}
-                      <span className="truncate" style={{ font: '400 11px/1.2 var(--sans)', color: 'var(--muted-2)' }}>
+                      <span className="truncate" style={{ font: '400 11.5px/1.2 var(--sans)', color: 'var(--muted-2)' }}>
                         {formatPhone(selected.their_number)}
                         {theirZone && now !== null ? ` · ${tzTime(theirZone, now)} local` : ''}
                         {selected.assigned_user_name ? <> · {selected.assigned_user_name}</> : ''}
@@ -1528,10 +1790,14 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                       </span>
                     </div>
                   </div>
-                  {!selectedName && (
+                  {/* Unnamed, or named in Talkr but not a CLOZR record: one press adds them (it saves to CLOZR too). */}
+                  {(!selectedName || (!selectedRecord && recordFor)) && (
                     <AddContactButton
-                      size="icon"
                       phone={selected.their_number}
+                      nameHint={selectedName}
+                      typeHint={selected.contact_type}
+                      label="Add to CLOZR"
+                      labelClassName="max-sm:sr-only"
                       onCreated={(contact) => rememberContact(selected.their_number, contact)}
                     />
                   )}
@@ -1580,7 +1846,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                 already carrying the thread, because switching mid-conversation
                 starts a second thread on the seller's phone. */}
             {me && me.org_numbers.length > 0 && (
-              <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
+              <div className="msg-from flex flex-wrap items-center justify-center gap-x-2 gap-y-1">
                 <Eyebrow>From</Eyebrow>
                 <select
                   value={fromId}
@@ -1604,7 +1870,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                   ))}
                 </select>
                 {fromNumber && ourNumber && fromNumber.phone_e164 !== ourNumber && (
-                  <span className="basis-full text-center" style={{ font: '400 10.5px/1.4 var(--sans)', color: 'var(--amber)' }}>
+                  <span className="basis-full text-center" style={{ font: '400 11.5px/1.4 var(--sans)', color: 'var(--amber)' }}>
                     {`Changing this changes the number the seller sees — the reply lands in a new thread from ${formatPhone(fromNumber.phone_e164)}.`}
                   </span>
                 )}
@@ -1614,7 +1880,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
 
           <div className="flex flex-1 flex-col px-3 pb-2 pt-3 md:px-6">
             {selected && messages.length === 0 && (
-              <p className="self-center" style={{ font: '400 11px/1 var(--sans)', color: 'var(--muted-2)' }}>
+              <p className="self-center" style={{ font: '400 11.5px/1 var(--sans)', color: 'var(--muted-2)' }}>
                 No messages in this thread yet.
               </p>
             )}
@@ -1624,60 +1890,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
               </p>
             )}
 
-            {messages.map((m, i) => {
-              const mine = m.direction === 'outbound';
-              const at = m.sent_at ?? m.created_at;
-              const prev = messages[i - 1];
-              const next = messages[i + 1];
-              // A run ends where the side changes or a stamp would break it; only its last bubble has a tail.
-              const tail = !next || next.direction !== m.direction || needsStamp(at, next.sent_at ?? next.created_at);
-              const last = mine && i === lastOutbound;
-              const pending = mine && smsPending(m.status, at);
-              const failed = mine && FAILED_STATUSES.has(m.status);
-              // The CLOZR link inside it was opened: its own quiet line under the receipt (SMS has no read receipts).
-              const view = mine ? linkViews.label(m.body) : null;
-              const stamp = needsStamp(prev ? prev.sent_at ?? prev.created_at : null, at);
-              // Who sent this run and from which line: over the first bubble of
-              // every outbound run, and again when the sender or the line changes
-              // inside one, so a thread two reps worked reads as two voices.
-              const sender = mine ? senderOf(m) : null;
-              const senderLine = mine ? m.from_number ?? selected?.our_number ?? null : null;
-              const showSender = !!sender && (stamp || !prev || prev.direction !== 'outbound'
-                || (prev.created_by ?? null) !== (m.created_by ?? null) || (prev.from_number ?? null) !== (m.from_number ?? null));
-              return (
-                <Fragment key={m.id}>
-                  {stamp && <TimeSeparator at={at} />}
-                  {showSender && sender && (
-                    <div className="flex items-center gap-1.5 self-end" style={{ margin: '2px 2px 4px 0', font: '500 10.5px/1 var(--sans)', color: 'var(--muted-2)' }} title={`Sent by ${sender.name}`}>
-                      <span>{[sender.name, lineLabel(senderLine), orgName].filter(Boolean).join(' · ')}</span>
-                      <UserAvatar name={sender.name} src={sender.avatar} size={18} />
-                    </div>
-                  )}
-                  <Bubble
-                    mine={mine}
-                    tail={tail}
-                    faded={pending}
-                    receipt={
-                      mine && (last || failed || view) ? (
-                        <>
-                          {(last || failed) && <SmsReceiptLine receipt={smsReceipt(m.status, at, m.read_at)} onRetry={failed ? () => void retry(m) : undefined} retrying={sending} />}
-                          {view && <span style={{ fontWeight: 400 }} title={linkViews.title(m.body) || undefined}>{view}</span>}
-                        </>
-                      ) : undefined
-                    }
-                  >
-                    {m.media_urls.length > 0 && (
-                      <span className="mb-2 flex flex-col gap-1.5">
-                        {m.media_urls.map((url) => (
-                          <MmsImage key={url} url={url} mine={mine} />
-                        ))}
-                      </span>
-                    )}
-                    {m.body}
-                  </Bubble>
-                </Fragment>
-              );
-            })}
+            {bubbles}
             {pendingRows.map((r) => (
               <ScheduledBubble key={`sched:${r.id}`} row={r} onEdit={() => editScheduled(r)} onCancel={() => void cancelScheduled(r)} />
             ))}
@@ -1704,7 +1917,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                 <button
                   type="button"
                   onClick={() => setTemplatesOpen(false)}
-                  style={{ font: '600 11px/1 var(--sans)', color: 'var(--accent)', cursor: 'pointer' }}
+                  style={{ font: '600 11.5px/1 var(--sans)', color: 'var(--accent)', cursor: 'pointer' }}
                 >
                   Close
                 </button>
@@ -1764,7 +1977,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
               <div className="flex px-3 pt-2 md:px-6">
                 <span
                   className="ml-auto"
-                  style={{ font: '500 10.5px/1.4 var(--sans)', color: split || seg.segments > 3 ? 'var(--amber)' : 'var(--muted-2)' }}
+                  style={{ font: '500 11.5px/1.4 var(--sans)', color: split || seg.segments > 3 ? 'var(--amber)' : 'var(--muted-2)' }}
                 >
                   {seg.chars} chars · {seg.segments} segment{seg.segments === 1 ? '' : 's'}
                   {split
@@ -1797,7 +2010,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                   </button>
                 )}
                 {talkrScripts ? (
-                  <button type="button" className={`tray-btn ${onePane ? '' : 'xl:hidden'}`} aria-pressed={templatesOpen} onClick={() => setTemplatesOpen((v) => !v)}>
+                  <button type="button" className="tray-btn" aria-pressed={templatesOpen} onClick={() => setTemplatesOpen((v) => !v)}>
                     <TalkrMark size={15} /> Talkr templates
                   </button>
                 ) : null}
@@ -1831,7 +2044,8 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                 disabled={attachments.length >= MMS_MAX_FILES}
                 onPick={(g) => setAttachments((cur) => cur.some((a) => a.url === g.url) ? cur : [...cur, { url: g.url, previewUrl: g.preview, name: 'GIF', kind: 'image' }])}
               />
-              <EmojiButton onPick={insertIntoDraft} />
+              {/* The phone's own keyboard has emoji; the button would only squeeze the box. */}
+              {phone ? null : <EmojiButton onPick={insertIntoDraft} />}
 
               <div className="composer-pill flex flex-1 items-end gap-2">
                 {/* MergeTextArea, not a bare textarea: `/` at a word boundary
@@ -1844,7 +2058,7 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                   <MergeTextArea
                     textareaRef={composerRef}
                     value={draft}
-                    rows={onePane ? 3 : 1}
+                    rows={tallBox ? 3 : 1}
                     onChange={(next) => {
                       setDraft(next);
                       if (selectedTemplate && next !== selectedTemplate.body) setTemplateId('');
@@ -1869,8 +2083,11 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
                       font: '400 16px/1.3 var(--sans)',
                       lineHeight: 1.3,
                       // One pane wide (beside the dialer) the single line was a slot; three lines read like a message box.
-                      minHeight: onePane ? 72 : undefined,
+                      minHeight: tallBox ? 72 : undefined,
                       resize: 'none',
+                      // Grows with the text and stops at five lines, in CSS where the browser can (FIELD_SIZING).
+                      // Empty it stays at its rows: sized to content, a placeholder that wraps on a phone made it two lines tall.
+                      fieldSizing: draft ? 'content' : 'fixed',
                       maxHeight: 120,
                       padding: '5px 0',
                     }}
@@ -1909,13 +2126,24 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
           </div>
         </div>
 
-        {/* ── Templates ─────────────────────────────────────────────────── */}
-        <div
-          className={`msg-side hidden min-h-0 flex-col gap-4 overflow-auto p-4 ${onePane ? '' : 'xl:flex xl:border-l xl:border-[var(--line)]'}`}
-          style={{ background: 'var(--panel)' }}
-        >
-          {templatePanel}
-        </div>
+        {/* ── Templates: a third column on a wide screen, only once picked ── */}
+        {templatesOpen && !onePane && (
+          <div
+            className="msg-side hidden min-h-0 flex-col gap-4 overflow-auto p-4 xl:flex xl:border-l xl:border-[var(--line)]"
+            style={{ background: 'var(--panel)' }}
+          >
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setTemplatesOpen(false)}
+                style={{ font: '600 11.5px/1 var(--sans)', color: 'var(--accent)', cursor: 'pointer' }}
+              >
+                Close
+              </button>
+            </div>
+            {templatePanel}
+          </div>
+        )}
       </div>
       </div>
     </>
@@ -1930,8 +2158,9 @@ export function MessagesScreen({ authed, placeCall, onNewCall, to: initialTo = n
  * Talkr's vocabulary (type, heat, status, tags, rep) and the CLOZR record
  * ride underneath in small type.
  */
-function ConversationRow({
+const ConversationRow = memo(function ConversationRow({
   c,
+  unread = c.unread_count > 0,
   record,
   blast = null,
   now,
@@ -1941,6 +2170,7 @@ function ConversationRow({
   onNamed,
 }: {
   c: ConversationDto;
+  unread?: boolean;
   /** undefined outside CLOZR; null when no CLOZR record has this number. */
   record?: ClozrRecord | null;
   /** CLOZR: the deal blasts that reached them (lib/inbox-blast-tags). */
@@ -1948,14 +2178,18 @@ function ConversationRow({
   now: number | null;
   name: string | null;
   active: boolean;
-  onOpen: () => void;
-  onNamed: (contact: ContactDto) => void;
+  /** Both take the row's own thread or number, so one function serves every row and a row redraws only when it changes. */
+  onOpen: (c: ConversationDto) => void;
+  onNamed: (number: string, contact: ContactDto) => void;
 }) {
   const zone = zoneForNumber(c.their_number);
   const status = pick(CONTACT_STATUSES, c.contact_status);
   const failed = c.last_message !== null && FAILED_STATUSES.has(c.last_message.status);
   const place = [c.lead_city, c.lead_state].filter(Boolean).join(', ');
-  const unread = c.unread_count > 0;
+  const recordText = record
+    ? [!c.contact_type && (record.kind === 'seller' ? 'Seller' : 'Buyer'), record.name !== (name ?? record.name) && record.name, record.address].filter(Boolean).join(' · ')
+    : '';
+  const meta = [c.assigned_user_name, place, zone && now !== null ? `${tzTime(zone, now)} local` : c.lead_status].filter(Boolean).join(' · ');
 
   return (
     // The row is a button, so the Add-contact affordance is a sibling rather
@@ -1963,12 +2197,12 @@ function ConversationRow({
     <div className="ios-row group flex items-stretch" data-active={active || undefined} style={{ background: active ? 'var(--accent-soft)' : 'var(--panel)' }}>
       <button
         type="button"
-        onClick={onOpen}
-        className="flex min-w-0 flex-1 items-start gap-2 py-2.5 pl-1.5 pr-2 text-left"
+        onClick={() => onOpen(c)}
+        className="msg-row-btn flex min-w-0 flex-1 items-start gap-2 py-2 pl-1.5 pr-2 text-left"
         style={{ background: 'transparent', cursor: 'pointer' }}
       >
         <span
-          aria-label={unread ? `${c.unread_count} unread` : undefined}
+          aria-label={unread ? `${Math.max(1, c.unread_count)} unread` : undefined}
           style={{ width: 10, height: 10, borderRadius: '50%', background: unread ? 'var(--accent)' : 'transparent', flexShrink: 0, alignSelf: 'center' }}
         />
         <span className="ios-row-body flex min-w-0 flex-1 flex-col gap-0.5">
@@ -1977,17 +2211,18 @@ function ConversationRow({
               {/* Talkr's contact name, else the CLOZR record's: most threads have no Talkr contact. */}
               <ThreadName name={name ?? record?.name} phone={c.their_number} />
             </span>
-            <span style={{ font: '400 13px/1 var(--sans)', color: 'var(--muted-2)', whiteSpace: 'nowrap' }}>{timeShort(c.last_message_at)}</span>
+            <span style={{ font: '400 12.5px/1 var(--sans)', color: 'var(--muted-2)', whiteSpace: 'nowrap', fontVariantNumeric: 'tabular-nums' }}>{timeShort(c.last_message_at)}</span>
             <Icon name="chevron-right" size={13} style={{ color: '#c7c7cc' }} />
           </span>
 
-          <span style={{ font: '400 14px/1.3 var(--sans)', color: 'var(--muted-2)', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+          {/* One line: the whole text is the thread a click away (and in the title). */}
+          <span className="truncate" title={preview(c.last_message)} style={{ font: '400 13.5px/1.3 var(--sans)', color: 'var(--muted-2)' }}>
             {c.last_message?.direction === 'outbound' && 'You: '}
             {preview(c.last_message)}
           </span>
 
-          {/* Who this is, at a glance: the Contacts vocabulary, same colours. */}
-          {(c.contact_type || c.temperature || status || failed) && (
+          {/* Who this is, at a glance: the Contacts vocabulary, same colours, and any deal blast that reached them. */}
+          {(c.contact_type || c.temperature || status || failed || blast) && (
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">
               {c.contact_type && <TypeBadge type={c.contact_type} />}
               {c.temperature &&
@@ -2006,31 +2241,22 @@ function ConversationRow({
                   Not delivered
                 </span>
               )}
+              {blast ? <><ProspectChip tag={blast} /><BlastChip tag={blast} /></> : null}
             </span>
           )}
 
-          {blast ? (
-            <span className="ax-blast-line">
-              <ProspectChip tag={blast} />
-              <BlastChip tag={blast} />
-            </span>
-          ) : null}
-
-          {record !== undefined && (
-            <span className="truncate" style={{ font: '600 11px/1.3 var(--sans)', color: record ? (record.kind === 'seller' ? '#15803d' : '#1d4ed8') : 'var(--muted-2)' }}>
-              {record ? [record.kind === 'seller' ? 'Seller' : 'Buyer', record.name, record.address].filter(Boolean).join(' · ') : <NotHere phone={c.their_number} />}
-            </span>
-          )}
-
-          {(c.tags.length > 0 || c.assigned_user_name || place || zone) && (
-            <span className="flex flex-wrap items-center gap-1" style={{ font: '400 11px/1.2 var(--sans)', color: 'var(--muted-2)' }}>
+          {/* One meta line: the record's address (the badge and the name above already say who), tags, owner, where and their time. */}
+          {(recordText || record === null || c.tags.length > 0 || meta) && (
+            <span className="flex min-w-0 items-center gap-1" style={{ font: '400 11.5px/1.3 var(--sans)', color: 'var(--muted-2)' }}>
+              {record === null ? <span className="shrink-0"><NotHere phone={c.their_number} /></span> : null}
+              {recordText ? (
+                <span className="truncate" title={recordText} style={{ fontWeight: 600, color: record?.kind === 'seller' ? '#15803d' : '#1d4ed8', flexShrink: 1 }}>{recordText}</span>
+              ) : null}
               {c.tags.slice(0, 2).map((t) => (
                 <TagChip key={t}>{t}</TagChip>
               ))}
-              {c.tags.length > 2 && <span>+{c.tags.length - 2}</span>}
-              <span className="truncate">
-                {[c.assigned_user_name, place, zone && now !== null ? `${tzTime(zone, now)} local` : c.lead_status].filter(Boolean).join(' · ')}
-              </span>
+              {c.tags.length > 2 && <span className="shrink-0">+{c.tags.length - 2}</span>}
+              {meta ? <span className="truncate" title={meta}>{recordText || record === null ? `· ${meta}` : meta}</span> : null}
             </span>
           )}
         </span>
@@ -2040,12 +2266,12 @@ function ConversationRow({
         // Always there on a phone; on a desk it appears on hover or when it
         // takes focus from the keyboard.
         <span className="flex shrink-0 items-center pr-3 transition-opacity md:opacity-0 md:focus-within:opacity-100 md:group-hover:opacity-100">
-          <AddContactButton size="icon" phone={c.their_number} onCreated={onNamed} />
+          <AddContactButton size="icon" phone={c.their_number} onCreated={(contact) => onNamed(c.their_number, contact)} />
         </span>
       )}
     </div>
   );
-}
+});
 
 /** Tag (or address) filter: typed, committed on Enter or blur, cleared with the ×. */
 function TagFilter({ value, onChange, label = 'Tag' }: { value: string; onChange: (tag: string) => void; label?: string }) {

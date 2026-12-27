@@ -7,10 +7,15 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { ContactField } from '@/components/ContactField';
+import { Check } from '@/lib/icons';
 import { eyebrow } from './ui';
 import { ImportInfoRows } from './ImportInfo';
 import type { SellerPhoneRow } from '@/lib/database.types';
-import { addSellerPhones, loadSellerPhones, otherNumbers, primaryFlag, removeSellerPhone } from '@/lib/seller-phones';
+import { addSellerPhones, loadSellerPhones, otherNumbers, primaryFlag, removeSellerPhone, setPhoneWrong } from '@/lib/seller-phones';
+import { supabase } from '@/lib/supabase';
+import { touchShort, touchSummary } from '@/lib/touches';
+import { FLYING_DUTCHMAN } from '@/lib/stages';
+import { EmailBadToggle } from './EmailBadToggle';
 import { formatPhone, toE164 } from '@/lib/talkr';
 import { InlineField } from '@/components/ds/InlineField';
 import { dueDiligence, type KnowField, type KnowSection } from '@/lib/what-we-know';
@@ -25,9 +30,11 @@ const quiet: React.CSSProperties = { border: 0, background: 'none', color: 'var(
  * marked do not call or wrong, and anyone who can edit adds one or takes one
  * off. Read for the open seller only, never with the workspace.
  */
-function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast }: {
+function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast, onChanged }: {
   workspaceId: number; sellerId: number; primary: string; canWrite: boolean;
   onCall: (phone: string, id: number) => void; onToast?: (m: string) => void;
+  /** A number marked or cleared: the stage may have moved (Flying Dutchman, migration 476). */
+  onChanged?: () => void;
 }) {
   const [rows, setRows] = useState<SellerPhoneRow[]>([]);
   const [draft, setDraft] = useState<string | null>(null);
@@ -61,6 +68,24 @@ function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast
     if (!r.ok) return onToast?.(r.message || 'That number was not removed.');
     setRows((xs) => xs.filter((x) => x.id !== id));
   };
+  // Mark a number wrong, or take the mark off (migration 475). Every sender and the dialer skip a wrong one.
+  const [marking, setMarking] = useState<string | null>(null);
+  const markWrong = async (phone: string, wrong: boolean) => {
+    setMarking(phone);
+    const r = await setPhoneWrong('seller', sellerId, phone, wrong);
+    setMarking(null);
+    if (!r.ok) return onToast?.(r.message || 'That number was not updated.');
+    onToast?.(`${formatPhone(phone)} ${wrong ? 'marked wrong' : 'marked good'}`);
+    await reload();
+    onChanged?.();
+  };
+  const markBtn = (phone: string, wrong: boolean) => (
+    <button type="button" disabled={marking === phone} onClick={() => void markWrong(phone, wrong)}
+      aria-label={wrong ? `Mark ${formatPhone(phone)} as a wrong number` : `Mark ${formatPhone(phone)} good`}
+      style={{ ...quiet, fontSize: '11.5px', minHeight: '24px' }}>
+      {marking === phone ? 'Saving…' : wrong ? 'Wrong number' : 'Not wrong'}
+    </button>
+  );
 
   // The main number logged wrong (or registry DNC) while they had others: the dialer skips it.
   const own = toE164(primary);
@@ -73,8 +98,13 @@ function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast
           <span style={badge(ownFlag === 'dnc' ? '#b91c1c' : '#b45309', ownFlag === 'dnc' ? 'var(--tint-red, #fef2f2)' : 'var(--tint-amber, #fffbeb)')}>{ownFlag === 'dnc' ? 'DNC' : 'Wrong'}</span>
           Main number: the dialer skips it
           {canWrite && ownRow && ownFlag === 'wrong' ? (
-            <button type="button" onClick={() => void remove(ownRow.id)} title="It is their number after all" style={{ ...quiet, color: 'var(--tx-mint, #0a8560)', fontSize: '11.5px' }}>Undo</button>
+            <button type="button" onClick={() => void markWrong(ownRow.phone, false)} disabled={marking === ownRow.phone} title="It is their number after all"
+              style={{ ...quiet, color: 'var(--tx-mint, #0a8560)', fontSize: '11.5px', minHeight: '24px' }}>{marking === ownRow.phone ? 'Saving…' : 'Undo'}</button>
           ) : null}
+        </div>
+      ) : canWrite && own ? (
+        <div style={{ marginTop: '1px', fontSize: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {markBtn(own, true)}
         </div>
       ) : null}
       {otherNumbers(primary, rows).map((r) => {
@@ -87,7 +117,8 @@ function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast
               <a href="#" className="clozr-contact" onClick={(e) => { e.preventDefault(); onCall(r.phone, r.id); }} style={{ fontWeight: 500 }}>{label}</a>
             )}
             {r.is_dnc ? <span style={badge('#b91c1c', 'var(--tint-red, #fef2f2)')}>DNC</span> : null}
-            {r.is_wrong ? <span style={badge('#b45309', 'var(--tint-amber, #fffbeb)')} title="Logged as a wrong number">Wrong</span> : null}
+            {r.is_wrong ? <span style={badge('#b45309', 'var(--tint-amber, #fffbeb)')} title={wrongTitle(r.wrong_reason)}>Wrong</span> : null}
+            {canWrite && !r.is_dnc ? markBtn(r.phone, !r.is_wrong) : null}
             {canWrite ? (
               <button type="button" title={`Remove ${label}`} aria-label={`Remove ${label}`} onClick={() => void remove(r.id)} style={{ ...quiet, fontSize: '11.5px', minHeight: '24px' }}>Remove</button>
             ) : null}
@@ -112,6 +143,29 @@ function OtherPhones({ workspaceId, sellerId, primary, canWrite, onCall, onToast
   );
 }
 
+/** Why a number is marked wrong (migration 475 wrong_reason), for the badge's tooltip. */
+const wrongTitle = (reason: string | null | undefined) =>
+  reason === 'carrier' ? 'The carrier refused a call: the line is dead or not a real number'
+    : reason === 'disposition' ? 'A call was logged Wrong number'
+      : 'Marked as a wrong number';
+
+/** The seller's email marked bad or not (email_status 'invalid', migration 475), read for the open seller only. */
+async function readEmailStatus(table: 'sellers' | 'buyers', id: number | null): Promise<string | null> {
+  if (!supabase || !id) return null;
+  const { data } = await supabase.from(table).select('email_status').eq('id', id).maybeSingle();
+  return (data as { email_status?: string | null } | null)?.email_status ?? null;
+}
+function useSellerEmailStatus(sellerId: number | null, email: string) {
+  const [status, setStatus] = useState<string | null>(null);
+  const reload = useCallback(async () => { setStatus(await readEmailStatus('sellers', sellerId)); }, [sellerId]);
+  useEffect(() => {
+    let alive = true;
+    void readEmailStatus('sellers', sellerId).then((s) => { if (alive) setStatus(s); });
+    return () => { alive = false; };
+  }, [sellerId, email]);
+  return { status, reload };
+}
+
 const SECTION_LABEL: Record<KnowSection, string> = {
   dd: 'Due diligence', property: 'Property', deal: 'Numbers', seller: 'What they told us', form: 'Form answers',
 };
@@ -119,9 +173,7 @@ const sectionHead: React.CSSProperties = { display: 'flex', alignItems: 'baselin
 
 function DoneMark({ done }: { done: boolean }) {
   return done ? (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="var(--tx-mint, #0a8560)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-label="Answered" role="img" style={{ flex: 'none', marginTop: '2px' }}>
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-    </svg>
+    <Check size={14} color="var(--tx-mint, #0a8560)" aria-label="Answered" role="img" style={{ marginTop: '2px' }} />
   ) : (
     <span role="img" aria-label="Not asked yet" style={{ width: '10px', height: '10px', borderRadius: '999px', boxShadow: 'inset 0 0 0 1.5px var(--line, #d4d4d8)', flex: 'none', margin: '3px 2px 0' }} />
   );
@@ -131,7 +183,8 @@ function DoneMark({ done }: { done: boolean }) {
 function KnowRow({ V, f, readOnly }: { V: ClozrView; f: KnowField; readOnly: string | false }) {
   const link = typeof f.value === 'string' && /^https?:\/\//i.test(f.value) ? f.value : null;
   return (
-    <div style={row} data-field={f.field}>
+    // A paragraph (Condition, Motivation, Notes): the label on top, the words across the whole width.
+    <div style={f.type === 'textarea' ? { ...row, gridTemplateColumns: 'minmax(0,1fr)', gap: '2px' } : row} data-field={f.field}>
       <dt style={{ color: 'var(--meta, #71717a)', lineHeight: 1.35, display: 'flex', gap: '6px', alignItems: 'flex-start' }}>
         {f.dd ? <DoneMark done={f.dd.done} /> : null}
         <span>{f.k}</span>
@@ -198,6 +251,10 @@ export function WhatWeKnow({ V, bare, omit }: { V: ClozrView; bare?: boolean; om
   // A live record this user can't edit reads as text, with the reason as the tooltip.
   const readOnly = V.liveIds && !V.liveIds.canWrite ? 'Read-only: you can’t edit this record' : false;
   const ws = V.liveIds?.workspaceId ?? null;
+  const sellerId = V.liveIds?.sellerId ?? null;
+  const email = V.P.email && V.P.email !== '—' ? V.P.email : '';
+  const emailState = useSellerEmailStatus(sellerId, email);
+  const dutchman = V.P.stage === FLYING_DUTCHMAN;
   return (
     <section aria-label="What we know" data-testid="record-know">
       {bare ? null : (
@@ -217,7 +274,12 @@ export function WhatWeKnow({ V, bare, omit }: { V: ClozrView; bare?: boolean; om
             </ContactField>
             {V.liveIds?.sellerId ? (
               <OtherPhones key={V.liveIds.sellerId} workspaceId={V.liveIds.workspaceId} sellerId={V.liveIds.sellerId} primary={V.P.phone}
-                canWrite={!!V.liveIds.canWrite} onCall={(phone, id) => { V.callPersonAt(phone, id); }} onToast={V.showToast} />
+                canWrite={!!V.liveIds.canWrite} onCall={(phone, id) => { V.callPersonAt(phone, id); }} onToast={V.showToast} onChanged={() => V.sellerSaved()} />
+            ) : null}
+            {dutchman ? (
+              <p data-testid="dutchman-note" style={{ margin: '4px 0 0', fontSize: '11.5px', color: 'var(--muted, #52525b)', lineHeight: 1.4 }}>
+                Flying Dutchman: no good number or email left. Add a good one and they go back to their last stage.
+              </p>
             ) : null}
             {others.map((p) => (
               <div key={p.name + p.phone} style={{ marginTop: '3px', fontSize: '12px' }}>
@@ -233,6 +295,16 @@ export function WhatWeKnow({ V, bare, omit }: { V: ClozrView; bare?: boolean; om
           <dt style={{ color: 'var(--meta, #71717a)' }}>Email</dt>
           <dd style={{ margin: 0, minWidth: 0, fontWeight: 500 }}>
             <ContactField field="email" sellerId={V.liveIds?.sellerId ?? null} workspaceId={ws} value={V.P.email} canWrite={!!V.liveIds?.canWrite} onSaved={() => V.sellerSaved()} onToast={V.showToast} />
+            {sellerId && email ? (
+              <EmailBadToggle kind="seller" personId={sellerId} email={email} status={emailState.status} canWrite={!!V.liveIds?.canWrite}
+                onToast={V.showToast} onChanged={() => { void emailState.reload(); V.sellerSaved(); }} />
+            ) : null}
+          </dd>
+        </div>
+        <div style={row} data-testid="record-touches">
+          <dt style={{ color: 'var(--meta, #71717a)' }}>Touches</dt>
+          <dd title={touchSummary(V.P.touches)} style={{ margin: 0, minWidth: 0, color: V.P.touches ? 'var(--ink-2, #27272a)' : 'var(--meta, #71717a)', fontVariantNumeric: 'tabular-nums' }}>
+            {touchShort(V.P.touches)}
           </dd>
         </div>
         {V.liveIds?.sellerId ? <ImportInfoRows key={V.liveIds.sellerId} workspaceId={V.liveIds.workspaceId} sellerId={V.liveIds.sellerId} /> : null}

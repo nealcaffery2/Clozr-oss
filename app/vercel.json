@@ -42,6 +42,14 @@
     {
       "source": "/demo/:path+",
       "destination": "/demo"
+    },
+    {
+      "source": "/lane/app/:path+",
+      "destination": "/lane/app"
+    },
+    {
+      "source": "/lane/demo/:path+",
+      "destination": "/lane/demo"
     }
   ],
   "headers": [
@@ -74,7 +82,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://maps.googleapis.com https://js.hcaptcha.com https://*.hcaptcha.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data: https://*.twilio.com https://*.supabase.co https://storage.googleapis.com https://*.elevenlabs.io; connect-src 'self' data: https: wss:; worker-src 'self' blob:; frame-src 'self' https://*.hcaptcha.com https://docs.google.com https://lookerstudio.google.com https://datastudio.google.com https://*.notion.site https://airtable.com https://*.airtable.com https://app.hex.tech https://*.metabaseapp.com https://public.tableau.com https://underwriting.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://maps.googleapis.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data: https://rec.smrtphone.io https://*.twilio.com https://*.supabase.co https://storage.googleapis.com https://*.elevenlabs.io; connect-src 'self' data: https: wss:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com https://lookerstudio.google.com https://datastudio.google.com https://*.notion.site https://airtable.com https://*.airtable.com https://app.hex.tech https://*.metabaseapp.com https://public.tableau.com https://underwriting.example.com https://underwriting.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests"
         }
       ]
     },
@@ -88,7 +96,7 @@
       ]
     },
     {
-      "source": "/(app|demo)(/.*)?",
+      "source": "/(app|demo|lane/app|lane/demo)(/.*)?",
       "headers": [
         {
           "key": "X-Robots-Tag",
@@ -101,7 +109,7 @@
       ]
     },
     {
-      "source": "/(login|login/reset|playground/jev-triage)",
+      "source": "/(login|login/reset|lane/login|playground/jev-triage)",
       "headers": [
         {
           "key": "X-Robots-Tag",
@@ -135,7 +143,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://maps.googleapis.com https://js.hcaptcha.com https://*.hcaptcha.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data: https://*.twilio.com https://*.supabase.co https://storage.googleapis.com https://*.elevenlabs.io; connect-src 'self' data: https: wss:; worker-src 'self' blob:; frame-src 'self' https://*.hcaptcha.com https://docs.google.com https://lookerstudio.google.com https://datastudio.google.com https://*.notion.site https://airtable.com https://*.airtable.com https://app.hex.tech https://*.metabaseapp.com https://public.tableau.com https://underwriting.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
+          "value": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://maps.googleapis.com https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' https: data: blob:; media-src 'self' blob: data: https://rec.smrtphone.io https://*.twilio.com https://*.supabase.co https://storage.googleapis.com https://*.elevenlabs.io; connect-src 'self' data: https: wss:; worker-src 'self' blob:; frame-src 'self' https://docs.google.com https://lookerstudio.google.com https://datastudio.google.com https://*.notion.site https://airtable.com https://*.airtable.com https://app.hex.tech https://*.metabaseapp.com https://public.tableau.com https://underwriting.example.com https://underwriting.example.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; upgrade-insecure-requests"
         }
       ]
     }

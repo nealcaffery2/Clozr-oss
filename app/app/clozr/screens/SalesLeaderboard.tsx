@@ -9,6 +9,7 @@ import { keepInView } from '@/components/ds/keepInView';
 import { UserAvatar } from '@/components/UserAvatar';
 import type { ClozrView } from '@/app/clozr/view';
 import { holdReporting } from '@/lib/use-crm';
+import { ChevronDown, Crown, HelpCircle, Monitor, Search as SearchIcon, Trophy } from '@/lib/icons';
 
 // A rep's face on the board: photo (Google photos need no-referrer, which a CSS
 // background can't send), else initials on the board's dark disc.
@@ -24,37 +25,19 @@ export function SalesLeaderboard({ V }: { V: ClozrView }) {
         title="Leaderboard"
         actions={<>
         <label style={{display: "inline-flex", alignItems: "center", gap: "8px", padding: "8px 14px", borderRadius: "10px", border: "1px solid var(--line, #d4d4d8)", background: "var(--surface, #fff)", color: "var(--muted-2, #62626c)", minWidth: V.isMobile ? "0" : "200px", flex: V.isMobile ? "1 1 100%" : "none", cursor: "text"}}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
+          <SearchIcon aria-hidden size={15} />
           <input value={V.lbQ} onChange={V.setLbQ} placeholder="Search reps" style={{border: "0", outline: "0", background: "transparent", fontSize: "13px", fontWeight: "500", color: "var(--ink-deep, #1c1d1f)", width: "100%"}} />
         </label>
         <button className="dc28" onClick={V.togglePoints} style={{display: "inline-flex", alignItems: "center", gap: "7px", padding: "8px 15px", borderRadius: "10px", border: "1px solid var(--line, #d4d4d8)", background: "var(--surface, #fff)", color: "var(--ink-deep, #1c1d1f)", fontWeight: "600", fontSize: "13px", lineHeight: "1", cursor: "pointer", whiteSpace: "nowrap"}}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
+          <HelpCircle aria-hidden size={14} />
           Points
         </button>
         <button className="dc28" onClick={V.toggleBadges} title="Every badge and who holds it" style={{display: "inline-flex", alignItems: "center", gap: "7px", padding: "8px 15px", borderRadius: "10px", border: `1px solid ${V.lbBadgesOpen ? '#12946a' : 'var(--line, #d4d4d8)'}`, background: V.lbBadgesOpen ? 'var(--c-action-soft, #e7f5ef)' : 'var(--surface, #fff)', color: "var(--ink-deep, #1c1d1f)", fontWeight: "600", fontSize: "13px", lineHeight: "1", cursor: "pointer", whiteSpace: "nowrap"}}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
-            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
-            <path d="M4 22h16" />
-            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
-            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
-            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
-          </svg>
+          <Trophy aria-hidden size={14} />
           Badges
         </button>
         <button className="dc28" onClick={V.toggleTv} title={V.tvLabel} aria-label={V.tvLabel} style={{width: "36px", height: "36px", borderRadius: "10px", border: `1px solid ${V.tvBorder}`, background: V.tvBg, color: V.tvColor, cursor: "pointer", display: "grid", placeItems: "center"}}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <rect x="2" y="3" width="20" height="14" rx="2" />
-            <line x1="8" y1="21" x2="16" y2="21" />
-            <line x1="12" y1="17" x2="12" y2="21" />
-          </svg>
+          <Monitor aria-hidden size={16} />
         </button>
         <span style={{display: "inline-flex", alignItems: "center", gap: "6px", color: "var(--muted-2, #62626c)", fontSize: "11px", fontWeight: "600", whiteSpace: "nowrap"}}>
           {V.lbClock}
@@ -67,9 +50,7 @@ export function SalesLeaderboard({ V }: { V: ClozrView }) {
             <div style={{position: "relative"}}>
               <button onClick={V.lbToggle.period} style={{display: "inline-flex", alignItems: "center", gap: "7px", padding: "8px 15px", borderRadius: "10px", border: "1px solid var(--ink-deep, #1c1d1f)", background: "var(--ink-deep, #1c1d1f)", color: "var(--surface, #fff)", fontWeight: "600", fontSize: "13px", lineHeight: "1", cursor: "pointer", whiteSpace: "nowrap"}}>
                 {V.lbPeriodLabel}
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
+                <ChevronDown aria-hidden size={13} />
               </button>
               {(V.lbMenu.period) ? (
                 <>
@@ -88,9 +69,7 @@ export function SalesLeaderboard({ V }: { V: ClozrView }) {
             <div style={{position: "relative"}}>
               <button className="dc28" onClick={V.lbToggle.sort} style={{display: "inline-flex", alignItems: "center", gap: "7px", padding: "8px 15px", borderRadius: "10px", border: "1px solid var(--line, #d4d4d8)", background: "var(--surface, #fff)", color: "var(--ink-deep, #1c1d1f)", fontWeight: "600", fontSize: "13px", lineHeight: "1", cursor: "pointer", whiteSpace: "nowrap"}}>
                 {V.lbSortLabel}
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
+                <ChevronDown aria-hidden size={13} />
               </button>
               {(V.lbMenu.sort) ? (
                 <>
@@ -109,9 +88,7 @@ export function SalesLeaderboard({ V }: { V: ClozrView }) {
             <div style={{position: "relative"}}>
               <button className="dc28" onClick={V.lbToggle.scope} style={{display: "inline-flex", alignItems: "center", gap: "7px", padding: "8px 15px", borderRadius: "10px", border: "1px solid var(--line, #d4d4d8)", background: "var(--surface, #fff)", color: "var(--ink-deep, #1c1d1f)", fontWeight: "600", fontSize: "13px", lineHeight: "1", cursor: "pointer", whiteSpace: "nowrap"}}>
                 {V.lbScopeLabel}
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
+                <ChevronDown aria-hidden size={13} />
               </button>
               {(V.lbMenu.scope) ? (
                 <>
@@ -178,9 +155,7 @@ export function SalesLeaderboard({ V }: { V: ClozrView }) {
                 {(p.isFirst) ? (
                   <>
                   <span style={{display: "inline-flex", alignItems: "center", gap: "6px", marginTop: "2px", padding: "3px 9px", borderRadius: "var(--r-badge)", background: "var(--ink-deep, #1c1d1f)", fontSize: "11px", fontWeight: "600", color: "var(--surface, #fff)"}}>
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14" />
-                    </svg>
+                    <Crown aria-hidden size={12} />
                     The crown
                   </span>
                   </>

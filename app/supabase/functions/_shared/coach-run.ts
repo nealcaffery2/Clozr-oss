@@ -1,36 +1,19 @@
 // One Anthropic call that returns the coaching scorecard. Shared by call-coach
 // (on demand, and the hang-up) and call-sync (once the recording transcript lands).
 import { WRITING_RULE } from './no-ai-slop.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import {
   COACHING_SYSTEM, COACHING_TOOL, buildReview, type CallCoachingReview, type CoachingSource,
 } from '../../../lib/call-coaching.ts';
 import { fence, UNTRUSTED_RULE } from './security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, cachedSystem, toolRule } from './models.ts';
 import { recordUsage } from './ai-usage.ts';
-import { COMPR_SALE_PROMPT } from '../../../lib/sales-framework.ts';
 
 const MODEL = CLAUDE_MODEL;
 
 function anthropicHeaders(): { defaultHeaders?: Record<string, string> } {
   const ws = Deno.env.get('ANTHROPIC_WORKSPACE_ID');
   return ws ? { defaultHeaders: { 'anthropic-workspace-id': ws } } : {};
-}
-
-/**
- * The call type a workspace's calls are graded as when nobody picked one: a
- * Compr sales call in the Compr workspace (settings.buyer_profile = 'compr'),
- * else none (the seller or buyer scorecard). Cached per workspace per run.
- */
-const comprWs = new Map<number, boolean>();
-// deno-lint-ignore no-explicit-any
-export async function workspaceCallType(admin: { from: (t: string) => any }, workspaceId: number | null | undefined): Promise<{ callTypePrompt: string | null; sellerCall?: false }> {
-  if (workspaceId == null) return { callTypePrompt: null };
-  if (!comprWs.has(workspaceId)) {
-    const { data } = await admin.from('workspaces').select('buyer_profile:settings->>buyer_profile').eq('id', workspaceId).maybeSingle();
-    comprWs.set(workspaceId, (data as { buyer_profile?: unknown } | null)?.buyer_profile === 'compr');
-  }
-  return comprWs.get(workspaceId) ? { callTypePrompt: COMPR_SALE_PROMPT, sellerCall: false } : { callTypePrompt: null };
 }
 
 export async function coachTranscript(opts: {

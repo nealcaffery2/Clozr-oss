@@ -1,19 +1,5 @@
-// A deal's buyer page, on the app's own domain: /deal?s=<slug>&t=<token>.
-//
-// This is the link a dispo text or email carries (lib/dispo listingUrl). The
-// page itself is still rendered by the `listing` edge function, which records
-// the view against the buyer's token; this route fetches that HTML from the
-// buyer's own browser and writes it into this document, so the buyer stays on
-// our domain and the function still sees the buyer's IP for its rate limit.
-// The app is a static export, so there is no server here to proxy through.
-//
-// If the fetch fails (the function has not been redeployed with CORS on the
-// page yet, or the network drops), the buyer is sent to the function URL
-// instead, so the link never dead-ends.
-//
-// Whatever is written runs on the app's origin, so it is parsed and cleaned
-// first (lib/listing-html.ts): only http(s), mailto: and tel: links, no inline
-// handlers, frames or <base>.
+// Buyer links prefer the Acme Homes marketplace for published inventory.
+// Private and older listing pages still render from the listing function.
 'use client';
 
 import React, { useEffect, useSyncExternalStore } from 'react';
@@ -36,7 +22,19 @@ export default function DealPage() {
     let gone = false;
     void (async () => {
       try {
-        const r = await fetch(src, { headers: { accept: 'text/html' } });
+        const preferred = new URL(src, window.location.origin);
+        preferred.searchParams.set('marketplace', '1');
+        const r = await fetch(preferred, { headers: { accept: 'text/html, application/json' } });
+        if (r.headers.get('content-type')?.includes('application/json')) {
+          const { marketplace } = await r.json() as { marketplace?: unknown };
+          if (typeof marketplace !== 'string') throw new Error('Missing marketplace destination');
+          const dest = new URL(marketplace);
+          if (dest.origin !== 'https://www.yourcompany.com' || dest.pathname !== '/marketplace/deal') {
+            throw new Error('Invalid marketplace destination');
+          }
+          if (!gone) window.location.replace(dest.href);
+          return;
+        }
         const html = await r.text();
         if (gone) return;
         if (!/<html|<!doctype/i.test(html)) throw new Error('not a page');

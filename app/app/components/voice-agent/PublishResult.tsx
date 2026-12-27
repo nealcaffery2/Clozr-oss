@@ -4,7 +4,7 @@
 'use client';
 
 import React from 'react';
-import { Check, Minus } from 'lucide-react';
+import { Check, Minus } from '@/lib/icons';
 import { CHECK_ROWS, modelDiffers, ttsLabel, type PublishResult } from '@/lib/voice-agent';
 import { Banner, CopyButton, GREEN, INK, LINE, MUTED, mono } from './kit';
 

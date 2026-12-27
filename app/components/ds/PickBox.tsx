@@ -1,6 +1,7 @@
 // The checkbox square on a multi-pick filter menu row (lib/multi-filter): a
 // row with a box can be one of several picks; a row with a ✓ is the only one.
 import React from 'react';
+import { Check } from '@/lib/icons';
 
 export function PickBox({ on }: { on: boolean }) {
   return (
@@ -9,7 +10,7 @@ export function PickBox({ on }: { on: boolean }) {
       border: `1.5px solid ${on ? '#0A8560' : '#c4c4cc'}`, background: on ? '#0A8560' : '#fff',
     }}>
       {on ? (
-        <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="var(--on-dark, #fff)" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="20 6 9 17 4 12" /></svg>
+        <Check aria-hidden size={10} color="var(--on-dark, #fff)" />
       ) : null}
     </span>
   );

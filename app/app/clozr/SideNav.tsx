@@ -6,10 +6,10 @@
 // remembered per browser.
 'use client';
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react';
-import { isVoicemail, useCalls, useEmail } from '@/app/components/inbox/data';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { openMisses, useCalls, useEmail } from '@/app/components/inbox/data';
 import { threadUnread, useEmailState } from '@/lib/email-state';
-import { isCleared, isUnread, smsKey, useInboxState } from '@/lib/inbox-state';
+import { isCleared, isDeleted, isUnread, smsKey, useInboxState } from '@/lib/inbox-state';
 import { callOwner, inInbox, lineOwners } from '@/lib/inbox-owner';
 import type { ClozrView } from '@/app/clozr/view';
 import { ClozrAppIcon, ClozrMark } from '@/components/ds/ClozrMark';
@@ -21,16 +21,11 @@ import { AccountMenu, QuickAddMenu } from './ShellMenus';
 import { DialerLauncher } from '@/app/components/talkr/DialerPanel';
 import { placePill } from './motion';
 import { NavIcon } from './NavIcon';
+import { Bell, BellOff, ChevronDown, ChevronLeft, ChevronUp, Pin, Plus, Search } from '@/lib/icons';
+import { useSilentUntil } from '@/lib/silent-mode';
 import { toolsOpen } from '@/lib/nav-model';
 import './sidenav.css';
 
-function Icon({ children, size = 16 }: { children: React.ReactNode; size?: number }) {
-  return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
-      {children}
-    </svg>
-  );
-}
 
 const TOOLS_KEY = 'clozr.sidenav.tools';
 const toolsListeners = new Set<() => void>();
@@ -48,15 +43,17 @@ const TOOLS = {
   },
 };
 
-const FOLD_KEY = 'clozr.sidenav.folded';
+// The menu sits small and opens over the page while the pointer is on it.
+// "Keep open" pins it open (per browser); unpinned is the default.
+const FOLD_KEY = 'clozr.sidenav.pinned';
 const foldListeners = new Set<() => void>();
-/** Folded or open, per browser. Storage that throws (private mode) reads as open. */
+/** Folded (not pinned) or pinned open, per browser. Storage that throws (private mode) reads as folded. */
 const FOLD = {
   subscribe: (fn: () => void) => { foldListeners.add(fn); return () => { foldListeners.delete(fn); }; },
-  get: (): boolean => { try { return localStorage.getItem(FOLD_KEY) === '1'; } catch { return false; } },
-  getServer: (): boolean => false,
+  get: (): boolean => { try { return localStorage.getItem(FOLD_KEY) !== '1'; } catch { return true; } },
+  getServer: (): boolean => true,
   set: (v: boolean) => {
-    try { localStorage.setItem(FOLD_KEY, v ? '1' : '0'); } catch { /* storage blocked: nothing to keep */ }
+    try { localStorage.setItem(FOLD_KEY, v ? '0' : '1'); } catch { /* storage blocked: nothing to keep */ }
     foldListeners.forEach((fn) => fn());
   },
 };
@@ -78,14 +75,25 @@ export function SideNav({ V }: { V: ClozrView }) {
   const session = useSession();
   const who = displayName(session);
   const role = session.workspace ? (ROLE_LABEL[session.workspace.role as Role] ?? session.workspace.role) : 'Sample data';
-  const folded = useSyncExternalStore(FOLD.subscribe, FOLD.get, FOLD.getServer);
-  // Full-width overlays (the campaign builder) start where the menu ends.
+  const unpinned = useSyncExternalStore(FOLD.subscribe, FOLD.get, FOLD.getServer);
+  // Unpinned, the menu opens over the page while the pointer (or keyboard focus) is in it.
+  const [peek, setPeek] = useState(false);
+  const silent = useSilentUntil() > 0;
+  const peekTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const peekTo = (on: boolean, ms: number) => {
+    if (peekTimer.current) clearTimeout(peekTimer.current);
+    peekTimer.current = setTimeout(() => setPeek(on), ms);
+  };
+  useEffect(() => () => { if (peekTimer.current) clearTimeout(peekTimer.current); }, []);
+  const folded = unpinned && !peek;
+  const peeking = unpinned && peek;
+  // Full-width overlays (the campaign builder) start where the menu ends; a peek covers the page, it does not move it.
   useEffect(() => {
     const root = document.documentElement;
-    root.style.setProperty('--clozr-side', folded ? '64px' : '236px');
+    root.style.setProperty('--clozr-side', unpinned ? '64px' : '236px');
     return () => { root.style.removeProperty('--clozr-side'); };
-  }, [folded]);
-  const fold = () => FOLD.set(!folded);
+  }, [unpinned]);
+  const fold = () => { FOLD.set(!unpinned); setPeek(false); };
 
   // The Inbox count: the Inbox's own Unread folder for this rep (texts, email
   // threads and missed calls), with what they opened or archived in CLOZR
@@ -102,17 +110,20 @@ export function SideNav({ V }: { V: ClozrView }) {
   const refreshCalls = calls.refresh;
   useEffect(() => { refreshCalls(); }, [phone.history, refreshCalls]);
   const inboxUnread = useMemo(() => {
-    const open = (key: string, at: string | null | undefined) => {
+    const open = (key: string, at: string | null | undefined, unread = true) => {
       const st = inbox.state.get(key);
-      return isUnread(true, at, st) && !isCleared(at, st);
+      return !isDeleted(st) && isUnread(unread, at, st) && !isCleared(at, st);
     };
-    const texts = V.talkrAuthed ? phone.unreadThreads.filter((t) => open(smsKey(t.phone), t.at)).length : 0;
+    const texts = V.talkrAuthed ? new Set(phone.unreadThreads.filter((t) => open(smsKey(t.phone), t.at)).map((t) => smsKey(t.phone))).size : 0;
     const owners = lineOwners(phone.me?.org_numbers);
-    const missed = V.talkrAuthed ? calls.calls.filter((h) => h.direction === 'inbound' && (!h.duration_seconds || isVoicemail(h))
+    // The Inbox's own rule (lib/missed-calls): rang out or voicemail, not called back since, not read or deleted here.
+    const misses = openMisses(calls.calls);
+    const missed = V.talkrAuthed ? calls.calls.filter((h) => misses.has(h.id)
       && inInbox(callOwner(h, owners), 'me', phone.me?.id ?? null) && open(`call:${h.id}`, h.at)).length : 0;
-    const mails = email.threads.filter((t) => threadUnread(t.rows, mail.read, mail.seenThrough) && !isCleared(t.last.occurred_at, inbox.state.get(`email:${t.key}`))).length;
+    const mails = email.threads.filter((t) => !t.rows.every((r) => mail.archived.has(r.id))
+      && open('email:' + t.key, t.last.occurred_at, threadUnread(t.rows, mail.read, mail.seenThrough))).length;
     return texts + missed + mails;
-  }, [V.talkrAuthed, phone.unreadThreads, calls.calls, phone.me, email.threads, mail.read, mail.seenThrough, inbox.state]);
+  }, [V.talkrAuthed, phone.unreadThreads, calls.calls, phone.me, email.threads, mail.archived, mail.read, mail.seenThrough, inbox.state]);
 
   const grouped = V.navGroups || [];
   const items = grouped.flatMap((g) => g.items);
@@ -150,17 +161,23 @@ export function SideNav({ V }: { V: ClozrView }) {
   // Notifications sit in the menu with Daily, a row like the sections, its
   // unread count on it. It opens the bell panel rather than a screen.
   const unread = V.unreadNotifs > 99 ? '99+' : V.unreadNotifs;
+  // Silent mode (lib/silent-mode) shows on the bell, so it is never on by surprise.
   const bell = (
     <button type="button" className="cz-side-link" onClick={V.toggleNotif} aria-expanded={V.notifOpen} data-testid="nav-notifications"
-      aria-label={V.unreadNotifs ? `Notifications, ${V.unreadNotifs} unread` : 'Notifications'} title={folded ? 'Notifications' : undefined} style={{ position: 'relative' }}>
-      <Icon><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0" /></Icon>
-      {folded ? null : <span className="cz-side-grow">Notifications</span>}
+      aria-label={(V.unreadNotifs ? `Notifications, ${V.unreadNotifs} unread` : 'Notifications') + (silent ? ', silent mode on' : '')}
+      title={folded ? (silent ? 'Notifications · silent' : 'Notifications') : undefined} style={{ position: 'relative' }}>
+      {silent ? <BellOff aria-hidden size={16} style={{ color: 'var(--tx-red, #b91c1c)' }} /> : <Bell aria-hidden size={16} />}
+      {folded ? null : <span className="cz-side-grow">{silent ? 'Notifications · silent' : 'Notifications'}</span>}
       {V.unreadNotifs ? <span className={folded ? 'cz-side-badge' : 'cz-side-count'} aria-hidden="true">{unread}</span> : null}
     </button>
   );
 
   return (
-    <nav aria-label="Main" data-tabs className={'cz-side' + (folded ? ' is-folded' : '')} style={{ display: V.chromeDisplay === 'none' ? 'none' : undefined }}>
+    <nav aria-label="Main" data-tabs className={'cz-side' + (folded ? ' is-folded' : '') + (peeking ? ' is-peek' : '')} style={{ display: V.chromeDisplay === 'none' ? 'none' : undefined }}
+      onPointerEnter={(e) => { if (unpinned && e.pointerType === 'mouse') peekTo(true, 60); }}
+      onPointerLeave={(e) => { if (unpinned && e.pointerType === 'mouse' && !V.accountMenuOpen) peekTo(false, 120); }}
+      onFocus={() => { if (unpinned) peekTo(true, 0); }}
+      onBlur={(e) => { if (unpinned && !e.currentTarget.contains(e.relatedTarget as Node | null)) peekTo(false, 0); }}>
       <div className="cz-side-head">
         <button type="button" className="cz-side-logo" onClick={V.goHome} aria-label="Clozr home">
           {folded ? <ClozrAppIcon size={32} /> : <ClozrMark size={17} />}
@@ -169,12 +186,12 @@ export function SideNav({ V }: { V: ClozrView }) {
 
       <div className="cz-side-actions">
         <button type="button" className="cz-side-search" onClick={V.openSearch} aria-label="Search or type a command" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" title="Search (⌘K)">
-          <Icon size={15}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></Icon>
+          <Search aria-hidden size={15} />
           {folded ? null : <><span className="cz-side-grow">Search</span><kbd>⌘K</kbd></>}
         </button>
         <div style={{ position: 'relative' }}>
           <button type="button" className="cz-side-add" onClick={V.toggleQuickAdd} aria-label="Quick add" aria-haspopup="menu" aria-expanded={V.quickAddOpen} title="Quick add (Q)">
-            <Icon size={15}><path d="M12 5v14M5 12h14" /></Icon>
+            <Plus aria-hidden size={15} />
             {folded ? null : 'Add'}
           </button>
           {V.quickAddOpen ? <QuickAddMenu V={V} style={{ position: 'fixed', top: folded ? 96 : 94, left: folded ? 72 : 12, width: 240 }} /> : null}
@@ -191,7 +208,7 @@ export function SideNav({ V }: { V: ClozrView }) {
               return (
                 <a key={n.key} href={n.href} className="cz-side-link" onClick={linkClick(n.go)} aria-current={n.on ? 'page' : undefined} title={folded ? n.label : undefined}
                   aria-label={count ? `${n.label}, ${count} unread` : folded ? n.label : undefined} style={count ? { position: 'relative' } : undefined}>
-                  <NavIcon name={n.icon} />
+                  <NavIcon name={n.icon} active={!!n.on} />
                   {folded ? null : <span className="cz-side-grow">{n.label}</span>}
                   {count ? <span className={folded ? 'cz-side-badge' : 'cz-side-count'} aria-hidden="true">{count > 99 ? '99+' : count}</span> : null}
                 </a>
@@ -211,7 +228,7 @@ export function SideNav({ V }: { V: ClozrView }) {
               title={toolsState.forced ? 'Tools stay open while one is on view' : toolsShown ? 'Hide tools' : 'Show tools'}>
               {folded ? null : <span className="cz-side-grow">Tools</span>}
               {toolsBadge && !toolsShown ? <span className={folded ? 'cz-side-badge is-lane' : 'cz-side-count is-lane'} aria-hidden="true">{toolsBadge}</span> : null}
-              <Icon size={14}>{toolsShown ? <path d="m18 15-6-6-6 6" /> : <path d="m6 9 6 6 6-6" />}</Icon>
+              {toolsShown ? <ChevronUp aria-hidden size={14} /> : <ChevronDown aria-hidden size={14} />}
             </button>
             <div id="cz-side-tools" hidden={!toolsShown} style={{ display: toolsShown ? 'contents' : 'none' }}>
             {tools.map((t) => {
@@ -249,7 +266,7 @@ export function SideNav({ V }: { V: ClozrView }) {
           const link = f.href ? (
             <a key={f.key} href={f.href} className="cz-side-link" onClick={linkClick(f.go)} aria-current={f.on ? 'page' : undefined} title={folded ? f.label : undefined} aria-label={folded ? f.label : undefined}>{body}</a>
           ) : (
-            <button key={f.key} type="button" className="cz-side-link" onClick={f.go} aria-expanded={f.key === 'askClozr' ? V.aiOpen : undefined} title={folded ? f.label : 'Help, ask CLOZR'} aria-label={folded ? f.label : undefined}>{body}</button>
+            <button key={f.key} type="button" className="cz-side-link" onClick={f.go} aria-expanded={f.key === 'askClozr' ? V.aiOpen : undefined} title={folded ? f.label : 'Ask CLOZR, the AI'} aria-label={folded ? f.label : undefined}>{body}</button>
           );
           // Ask CLOZR and the dialer share a row; they used to float over the screens.
           return f.key === 'askClozr' ? (
@@ -269,15 +286,15 @@ export function SideNav({ V }: { V: ClozrView }) {
                 <span className="cz-side-role">{role}</span>
               </span>
             )}
-            {folded ? null : <Icon size={15}><path d="m7 15 5-5 5 5" /></Icon>}
+            {folded ? null : <ChevronUp aria-hidden size={15} />}
           </button>
           {V.accountMenuOpen ? (
             <AccountMenu V={V} className="cz-menu" style={{ position: 'fixed', bottom: folded ? 40 : 86, left: folded ? 72 : 12, width: 240, transformOrigin: 'bottom left' }} />
           ) : null}
         </div>
-        <button type="button" className="cz-side-fold" onClick={fold} aria-label={folded ? 'Expand the menu' : 'Collapse the menu'} title={folded ? 'Expand the menu' : 'Collapse the menu'}>
-          <Icon size={15}>{folded ? <path d="m9 18 6-6-6-6" /> : <path d="m15 18-6-6 6-6" />}</Icon>
-          {folded ? null : <span className="cz-side-grow">Collapse</span>}
+        <button type="button" className="cz-side-fold" onClick={fold} aria-pressed={!unpinned} aria-label={unpinned ? 'Keep the menu open' : 'Collapse the menu (opens on hover)'} title={unpinned ? 'Keep the menu open' : 'Collapse the menu (opens on hover)'}>
+          {unpinned ? <Pin aria-hidden size={15} /> : <ChevronLeft aria-hidden size={15} />}
+          {folded ? null : <span className="cz-side-grow">{unpinned ? 'Keep open' : 'Collapse'}</span>}
         </button>
       </div>
     </nav>

@@ -13,6 +13,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
+import { ThinkingOrb } from 'thinking-orbs';
 import type { ClozrView } from '@/app/clozr/view';
 import { firstLine, matchObjection } from '@/lib/script-doc';
 import { Merged, type PanelScript } from './ScriptPanel';
@@ -63,7 +64,12 @@ export function LiveCoach({ V, rebuttals, values, onOpenRebuttal }: {
           <span className="lc-state" style={{ color: listening ? 'var(--green)' : undefined }}>{V.listeningLabel}</span>
         </div>
         <div ref={tail} className="lc-lines">
-          {V.transcript.length === 0 && <p className="lc-hint">The conversation appears here as it happens.</p>}
+          {V.transcript.length === 0 && (
+            <p className="lc-hint" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {listening ? <ThinkingOrb state="listening" size={20} aria-hidden /> : null}
+              The conversation appears here as it happens.
+            </p>
+          )}
           {V.transcript.map((l, i) => (
             <p key={i} className="lc-turn" data-rep={l.color === 'var(--meta, #71717a)' ? '' : undefined}>
               <span className="lc-who">{l.who}</span>

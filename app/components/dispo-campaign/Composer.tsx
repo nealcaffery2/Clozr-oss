@@ -20,12 +20,13 @@ import { useSession } from '@/lib/session';
 import { talkr, formatPhone, type MeDto } from '@/lib/talkr';
 import { isAiLine } from '@/lib/caller-spin';
 import type { SendContext } from '@/lib/sms';
-import { type AiOptions, type CampaignBuyer, type CampaignData, type PlannedRecipient, isProspectBuyer, isRealtor, launchCampaign, forgetCampaignData, loadCampaignBuyersByIds, loadCampaignData, loadMarketRealtors, prospectInMarket, realtorInMarket, REALTOR_CAP, rotationLines, writeWithAi } from '@/lib/dispo-campaign';
+import { type AiOptions, type CampaignBuyer, type CampaignData, type PlannedRecipient, isProspectBuyer, isRealtor, launchCampaign, CAMPAIGN_RECIPIENT_LIMIT, forgetCampaignData, loadBlastBalance, loadCampaignBuyersByIds, loadCampaignData, refreshCampaignMatches, loadMarketRealtors, prospectInMarket, realtorInMarket, REALTOR_CAP, rotationLines, writeWithAi } from '@/lib/dispo-campaign';
+import { type Rates, DEFAULT_RATES, blastCost, money } from '@/lib/dispo-funds';
 import { savePushRecording, retirePushRecording, pushRecordingUrl } from '@/lib/rvm-recording';
 import { useVmLibrary } from '@/app/components/talkr/useVmLibrary';
 import { clipClock, droppable, pinnedGroup } from '@/lib/rvm-pick';
 import {
-  type AiText, type BuyerRow, type Filters, type Settings, DEFAULT_FILTERS, aiIntroFor, buildPlan, buyerRow, fieldsForBuyer, filteredOut, isFirstLook, messageKey, skipWhy,
+  type AiText, type BuyerRow, type Filters, type Settings, DEFAULT_FILTERS, aiIntroFor, buildPlan, buyerRow, campaignCostLines, fieldsForBuyer, filteredOut, isFirstLook, messageKey, skipWhy,
 } from '@/lib/dispo-plan';
 import { renderMerge } from '@/lib/sms';
 import { queueBulkRvm } from '@/lib/crm-write';
@@ -37,9 +38,10 @@ import {
   GENERIC_INTRO, chooseIntro, dealCountLabel, dispoBuyerFields, distanceLabel, inSendWindow, offerAsk, propertyTypeLabel, rotate, WINDOW,
 } from '@/supabase/functions/_shared/dispo-rules';
 import { type DemoMarketing, demoIntro } from './demo-data';
+import { realtorMarketBlock } from '@/supabase/functions/_shared/dispo-realtor-market';
 import { type FactFix, audienceView, cadenceLabel, channelWords, closestField, dropToken, dropTokenHtml, launchSentence, mergeCheck, planSummary, plural, swapToken, tzLabel, whenLabel } from './logic';
 import { Avatar, Btn, C, Choice, Dialog, Disclosure, Eyebrow, Icon, Note, Status, Svg, Switch } from './ui';
-import { EmailView, Scaled, SmsThread } from './Preview';
+import { BlastCostView, EmailView, Scaled, SmsThread } from './Preview';
 import { type LightboxDraft, MessageLightbox } from './MessageLightbox';
 import { carrierCheck } from '@/lib/carrier-safe';
 import { htmlToText } from '@/lib/email-text';
@@ -48,6 +50,7 @@ import { RvmRecorder } from './RvmRecorder';
 import { PushReview, type ReviewSegment, type ReviewVariant } from './PushReview';
 import { PriorBlastsNote, usePriorBlasts } from './PriorBlasts';
 import { blastDupes } from '@/lib/blast-dupes';
+import { blastPrice, copiesBlock, formatUsd, usesSpreadFallback } from '@/lib/dispo-price';
 
 export type ComposerProps = {
   workspaceId: number; dealId: number; canWrite: boolean; isMobile: boolean; dealFields: Record<string, string>; textCtx: { repName: string; company: string };
@@ -58,7 +61,7 @@ export type ComposerProps = {
   /** Opened from "New campaign": bring it into view. */
   reveal?: boolean;
   /** Put these buyers on the rep's call queue. */
-  onQueue?: (buyerIds: number[]) => void | Promise<void>;
+  onQueue?: (buyerIds: number[], dealId?: number | null) => void | Promise<void>;
   /** Start the buyer AI agent for these buyers. */
   onAgent?: (buyerIds: number[]) => void | Promise<void>;
   /** Switch to the one-screen quick send. */
@@ -75,7 +78,7 @@ const TZS = ['America/New_York', 'America/Chicago', 'America/Denver', 'America/P
 // is the buyer's last purchase and its distance to this deal, or nothing.
 const SMS_BRIEF = 'Hi {{first_name}}, new deal: {{address}}, {{city}} at {{price}}. {{purchase_note}} Photos and numbers: {{deal_link}} Reply YES for details.';
 const EMAIL_SUBJECT = 'New deal: {{address}} · {{price}}';
-const EMAIL_BRIEF = 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} under contract at {{price}} ({{beds}} bd / {{baths}} ba). {{purchase_note}}\n\nPhotos, numbers and the offer form: {{deal_link}}\n\nReply if you want the details or a walkthrough.';
+const EMAIL_BRIEF = 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} ({{beds}} bd / {{baths}} ba), asking {{price}}. {{purchase_note}}\n\nPhotos, numbers and the offer form: {{deal_link}}\n\nReply if you want the details or a walkthrough.';
 /** What {{deal_link}} and {{listing_url}} show in the preview before the tracked links exist. Preview only; never sent. */
 const LINK_PLACEHOLDER = '[their tracked link]';
 const INSERT = ['first_name', 'address', 'city', 'price', 'arv', 'beds', 'baths', 'deal_link', 'purchase_note', 'rep_first_name'];
@@ -222,16 +225,7 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     void loadCampaignData(workspaceId, dealId).then(async (r) => {
       if (!live) return;
       if (!r.ok) { setErr(r.message); return; }
-      let d = r.data;
-      const mine = d.matches.filter((m) => m.deal_id === dealId);
-      const newest = mine.reduce((a, m) => Math.max(a, Date.parse(m.updated_at)), 0);
-      // Stale: never matched, or the deal changed since, or older than a day.
-      if (canWrite && (!mine.length || newest < Date.parse(d.deal.updatedAt) || newest < Date.now() - 86_400_000)) {
-        const { matchDeal } = await import('@/lib/crm-write');
-        const m = await matchDeal(dealId);
-        if (m.ok) { forgetCampaignData(dealId); const again = await loadCampaignData(workspaceId, dealId); if (again.ok) d = again.data; }
-      }
-      // Anyone handed over who is not in the pool (a lassoed realtor) is read by id, so they start ticked rather than vanishing.
+      let d = canWrite ? await refreshCampaignMatches(workspaceId, r.data) : r.data;
       const pooled = new Set(d.buyers.map((b) => b.id));
       const missing = prefill.filter((id) => !pooled.has(id));
       if (missing.length) {
@@ -308,10 +302,11 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     ...(prospectsOn ? prospectRows.flatMap((r) => (include[r.b.id] === false ? [] : [r.b.id])) : []),
   ], [include, prospectsOn, prospectRows]);
   // Only first-look buyers who will be sent to: an opted-out VIP gets no head start, so it holds no one back.
+  const marketAudience = useMemo(() => data ? audience.filter((r) => !realtorMarketBlock(r.b, data.deal)) : [], [audience, data]);
   const firstLook = useMemo(() => {
     const picked = new Set(handPicked);
-    return audience.filter((r) => isFirstLook(r) && !skipWhy(r.b, 'any', picked.has(r.b.id))).length;
-  }, [audience, handPicked]);
+    return marketAudience.filter((r) => isFirstLook(r) && !skipWhy(r.b, 'any', picked.has(r.b.id))).length;
+  }, [marketAudience, handPicked]);
   const scoreOf = (r: BuyerRow) => r.match?.score ?? 0;
   // The plan renders from a deferred copy, so typing in a brief never waits on hundreds of buyers.
   const lagging = useDeferredValue(settings);
@@ -325,12 +320,50 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
   // Buyers a blast for this property already reached: left out unless the rep ticks "Send again".
   const prior = usePriorBlasts(workspaceId, dealId, me, confirming, !!demo);
   const dupes = useMemo(() => blastDupes(plan.recipients.map((r) => r.buyer_id), prior.prior ?? [], settings.timezone), [plan, prior.prior, settings.timezone]);
+  const [fundsAck, setFundsAck] = useState(false);
+  // The note for a workspace that has not answered yet is derived, so the effect
+  // only writes state from the fetch callback.
+  const [bal, setBal] = useState<{ ws: number; kind: 'demo' | 'loading' | 'error' | 'ready'; available?: number; rates?: Rates }>(
+    () => ({ ws: workspaceId, kind: demo ? 'demo' : 'loading' }),
+  );
+  useEffect(() => {
+    if (demo) return;
+    let stop = false;
+    void loadBlastBalance(workspaceId).then((r) => {
+      if (stop) return;
+      if (!r.ok) { setBal({ ws: workspaceId, kind: 'error' }); return; }
+      setBal({ ws: workspaceId, kind: 'ready', available: r.data.available, rates: r.data.rates });
+    });
+    return () => { stop = true; };
+  }, [workspaceId, demo]);
+  const balanceKind = bal.ws === workspaceId ? bal.kind : (demo ? 'demo' : 'loading');
+  const telnyx = useMemo(() => (
+    bal.ws === workspaceId && bal.kind === 'ready' && bal.available != null && bal.rates
+      ? { available: bal.available, rates: bal.rates }
+      : null
+  ), [bal, workspaceId]);
+  const balanceNote = balanceKind === 'demo' ? 'Shown after sign-in'
+    : balanceKind === 'loading' ? 'Reading the Telnyx balance…'
+      : balanceKind === 'error' ? 'Could not read the Telnyx balance.'
+        : null;
+  const rvmCount = useMemo(() => {
+    if (!settings.brief.rvm || !(settings.brief.rvmBody?.trim() || settings.brief.rvmRecording)) return 0;
+    const picked = new Set(handPicked);
+    const leave = prior.resend ? new Set<number>() : dupes.ids;
+    return marketAudience.filter((row) => !!row.b.phone && !leave.has(row.b.id) && !skipWhy(row.b, 'sms', picked.has(row.b.id))).length;
+  }, [settings.brief.rvm, settings.brief.rvmBody, settings.brief.rvmRecording, handPicked, prior.resend, dupes, marketAudience]);
+  const blast = useMemo(() => {
+    const leave = prior.resend ? new Set<number>() : dupes.ids;
+    const recipients = plan.recipients.filter((r) => !leave.has(r.buyer_id));
+    return blastCost(campaignCostLines(recipients, rvmCount), telnyx?.rates ?? DEFAULT_RATES);
+  }, [plan, prior.resend, dupes, rvmCount, telnyx]);
+  const shortFunds = telnyx != null && blast.total > 0 && telnyx.available < blast.total;
 
   // Demo: the preview opens with the AI's first samples already written, as if the rep had asked for them.
   const [seeded, setSeeded] = useState(false);
   if (demo && data && !seeded) {
     setSeeded(true);
-    const first = audience.filter((r) => aiIntroFor(settings, r) && !!r.b.phone && r.b.preferredChannel !== 'email_only').slice(0, 5);
+    const first = marketAudience.filter((r) => aiIntroFor(settings, r) && !!r.b.phone && r.b.preferredChannel !== 'email_only').slice(0, 5);
     setAi(demoAi(first, settings.intro.tone, repFirst, data.deal));
     setSampleTone(settings.intro.tone);
   }
@@ -339,7 +372,7 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
   if (!data) return <div className="mk-card" style={{ padding: '18px 16px', fontSize: '12.5px', color: C.muted2 }} role="status">Loading matched buyers, templates and history…</div>;
 
   const aiOpts: AiOptions = { tone: settings.intro.tone, emoji: settings.intro.emoji, instructions: settings.intro.instructions, avoid: settings.intro.avoid };
-  const aiTargets = audience.filter((r) => aiIntroFor(settings, r) && !!r.b.phone && r.b.preferredChannel !== 'email_only');
+  const aiTargets = marketAudience.filter((r) => aiIntroFor(settings, r) && !!r.b.phone && r.b.preferredChannel !== 'email_only');
   const previewRows = aiTargets.slice(0, 5);
 
   const runAi = async (targets: BuyerRow[], what: 'intro' | 'followSms' | 'followEmail', opts: AiOptions = aiOpts) => {
@@ -385,18 +418,20 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
 
   /**
    * Publish the deal's buyer page if it is not published, and mint a signed
-   * link per matched buyer. Called once, when the composer first needs
+   * link per selected buyer. Called when the composer first needs
    * {{listing_url}} — publishing is a real side effect, so it happens when the
    * rep reaches the message, not when they open the tab.
    */
   const ensureLinks = async () => {
-    if (linksBusy || Object.keys(links).length) return;
+    if (linksBusy) return;
     if (demo) { setLinks(demo.links); return; }
+    const missing = plan.recipients.filter((r) => !links[r.buyer_id]).slice(0, CAMPAIGN_RECIPIENT_LIMIT).map((r) => r.buyer_id);
+    if (!missing.length) return;
     setLinksBusy(true);
-    const r = await mintBuyerLinks(dealId);
+    const r = await mintBuyerLinks(dealId, missing);
     setLinksBusy(false);
     if (!r.ok) return onToast(`Could not build the tracked buyer links: ${r.message}`);
-    setLinks(r.data.links);
+    setLinks((current) => ({ ...current, ...r.data.links }));
   };
 
   const go = (s: 0 | 1 | 2) => {
@@ -512,13 +547,40 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
 
   const launch = async () => {
     if (!canWrite) return onToast('Sign in with a dispositions role to launch.');
+    if (priceReason) return onToast(priceReason);
     if (emailCount && !useResend && !account) return onToast(resend?.configured === false
       ? 'Resend is not configured (RESEND_API_KEY + MAIL_FROM_BLASTS). Pick a connected Gmail account in Delivery, or turn email off.'
       : 'Pick a connected Gmail account in Delivery, or turn email off.');
-    setLaunching(true);
     // Re-timed from this moment: the review may have been open a while, and a send time in the past would lose the spacing.
     const leaveOut = prior.resend ? new Set<number>() : dupes.ids;
-    const built = buildPlan(audience, settings, fields, ctx, data, ai, overrides, new Date(), links, handPicked);
+    const recipientIds = plan.recipients.filter((r) => !leaveOut.has(r.buyer_id)).map((r) => r.buyer_id);
+    const pickedIds = new Set(handPicked);
+    const clip = settings.brief.rvmRecording ?? null;
+    const sendRvm = settings.brief.rvm && (settings.brief.rvmBody?.trim() || clip);
+    if (recipientIds.length > CAMPAIGN_RECIPIENT_LIMIT) {
+      return onToast('A blast can reach up to 2,000 buyers. Narrow the audience and review again.');
+    }
+    setLaunching(true);
+    let sendLinks = links;
+    if (!demo && recipientIds.length) {
+      const ids = new Set(recipientIds);
+      if (sendRvm) {
+        for (const row of marketAudience) {
+          if (!leaveOut.has(row.b.id) && !skipWhy(row.b, 'sms', pickedIds.has(row.b.id))) ids.add(row.b.id);
+        }
+      }
+      const missing = [...ids].filter((id) => !links[id]);
+      if (missing.length) {
+        const response = await mintBuyerLinks(dealId, missing);
+        if (!response.ok) {
+          setLaunching(false);
+          return onToast(`Could not build the tracked buyer links: ${response.message}`);
+        }
+        sendLinks = { ...links, ...response.data.links };
+        setLinks(sendLinks);
+      }
+    }
+    const built = buildPlan(audience, settings, fields, ctx, data, ai, overrides, new Date(), sendLinks, handPicked);
     const fresh = { ...built, recipients: built.recipients.filter((r) => !leaveOut.has(r.buyer_id)) };
     if (demo) {
       await new Promise((res) => setTimeout(res, 350));
@@ -530,11 +592,9 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     // Ringless voicemail goes to the same people the texts would: skipWhy's
     // exclusions (blacklisted, inactive, on an AI agent, a prospect, DNC, no
     // phone, email only), and only once the campaign has actually launched.
-    const clip = settings.brief.rvmRecording ?? null;
-    const pickedIds = new Set(handPicked);
-    const drops = settings.brief.rvm && (settings.brief.rvmBody?.trim() || clip)
-      ? audience.flatMap((row) => (leaveOut.has(row.b.id) || skipWhy(row.b, 'sms', pickedIds.has(row.b.id)) ? [] : [{
-        buyerId: row.b.id, phone: row.b.phone as string, script: renderMerge(settings.brief.rvmBody ?? '', fieldsForBuyer(row, fields, ctx, links)),
+    const drops = sendRvm
+      ? marketAudience.flatMap((row) => (leaveOut.has(row.b.id) || skipWhy(row.b, 'sms', pickedIds.has(row.b.id)) ? [] : [{
+        buyerId: row.b.id, phone: row.b.phone as string, script: renderMerge(settings.brief.rvmBody ?? '', fieldsForBuyer(row, fields, ctx, sendLinks)),
       }]))
       : [];
     const queueRvm = async (): Promise<{ ok: boolean; queued: number; message?: string }> => {
@@ -672,6 +732,24 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
   // ---------------------------------------------------------------- checks
   type Issue = { level: 'block' | 'warn' | 'info'; text: React.ReactNode; stage: 0 | 1 | 2; fix?: () => void; edit?: string; actions?: { label: string; run: () => void }[] };
   const issues: Issue[] = [];
+  const priceCopies: { subject?: string | null; body?: string | null; bodyHtml?: string | null }[] = [];
+  const seenCopy = new Set<string>();
+  for (const r of plan.recipients) {
+    for (const m of r.messages) {
+      const key = `${m.subject ?? ''}\0${m.body}\0${m.body_html ?? ''}`;
+      if (seenCopy.has(key)) continue;
+      seenCopy.add(key);
+      priceCopies.push({ subject: m.subject, body: m.body, bodyHtml: m.body_html });
+    }
+  }
+  if (settings.brief.rvm && settings.brief.rvmBody?.trim()) priceCopies.push({ body: renderMerge(settings.brief.rvmBody, fields) });
+  const priceReason = data ? copiesBlock(data.deal.marketedPrice, data.deal.contract, priceCopies) : null;
+  const contractN = data?.deal.contract ?? null;
+  const blastN = data ? blastPrice(data.deal.marketedPrice, data.deal.contract) : null;
+  const spreadN = contractN != null && blastN != null ? blastN - contractN : null;
+  const priceFallback = !!data && usesSpreadFallback(data.deal.marketedPrice, data.deal.contract);
+  const priceLine = `${contractN == null ? 'Contract missing' : `Contract ${formatUsd(contractN)}`} · ${blastN == null ? 'Blast price missing' : `Blast price ${formatUsd(blastN)}`} · ${spreadN == null ? 'Spread missing' : `Spread ${formatUsd(spreadN)}`}`;
+  if (priceReason) issues.push({ level: 'block', stage: 2, text: priceReason });
   if (!audience.length) issues.push({ level: 'block', stage: 0, text: 'Nobody is in this campaign. Lower the minimum score, clear a filter, or tick buyers by hand.' });
   else if (!plan.recipients.length && !settings.brief.rvm && !aiBusy) issues.push({ level: 'block', stage: 0, text: `Every buyer in the audience is skipped (${sum.skipped.map(([k, v]) => `${v} ${k}`).join(', ')}), so nobody would get a message.` });
   if (settings.intro.mode === 'none' && !settings.brief.sms && !settings.brief.email && !settings.brief.rvm) issues.push({ level: 'block', stage: 1, text: 'Nothing to send: the intro, the text brief, the email and the ringless voicemail are all off.' });
@@ -763,7 +841,8 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     : !canWrite ? 'A dispositions role is needed to launch.'
       : aiBusy ? `The AI is writing messages · ${aiBusy.split(':')[1]}`
         : aiPending ? `${plural(aiPending, 'AI message')} still to write`
-          : talkrLoading ? 'Checking your Talkr number…'
+          : lagging !== settings ? 'Updating the send plan…'
+            : talkrLoading ? 'Checking your Talkr number…'
             : blocking[0] ? blocking[0].text : null;
   const sentence = launchSentence(sum, tz, now);
 
@@ -784,14 +863,14 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     requestAnimationFrame(() => { el?.focus(); el?.setSelectionRange(at + text.length, at + text.length); });
   };
 
-  /** Buyers a Genius pull just added or traced: read again (new phones and emails included) and ticked into the audience. */
+  /** Buyers a buyer import just added or traced: read again (new phones and emails included) and ticked into the audience. */
   const importBuyers = async (ids: number[]) => {
     const fresh = await loadCampaignBuyersByIds(workspaceId, ids);
     const got = new Set(fresh.map((b) => b.id));
     forgetCampaignData(dealId);
     setData((d) => (d ? { ...d, buyers: [...d.buyers.filter((b) => !got.has(b.id)), ...fresh] } : d));
     setInclude((x) => ({ ...x, ...Object.fromEntries(ids.map((id) => [id, true])) }));
-    onToast(`${plural(ids.length, 'buyer')} from Genius in this campaign`);
+    onToast(`${plural(ids.length, 'buyer')} added to this campaign`);
   };
 
   const audienceBody = () => {
@@ -813,14 +892,14 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
             <div style={{ flex: 1 }} />
             {audience.length && (onQueue || onAgent) ? (
               <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                {onQueue ? <Btn size="sm" onClick={() => void onQueue(audience.map((r) => r.b.id))}>Add to call queue</Btn> : null}
+                {onQueue ? <Btn size="sm" onClick={() => void onQueue(audience.map((r) => r.b.id), dealId)}>Add to call queue</Btn> : null}
                 {onAgent ? <Btn size="sm" onClick={() => void onAgent(audience.map((r) => r.b.id))}>AI agent</Btn> : null}
               </div>
             ) : null}
             <div style={{ display: 'flex', gap: '18px', fontSize: '12.5px' }}>
               <span><b className="mk-num">{smsCount}</b> <span style={{ color: C.muted2 }}>by text</span></span>
               <span><b className="mk-num">{emailCount}</b> <span style={{ color: C.muted2 }}>by email</span></span>
-              {settings.brief.rvm ? <span><b className="mk-num">{audience.filter((r) => r.b.phone && !r.b.blacklisted).length}</b> <span style={{ color: C.muted2 }}>by RVM</span></span> : null}
+              {settings.brief.rvm ? <span><b className="mk-num">{rvmCount}</b> <span style={{ color: C.muted2 }}>by RVM</span></span> : null}
             </div>
           </div>
           {view.filtered.length || sum.skippedTotal ? (
@@ -874,7 +953,7 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
                   </label>
                   <span style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
                     <span className="mk-num" style={{ fontWeight: 700, color: scoreOf(r) >= 80 ? C.green : C.muted2 }}>{r.match ? scoreOf(r) : '—'}</span>
-                    {onQueue ? <Btn size="sm" onClick={() => void onQueue([r.b.id])}>Add to call queue</Btn> : null}
+                    {onQueue ? <Btn size="sm" onClick={() => void onQueue([r.b.id], dealId)}>Add to call queue</Btn> : null}
                     {onAgent ? <Btn size="sm" onClick={() => void onAgent([r.b.id])}>AI agent</Btn> : null}
                   </span>
                 </div>
@@ -1256,7 +1335,7 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
     });
     if (settings.brief.rvm) {
       out.push({
-        key: 'rvm', channel: 'rvm', title: 'Ringless voicemail', reach: audience.filter((r) => r.b.phone && !r.b.blacklisted && !/email only/i.test(r.b.preferredChannel)).length,
+        key: 'rvm', channel: 'rvm', title: 'Ringless voicemail', reach: rvmCount,
         body: renderMerge(settings.brief.rvmBody ?? '', f), audioUrl: settings.brief.rvmRecording ? recUrl : null, seconds: settings.brief.rvmRecording?.seconds ?? null,
         edit: 'mk-sec-rvm',
       });
@@ -1447,7 +1526,7 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
   ) : (
     <>
       <Btn onClick={() => go(1)}>← Message</Btn>
-      <Btn kind="primary" size="lg" className="mk-btn--wrap" disabled={!!whyNot || launching} aria-describedby="mk-why" onClick={() => setConfirming(true)} data-testid="launch" style={{ maxWidth: isMobile ? '100%' : '460px' }}>
+      <Btn kind="primary" size="lg" className="mk-btn--wrap" disabled={!!whyNot || launching} aria-describedby="mk-why" onClick={() => { setFundsAck(false); setConfirming(true); }} data-testid="launch" style={{ maxWidth: isMobile ? '100%' : '460px' }}>
         {launching ? 'Launching…' : sentence}
       </Btn>
     </>
@@ -1546,15 +1625,21 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
               <span style={{ display: 'block', fontSize: '11.5px', color: C.muted2 }}>{WINDOW.start} AM–{WINDOW.end - 12} PM {zone} only</span>
             </RailRow>
             <RailRow k="Follow-ups"><span style={{ fontSize: '12px' }}>{cadenceLabel(settings)}</span></RailRow>
+            {data ? (
+              <RailRow k="Price">
+                <span className="mk-num" data-testid="blast-price-rail">{priceLine}</span>
+                {priceFallback ? <span style={{ display: 'block', fontSize: '11.5px', color: C.muted2 }}>No marketed price is set. This blast uses the contract plus $20,000.</span> : null}
+              </RailRow>
+            ) : null}
             <RailRow k="Volume">
               <span className="mk-num">{plural(sum.messages, 'message')}</span>
               <span className="mk-num" style={{ display: 'block', fontSize: '11.5px', color: C.muted2 }}>≈ {plural(sum.segments, 'text segment')} billed by Talkr · {plural(sum.emails, 'email')}</span>
             </RailRow>
             {issues.filter((i) => i.level !== 'info').length ? (
-              <div style={{ display: 'grid', gap: '6px', paddingTop: '4px' }} data-testid="issues">
+              <div style={{ display: 'grid', gap: '6px', paddingTop: '4px' }} className="mk-issues" data-testid="issues">
                 {issues.filter((i) => i.level !== 'info').map((i, n) => (
                   <Note key={n} level={i.level} action={i.actions ? undefined : i.edit ? (
-                    <span style={{ display: 'inline-flex', gap: '2px' }}>
+                    <span className="mk-issue-actions">
                       {i.fix ? <Btn size="sm" kind="quiet" onClick={i.fix} style={{ height: '24px' }}>Use suggested</Btn> : null}
                       <Btn size="sm" kind="quiet" onClick={() => setLightbox(i.edit!)} style={{ height: '24px' }}>Edit</Btn>
                     </span>
@@ -1594,6 +1679,9 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
                 </div>
               ) : null}
             </div>
+            <div style={{ padding: '10px 14px', borderBottom: `1px solid ${C.line2}` }} aria-label="Blast cost">
+              <BlastCostView cost={blast} balance={telnyx?.available ?? null} balanceNote={balanceNote} />
+            </div>
             <div className="mk-preview-body" style={{ overflow: 'auto', overscrollBehavior: 'contain', padding: '14px' }}>
               {previewContent()}
             </div>
@@ -1625,11 +1713,14 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
         <Dialog title={`Send to ${plural(sum.buyers - (prior.resend ? 0 : dupes.ids.size), 'buyer')}?`} onClose={() => { if (!launching) setConfirming(false); }} actions={
           <>
             <Btn onClick={() => setConfirming(false)} disabled={launching} data-autofocus>Cancel</Btn>
-            <Btn kind="primary" onClick={() => void launch()} disabled={launching || prior.prior === null} data-testid="confirm-send">{launching ? 'Launching…' : prior.prior === null ? 'Checking earlier blasts…' : demo ? 'Send now (demo)' : 'Send now'}</Btn>
+            <Btn kind="primary" onClick={() => void launch()} disabled={launching || lagging !== settings || linksBusy || prior.prior === null || (shortFunds && !fundsAck) || !!priceReason} data-testid="confirm-send">{launching ? 'Launching…' : prior.prior === null ? 'Checking earlier blasts…' : linksBusy ? 'Building tracked links…' : demo ? 'Send now (demo)' : 'Send now'}</Btn>
           </>
         }>
           <div style={{ display: 'grid', gap: '10px', fontSize: '13px' }}>
             <p style={{ margin: 0, color: C.muted, lineHeight: 1.5 }}>{sentence}. Once it starts, it runs on the server whether this tab is open or not.</p>
+            <p className="mk-num" data-testid="blast-price-line" style={{ margin: 0, lineHeight: 1.45 }}>{priceLine}</p>
+            {priceFallback ? <p style={{ margin: 0, color: C.muted, lineHeight: 1.45 }}>No marketed price is set. This blast uses the contract plus $20,000.</p> : null}
+            {priceReason ? <Note level="block">{priceReason}</Note> : null}
             <PriorBlastsNote dupes={dupes} address={data?.deal.address ?? ''} err={prior.err} resend={prior.resend} setResend={prior.setResend} disabled={launching} />
             <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'auto minmax(0,1fr)', gap: '6px 14px' }}>
               {smsCount ? <><dt style={dt}>Texts</dt><dd style={dd} className="mk-num">{plural(sum.texts, 'text')} to {plural(smsCount, 'buyer')} · ≈ {plural(sum.segments, 'segment')} · from {fromLine}</dd></> : null}
@@ -1647,7 +1738,17 @@ export function Composer({ workspaceId, dealId, canWrite, isMobile, dealFields, 
                 ) : 'Nothing carrier or inbox filters flag.'}
               </dd>
             </dl>
-            <p style={{ margin: 0, fontSize: '12px', color: C.muted2 }}>Talkr bills texts by the segment. You can pause or stop the campaign from its results.</p>
+            <BlastCostView cost={blast} balance={telnyx?.available ?? null} balanceNote={balanceNote} />
+            {shortFunds && telnyx ? (
+              <Note level="warn">The Telnyx balance is {money(telnyx.available)}. This blast is about {money(blast.total)}. Add funds, or check the box to launch anyway.</Note>
+            ) : null}
+            {shortFunds ? (
+              <label style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', fontSize: '13px', lineHeight: 1.45, minHeight: '24px' }}>
+                <input type="checkbox" checked={fundsAck} onChange={(e) => setFundsAck(e.target.checked)} data-testid="funds-ack" style={{ width: '18px', height: '18px', marginTop: '2px' }} />
+                <span>Launch even though the Telnyx balance is below this estimate.</span>
+              </label>
+            ) : null}
+            <p style={{ margin: 0, fontSize: '12px', color: C.muted2 }}>Talkr bills texts by the part ({money((telnyx?.rates ?? DEFAULT_RATES).smsPerPart + (telnyx?.rates ?? DEFAULT_RATES).carrierPerPart)} a part). You can pause or stop the campaign from its results.</p>
           </div>
         </Dialog>
       ) : null}
@@ -1785,15 +1886,16 @@ export const COMPOSER_CSS = `
 /* Every stage is a one-column grid whose cards may shrink below their content: long words ellipsize or wrap instead of widening the page. */
 .mk-main > div, .mk-main section.mk-card, .mk-main .mk-card > .mk-disclosure { grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .mk-side { display: contents; }
-.mk-summary { grid-area: summary; }
+.mk-summary { grid-area: summary; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.mk-issues > div { flex-wrap: wrap; }
+.mk-issue-actions { display: flex; flex-wrap: wrap; gap: 4px; padding-left: 18px; flex-basis: 100%; }
 .mk-preview { grid-area: preview; }
 .mk-preview-body { min-height: 420px; max-height: 820px; height: auto; }
 @container (min-width: 880px) {
   .mk-grid { grid-template-columns: minmax(0, 1fr) minmax(420px, 520px); grid-template-areas: "main side"; align-items: start; }
-  .mk-side { display: grid; gap: 12px; grid-area: side; position: sticky; top: 12px; align-self: start; }
+  .mk-side { display: grid; gap: 12px; grid-area: side; align-self: start; }
   /* Inside the side column the summary and the preview stack. Their named areas only exist on the wide grid; here they put both in one cell and the preview covered the checks. */
   .mk-side > .mk-summary, .mk-side > .mk-preview { grid-area: auto; }
-  .mk-summary { max-height: 240px; overflow: auto; }
   .mk-preview-body { min-height: 420px; max-height: calc(100dvh - 260px); height: auto; }
   .mk-row-2 { grid-template-columns: 170px minmax(0, 1fr) !important; align-items: start; }
 }
@@ -1802,8 +1904,8 @@ export const COMPOSER_CSS = `
   .mk-side { display: contents; }
   .mk-side > .mk-summary { grid-area: summary; }
   .mk-side > .mk-preview { grid-area: preview; }
-  .mk-summary, .mk-preview { position: sticky; top: 12px; align-self: start; }
-  .mk-summary { max-height: calc(100dvh - 330px); }
+  .mk-preview { position: sticky; top: 12px; align-self: start; }
+  .mk-summary { align-self: start; }
   .mk-preview-body { min-height: 480px; max-height: calc(100dvh - 220px); height: auto; }
 }
 @container (min-width: 1560px) {

@@ -1,5 +1,5 @@
 // The temperature scale every 0-100 likelihood score uses: lead score, buyer
-// score, Genius likelihood. Hot is red, cold is blue, so a score reads at a
+// score, buyer likelihood. Hot is red, cold is blue, so a score reads at a
 // glance without turning the screen green. Response rate has its own green to
 // red scale (responseTone, below). Quality grades (call coaching,
 // deliverability) keep good/bad colours; they are not heat.

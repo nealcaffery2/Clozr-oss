@@ -22,7 +22,7 @@ const empty: GapFacts = {
 };
 
 const deal = (over: Partial<GapDeal>): GapDeal => ({
-  id: 'd1', personId: 's1', stage: 'Under Contract Seller', addr: '912 Cordial Rd',
+  id: 'd1', personId: 's1', stage: 'Under Contract Seller', addr: '912 Sample Oak Rd',
   owner: 'acq', contract: 100000, arv: 180000, rehab: 0, close: 'Oct 20',
   optionEndsOn: '2026-10-10', underwritingUrl: 'https://docs', buyerId: undefined,
   tracker: { contractDate: '2026-09-23', dispoPrice: null },

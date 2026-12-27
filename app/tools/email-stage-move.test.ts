@@ -10,7 +10,7 @@ assert.equal(stageFromDoc(null, 'purchase_agreement', false), 'Under Contract Se
 assert.equal(stageFromDoc('Prospect', 'purchase_agreement', true), null);
 assert.equal(stageFromDoc('Ready To Market', 'purchase_agreement', false), null);
 
-// An assignment with no buyer on the deal moves nothing (1317 E 3rd St, 405 Birchwood Ave, 8523 N Juniper St).
+// An assignment with no buyer on the deal moves nothing (1317 E 3rd St, 405 Example Ave, 8523 N Sample St).
 assert.equal(stageFromDoc('Ready To Market', 'assignment', false), null);
 assert.equal(stageFromDoc('Ready To Market', 'assignment', false, false), null);
 assert.equal(stageFromDoc('Under Contract Seller', 'assignment', false, false), null);

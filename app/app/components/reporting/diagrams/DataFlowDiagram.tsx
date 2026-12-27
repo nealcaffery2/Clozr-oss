@@ -16,7 +16,6 @@ type Node = { id: string; name: string; tag: string; what: string; color: string
 const INPUTS: Node[] = [
   { id: 'talkr', name: 'Talkr', tag: 'EXT', what: 'Calls and texts on the team lines', color: CAT[0] },
   { id: 'gmail', name: 'Gmail', tag: 'EXT', what: 'Email threads synced per rep', color: CAT[1] },
-  { id: 'dealmachine', name: 'DealMachine', tag: 'EXT', what: 'Driving-for-dollars leads imported', color: CAT[2] },
   { id: 'podio', name: 'Podio', tag: 'EXT', what: 'Legacy CRM leads imported', color: CAT[3] },
   { id: 'compr', name: 'Compr', tag: 'EXT', what: 'Underwriting: ARV, MAO and offer bands', color: CAT[4] },
   { id: 'ads', name: 'Google Ads', tag: 'SPEND', what: 'Ad spend per source (not connected yet)', color: CAT[5] },
@@ -25,8 +24,7 @@ const CORE: Node = { id: 'clozr', name: 'CLOZR workspace', tag: 'ORIG', what: 'S
 const OUTPUTS: Node[] = [
   { id: 'reports', name: 'Reports', tag: 'APP', what: 'This screen and the TV leaderboard', color: CAT[6] },
   { id: 'sequences', name: 'Sequences', tag: 'EDGE', what: 'Action plans and cold steps sent by edge functions', color: CAT[7] },
-  { id: 'buyr', name: 'Buyr', tag: 'EXT', what: 'Deals marketed to buyers', color: CAT[2] },
-  { id: 'esign', name: 'E-sign', tag: 'EDGE', what: 'CLOZR e-sign and PandaDoc contracts', color: CAT[0] },
+  { id: 'esign', name: 'E-sign', tag: 'EDGE', what: 'CLOZR e-sign contracts', color: CAT[0] },
 ];
 const NW = 176, NH = 52, GAP = 12, PAD = 16, TOP = 16, CORE_W = 208, CORE_H = 128, R = 8;
 

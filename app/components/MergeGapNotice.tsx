@@ -7,7 +7,7 @@
 // sources come from lib/merge-gaps.
 
 import React, { useId, useState } from 'react';
-import { TriangleAlert } from 'lucide-react';
+import { TriangleAlert } from '@/lib/icons';
 import { MERGE_SOURCES, gapNotice, labelOf } from '@/lib/merge-gaps';
 
 type SaveResult = { ok: true } | { ok: false; message?: string };

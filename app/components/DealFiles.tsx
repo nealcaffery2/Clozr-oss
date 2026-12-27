@@ -3,10 +3,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { DOC_LABEL, DOC_TYPES, FOLDER_HOST, IMAGE_URL, type DealFile, type DocType, addDealLinks, docLabelOf, fileUrl, listDealFiles, pullComprPhotos, pullDrivePhotos, removeDealFile, setDealFileCover, setDealFileNotary, setDealFileType, uploadDealFiles } from '@/lib/deal-files';
+import { DOC_LABEL, DOC_TYPES, FOLDER_HOST, IMAGE_URL, type DealFile, type DocType, addDealLinks, docLabelOf, fileUrl, isDealVideo, listDealFiles, pullComprPhotos, pullDrivePhotos, removeDealFile, setDealFileCover, setDealFileNotary, setDealFileType, uploadDealFiles } from '@/lib/deal-files';
 import { PhotoStrip } from '@/components/ui/photo-strip';
 import { photoKey } from '@/lib/house-photos';
 import { PhotoOrderPanel } from '@/components/PhotoOrderPanel';
+import { DealMediaUpload } from '@/components/DealMediaUpload';
+import { Camera, Video, X } from '@/lib/icons';
 
 const btn: React.CSSProperties = { height: '30px', padding: '0 11px', borderRadius: '8px', border: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)', fontSize: '12px', fontWeight: 600, cursor: 'pointer', color: 'var(--ink, #18181b)', whiteSpace: 'nowrap' };
 const isPhotoLink = (f: DealFile) => f.kind === 'link' && f.category === 'photos';
@@ -34,6 +36,38 @@ function orderPhotos(list: DealFile[]): DealFile[] {
     || a.created_at.localeCompare(b.created_at));
 }
 const size = (n: number | null) => (n == null ? '' : n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
+
+function DealVideo({ file, onRemove }: { file: DealFile; onRemove?: () => void }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  const preview = async () => {
+    setLoading(true);
+    setError('');
+    const source = await fileUrl(file).catch(() => null);
+    setUrl(source);
+    if (!source) setError('Could not open this video. Try again.');
+    setLoading(false);
+  };
+  return (
+    <div style={{ display: 'grid', gap: 8, padding: '8px 0', borderTop: '1px solid var(--divider, #e4e4e7)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+        <Video size={17} aria-hidden />
+        <div style={{ flex: '1 1 115px', minWidth: 0 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, overflowWrap: 'anywhere' }}>{file.name}</div>
+          <div style={{ fontSize: 12, color: 'var(--muted, #52525b)' }}>{size(file.byte_size)}</div>
+        </div>
+        {url ? <a href={url} target="_blank" rel="noopener noreferrer" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Open original</a>
+          : <button type="button" style={btn} disabled={loading} aria-label={loading ? undefined : `Preview ${file.name}`} onClick={() => void preview()}>{loading ? 'Opening…' : 'Preview'}</button>}
+        {onRemove && <button type="button" aria-label={`Remove ${file.name}`} onClick={onRemove} style={{ ...btn, padding: '0 8px' }}><X size={14} aria-hidden /></button>}
+      </div>
+      {url && !error && <video src={url} controls playsInline preload="metadata" aria-label={file.name}
+        onError={() => setError('This browser could not play the video. Open the original file.')}
+        style={{ display: 'block', width: '100%', maxHeight: 300, borderRadius: 8, background: '#18181b' }} />}
+      {!!error && <div role="status" style={{ fontSize: 12, color: 'var(--tx-hot, #b91c1c)' }}>{error}</div>}
+    </div>
+  );
+}
 
 export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToast, onOpenPhotos, fallbackPhotos, orderRequest = 0 }: {
   workspaceId: number | null; dealId: number | null; canWrite: boolean; mode?: 'files' | 'photos';
@@ -114,11 +148,9 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
   }
 
   const upload = async (files: File[]) => {
-    if (!files.length) return;
-    const list = mode === 'photos' ? files.filter((f) => f.type.startsWith('image/') || /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i.test(f.name)) : files;
-    if (!list.length) return toast('Only images go in property media.');
+    if (!files.length || busy) return;
     setBusy(true);
-    const r = await uploadDealFiles(workspaceId, dealId, list);
+    const r = await uploadDealFiles(workspaceId, dealId, files);
     setBusy(false);
     toast(r.ok ? `${r.count} uploaded` : r.message);
     void load();
@@ -133,7 +165,8 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
     setText(''); setPaste(null);
     void load();
   };
-  const shown = (rows ?? []).filter((f) => (mode === 'photos' ? f.kind === 'photo' || isPhotoLink(f) : true));
+  const shown = (rows ?? []).filter((f) => (mode === 'photos' ? f.kind === 'photo' || isPhotoLink(f) || isDealVideo(f) : true));
+  const videos = shown.filter(isDealVideo);
   // A photo link that is an image goes in the gallery; a Drive / Dropbox /
   // Podio folder is opened where it lives. Neither is a document.
   const rawPhotos = orderPhotos(shown.filter((f) => (f.kind === 'photo' || isPhotoLink(f)) && !isPhotoFolder(f)));
@@ -157,7 +190,7 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
   const gallery = photos.length
     ? photos.map((f, i) => ({ id: f.id, image: photoSrc(f), label: i === 0 && (f.is_cover || photos.length > 1) ? 'Front' : undefined })).filter((g) => g.image)
     : fallback.map((u, i) => ({ id: 'fb' + i, image: u, label: i === 0 ? 'Front' : undefined }));
-  const others = mode === 'photos' ? [] : shown.filter((f) => f.kind !== 'photo' && !isPhotoLink(f));
+  const others = mode === 'photos' ? [] : shown.filter((f) => f.kind !== 'photo' && !isPhotoLink(f) && !isDealVideo(f));
   const hasPhotoSection = photos.length > 0 || folders.length > 0 || fallback.length > 0;
   const open = async (f: DealFile) => {
     if (f.kind === 'photo' && onOpenPhotos) {
@@ -211,23 +244,24 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
   return (
     <div
       ref={root}
-      onDragOver={canWrite ? (e) => { e.preventDefault(); setDrag(true); } : undefined}
+      onDragOver={canWrite && mode === 'files' ? (e) => { e.preventDefault(); setDrag(true); } : undefined}
       onDragLeave={() => setDrag(false)}
-      onDrop={canWrite ? (e) => { e.preventDefault(); setDrag(false); void upload(Array.from(e.dataTransfer.files)); } : undefined}
+      onDrop={canWrite && mode === 'files' ? (e) => { e.preventDefault(); setDrag(false); void upload(Array.from(e.dataTransfer.files)); } : undefined}
       style={{ border: drag ? '2px dashed #0A8560' : '1px solid var(--divider, #e4e4e7)', borderRadius: '12px', background: 'var(--surface, #fff)', padding: '12px 14px' }}
     >
+      {canWrite && <DealMediaUpload key={`${workspaceId}:${dealId}`} disabled={busy}
+        upload={(files, settled) => uploadDealFiles(workspaceId, dealId, files, settled)} onUploaded={() => void load()} />}
       {canWrite ? (
         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <input ref={input} type="file" multiple accept={mode === 'photos' ? 'image/*' : undefined} hidden
-            onChange={(e) => { void upload(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
-          <button type="button" style={{ ...btn, background: '#0A8560', borderColor: '#0A8560', color: '#fff' }} disabled={busy} onClick={() => input.current?.click()}>
-            {busy ? 'Working…' : mode === 'photos' ? 'Upload photos' : 'Upload files'}
-          </button>
+          {mode === 'files' && <>
+            <input ref={input} type="file" multiple hidden onChange={(e) => { void upload(Array.from(e.target.files ?? [])); e.target.value = ''; }} />
+            <button type="button" style={btn} disabled={busy} onClick={() => input.current?.click()}>
+              {busy ? 'Working…' : 'Upload files'}
+            </button>
+          </>}
           <button type="button" data-testid="order-photos" style={{ ...btn, display: 'inline-flex', alignItems: 'center', gap: '6px' }} aria-expanded={ordering} onClick={() => setOrdering((v) => !v)}
             title="A local iVueit Vuer photographs this house. The photos land here when they are done.">
-            <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
-              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" />
-            </svg>
+            <Camera aria-hidden size={14} style={{ flex: 'none' }} />
             Order photos
           </button>
           <button type="button" style={btn} onClick={() => setPaste(paste === 'photo' ? null : 'photo')}>Add photo links</button>
@@ -238,7 +272,6 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
             </button>
           ) : null}
           {mode === 'files' ? <button type="button" style={btn} onClick={() => setPaste(paste === 'link' ? null : 'link')}>Add links</button> : null}
-          <span style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)' }}>or drop {mode === 'photos' ? 'photos' : 'files'} here · many at once</span>
         </div>
       ) : null}
       <PhotoOrderPanel workspaceId={workspaceId} dealId={dealId} canWrite={canWrite} open={canWrite && ordering}
@@ -254,7 +287,7 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
 
       {rows === null ? <div style={{ fontSize: '12px', color: 'var(--meta, #71717a)', marginTop: '10px' }}>Loading…</div> : null}
       {rows !== null && shown.length === 0 && !fallback.length ? (
-        <div style={{ fontSize: '12.5px', color: 'var(--meta, #71717a)', marginTop: '10px' }}>{mode === 'photos' ? 'No photos on this deal yet.' : 'No files on this deal yet.'}{canWrite ? ' Order photos sends a Vuer to shoot the house.' : ''}</div>
+        <div style={{ fontSize: '12.5px', color: 'var(--meta, #71717a)', marginTop: '10px' }}>{mode === 'photos' ? 'No photos or videos on this deal yet.' : 'No files on this deal yet.'}</div>
       ) : null}
 
       {hasPhotoSection ? (
@@ -294,7 +327,7 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
                     </div>
                   </a>
                   {f.url ? <a href={f.url} target="_blank" rel="noopener noreferrer" style={{ ...btn, display: 'inline-flex', alignItems: 'center', textDecoration: 'none' }}>Open link</a> : <span style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)' }}>No link</span>}
-                  {canWrite ? <button type="button" onClick={() => void remove(f)} aria-label="Remove this link" title="Remove this link" style={{ border: 0, background: 'none', color: 'var(--meta, #71717a)', cursor: 'pointer', width: '32px', height: '32px', display: 'inline-grid', placeItems: 'center', borderRadius: '8px' }}><svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg></button> : null}
+                  {canWrite ? <button type="button" onClick={() => void remove(f)} aria-label="Remove this link" title="Remove this link" style={{ border: 0, background: 'none', color: 'var(--meta, #71717a)', cursor: 'pointer', width: '32px', height: '32px', display: 'inline-grid', placeItems: 'center', borderRadius: '8px' }}><X aria-hidden size={14} /></button> : null}
                 </div>
               ))}
             </div>
@@ -335,6 +368,13 @@ export function DealFiles({ workspaceId, dealId, canWrite, mode = 'files', onToa
           ) : null}
         </div>
       ) : null}
+
+      {!!videos.length && (
+        <section aria-label="Property videos" style={{ marginTop: 12 }}>
+          <h3 style={{ fontSize: '12.5px', fontWeight: 700, margin: '0 0 6px' }}>Videos ({videos.length})</h3>
+          {videos.map((file) => <DealVideo key={file.id} file={file} onRemove={canWrite ? () => void remove(file) : undefined} />)}
+        </section>
+      )}
 
       {others.length ? (
         // Grouped by what each document is, the TC's order: commitment, contract, CD…; unlabelled last.

@@ -159,7 +159,7 @@ export function LiveCalls() {
  * anyone the server lets monitor. Null for everyone else and on the demo.
  */
 export function LiveCallsStrip() {
-  const { liveCalls, monitor } = useSoftphone();
+  const { liveCalls, monitor, callState } = useSoftphone();
   useWantLiveCalls();
   if (liveCalls === null) return null;
   const n = liveCalls.length;
@@ -168,7 +168,7 @@ export function LiveCallsStrip() {
       <summary className="sv-summary">
         <Icon name="users" size={13} />
         <span className="sv-label">Live calls</span>
-        <span className="sv-count">{monitor ? MODE_NOW[monitor.mode] : n === 0 ? 'Nobody is on a call' : `${n} on a call`}</span>
+        <span className="sv-count">{monitor ? (callState === 'in_call' ? MODE_NOW[monitor.mode] : 'Connecting') : n === 0 ? 'Nobody is on a call' : `${n} on a call`}</span>
       </summary>
       <div className="sv-body">
         {monitor && <MonitorCard />}

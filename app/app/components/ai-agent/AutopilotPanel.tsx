@@ -8,12 +8,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Phone, Play, RefreshCw, Zap } from 'lucide-react';
+import { Phone, Play, RefreshCw, Zap } from '@/lib/icons';
 import { useSession } from '@/lib/session';
 import { useCanWrite } from '@/lib/read-only-context';
 import {
   aiAgentApi, autopilotStatusLine, CHANNEL_LABEL, RVM_HELP,
-  type AutopilotSettings, type AutopilotSource, type AutopilotView, type Channel, type ReactivationListId,
+  type AiAgentApi, type AutopilotSettings, type AutopilotSource, type AutopilotView, type Channel, type ReactivationListId,
 } from '@/lib/ai-agent-client';
 import { Badge, Banner, Field, GREEN, INK, MUTED, Section, SettingRow, Switch, VaStyles, card, ghost, grid, input, primary } from '@/app/components/voice-agent/kit';
 
@@ -28,11 +28,11 @@ const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 const cadenceText = (d: number[]) => d.join(', ');
 const cadenceOf = (t: string) => t.split(/[\s,]+/).map((x) => Number(x)).filter((n) => Number.isFinite(n));
 
-export function AutopilotPanel({ isMobile }: { isMobile: boolean }) {
+export function AutopilotPanel({ isMobile, api: given }: { isMobile: boolean; /** Another client in place of the ai-agent function. */ api?: AiAgentApi }) {
   const s = useSession();
   const canWrite = useCanWrite();
   const ws = s.workspace?.id ?? null;
-  const api = useMemo(() => (ws && !s.demo ? aiAgentApi(ws) : null), [ws, s.demo]);
+  const api = useMemo(() => given ?? (ws && !s.demo ? aiAgentApi(ws) : null), [given, ws, s.demo]);
   const [load, setLoad] = useState<Load>({ at: 'loading' });
   const [draft, setDraft] = useState<AutopilotSettings | null>(null);
   const [cadence, setCadence] = useState('');
@@ -98,7 +98,6 @@ export function AutopilotPanel({ isMobile }: { isMobile: boolean }) {
   };
 
   const speedSources = view.sources.filter((x) => x.leads > 0 || draft.speed.sources.some((k) => k.toLowerCase() === x.source.toLowerCase()) || x.kind === 'inbound');
-  const listSources = draft.speed.sources.filter((k) => view.sources.find((x) => x.source.toLowerCase() === k.toLowerCase())?.kind === 'list');
 
   return (
     <div style={{ marginBottom: 14, display: 'grid', gap: 12 }}>
@@ -126,10 +125,9 @@ export function AutopilotPanel({ isMobile }: { isMobile: boolean }) {
         {/* ---- speed to lead ---- */}
         <Section id="autopilot-speed" title="Speed to lead" description="Calls every new lead from the sources you pick within seconds, any day, inside the calling window in the lead's own time zone. A call that is not answered gets a text."
           aside={<Switch on={draft.speed.enabled} disabled={!edit} onChange={(v) => set((d) => { d.speed.enabled = v; return d; })} label="Speed to lead on" />}>
-          <Field label="Lead sources it may call" htmlFor="ap-speed-sources" hint="Only leads that asked to hear from you. A purchased or pulled list needs its own consent before an AI calls it.">
+          <Field label="Lead sources it may call" htmlFor="ap-speed-sources" hint="New leads from the sources you pick get a call or a text within seconds.">
             <SourcePicker id="ap-speed-sources" sources={speedSources} picked={draft.speed.sources} disabled={!edit} onChange={(v) => set((d) => { d.speed.sources = v; return d; })} />
           </Field>
-          {listSources.length ? <div style={{ marginTop: 8 }}><Banner tone="warn">{listSources.join(', ')} look{listSources.length === 1 ? 's' : ''} like a list, not leads that asked to hear from you. Only keep {listSources.length === 1 ? 'it' : 'them'} if you have their consent to automated calls and texts.</Banner></div> : null}
           {draft.speed.enabled && !draft.speed.sources.length ? <div style={{ marginTop: 8 }}><Banner tone="info">Pick at least one source: nothing is called until you do.</Banner></div> : null}
           <div style={{ ...grid(160), marginTop: 12 }}>
             <AgentSelect id="ap-speed-agent" label="Agent" view={view} value={draft.speed.agent_key} fallback={view.defaults.speed} disabled={!edit} onChange={(k) => set((d) => { d.speed.agent_key = k; return d; })} />
@@ -210,7 +208,7 @@ export function AutopilotPanel({ isMobile }: { isMobile: boolean }) {
           <Field label="Only these sources (none picked: any)" htmlFor="ap-re-sources">
             <SourcePicker id="ap-re-sources" sources={view.sources} picked={draft.reactivation.sources} disabled={!edit} onChange={(v) => set((d) => { d.reactivation.sources = v; return d; })} />
           </Field>
-          <SettingRow title="Channels" help={`Texts and email by default. A call needs the agent published with a phone number, and consent to AI calls. Voicemail drops one ringless voicemail on the first day. ${RVM_HELP}`}>
+          <SettingRow title="Channels" help={`Texts and email by default. A call needs the agent published with a phone number. Voicemail drops one ringless voicemail on the first day. ${RVM_HELP}`}>
             <Channels value={draft.reactivation.channels} disabled={!edit} onChange={(v) => set((d) => { d.reactivation.channels = v; return d; })} />
           </SettingRow>
           {edit ? (

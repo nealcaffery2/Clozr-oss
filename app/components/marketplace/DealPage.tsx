@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bath, BedDouble, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Eye, FileBarChart, FileText, Hammer,
   Heart, Home, Images, LandPlot, Lock, MapPin, MessageSquare, Ruler, Send, Share2, ShieldCheck, X,
-} from 'lucide-react';
+} from '@/lib/icons';
 import { PropertyPhoto } from '@/components/PropertyPhoto';
 import { daysSince, moneyLabel, type Listing } from '@/lib/marketplace-public';
 import { DealMap } from './DealMap';

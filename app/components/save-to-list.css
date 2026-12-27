@@ -1,0 +1,9 @@
+.stl-body { font: 500 13px/1.4 var(--font-sans); color: var(--ink, #18181b); background: var(--surface, #fff); margin: -18px; padding: 16px 18px 18px; display: flex; flex-direction: column; gap: 12px; }
+.stl-body button, .stl-body input, .stl-body select { font: inherit; }
+.stl-body :is(button, input, select):focus-visible { outline: 2px solid var(--c-action, #0A8560); outline-offset: 2px; }
+.stl-label { display: block; font-size: 11.5px; font-weight: 500; color: var(--muted, #52525b); margin-bottom: 4px; }
+.stl-input, .stl-select { width: 100%; height: 32px; padding: 0 10px; border-radius: var(--r-control, 8px); border: 1px solid var(--line, #d4d4d8); background: var(--surface, #fff); color: var(--ink, #18181b); font-size: 13px; min-width: 0; }
+.stl-input::placeholder { color: var(--meta, #71717a); }
+.stl-hint { font-size: 11.5px; color: var(--muted, #52525b); margin: 4px 0 0; line-height: 1.4; }
+.stl-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+@media (max-width: 640px) { .stl-input, .stl-select { height: 40px; font-size: 16px; } }

@@ -69,9 +69,19 @@ export function PlanEditor({ api, draft, isMobile, onOpenPerson, onOpenBuyer }: 
           <div>
             <span style={label}>Starts when</span>
             <div style={{ display: 'flex', gap: '8px' }}>
-              <select value={draft.trigger_type} onChange={(e) => api.patch({ trigger_type: e.target.value as PlanDraft['trigger_type'], trigger_value: '' })} style={{ ...select, flex: draft.trigger_type === 'stage' || draft.trigger_type === 'tag' ? '0 0 46%' : 1 }}>
+              <select value={draft.trigger_type} onChange={(e) => api.patch({ trigger_type: e.target.value as PlanDraft['trigger_type'], trigger_value: '', audience: undefined })} style={{ ...select, flex: draft.trigger_type === 'stage' || draft.trigger_type === 'tag' || draft.trigger_type === 'audience' ? '0 0 46%' : 1 }}>
                 {TRIGGERS.map((t) => <option key={t.v} value={t.v}>{t.label}</option>)}
               </select>
+              {draft.trigger_type === 'audience' ? (
+                <select
+                  value={api.audienceLists.find((l) => l.name === draft.trigger_value)?.id ?? ''}
+                  onChange={(e) => { const l = api.audienceLists.find((x) => x.id === e.target.value); api.patch({ trigger_value: l?.name ?? '', audience: l?.audience }); }}
+                  style={{ ...select, flex: 1 }}
+                >
+                  <option value="">Choose a smart list…</option>
+                  {api.audienceLists.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+                </select>
+              ) : null}
               {draft.trigger_type === 'stage' ? (
                 <select value={draft.trigger_value} onChange={(e) => api.patch({ trigger_value: e.target.value })} style={{ ...select, flex: 1 }}>
                   <option value="">Choose a stage…</option>
@@ -87,6 +97,7 @@ export function PlanEditor({ api, draft, isMobile, onOpenPerson, onOpenBuyer }: 
             </div>
             <span style={{ display: 'block', fontSize: '11.5px', color: MUTED, marginTop: '5px' }}>
               {TRIGGERS.find((t) => t.v === draft.trigger_type)?.hint}{draft.trigger_type === 'form' ? ' — form leads arrive through the ingest door as new leads' : ''}
+              {draft.trigger_type === 'audience' && !api.audienceLists.length ? ' — save a smart list on the People page first, then pick it here' : ''}
             </span>
           </div>
         </div>
@@ -125,6 +136,7 @@ export function PlanEditor({ api, draft, isMobile, onOpenPerson, onOpenBuyer }: 
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0,1fr)' : '1fr 1fr', gap: '16px' }}>
             <div>
               <span style={{ ...label, color: INK }}>Smart stop</span>
+              <Toggle on={!!draft.settings.confirm_first} onChange={(v) => api.patchSettings({ confirm_first: v })} label="First text is a name check" hint="Nothing else sends until they answer. A yes sends the next text right away; a no marks the number wrong and stays out of the inbox" />
               <Toggle on={draft.settings.stop_on_reply} onChange={(v) => api.patchSettings({ stop_on_reply: v })} label="When the seller replies" hint="An inbound text or email ends the sequence; the rep takes over" />
               <Toggle on={draft.settings.stop_on_call} onChange={(v) => api.patchSettings({ stop_on_call: v })} label="When a call connects" hint="A call with talk time on the record ends it" />
               <Toggle on={draft.settings.stop_on_stage} onChange={(v) => api.patchSettings({ stop_on_stage: v })} label="When the stage changes" hint="Moving the seller to any other stage ends it" />
@@ -201,7 +213,7 @@ export function PlanEditor({ api, draft, isMobile, onOpenPerson, onOpenBuyer }: 
           </div>
         ) : (
           <div style={{ fontSize: '12px', color: MUTED }}>
-            {[draft.settings.stop_on_reply && 'stops on reply', draft.settings.stop_on_call && 'stops when a call connects', draft.settings.stop_on_stage && 'stops on stage change',
+            {[draft.settings.confirm_first && 'name check first', draft.settings.stop_on_reply && 'stops on reply', draft.settings.stop_on_call && 'stops when a call connects', draft.settings.stop_on_stage && 'stops on stage change',
               routeLine,
               draft.settings.business_hours.enabled && `${draft.settings.business_hours.start}–${draft.settings.business_hours.end}`,
               draft.settings.daily_cap ? `${draft.settings.daily_cap.toLocaleString('en-US')} start a day` : ''].filter(Boolean).join(' · ') || 'No smart stop, no hours, nothing after'}
@@ -267,7 +279,7 @@ export function PlanEditor({ api, draft, isMobile, onOpenPerson, onOpenBuyer }: 
           const pct = e.total ? Math.round((Math.min(e.step, e.total) / e.total) * 100) : 0;
           const paused = e.status === 'paused';
           const done = e.status !== 'active' && !paused;
-          const note = paused ? 'paused' : done ? (e.stopped_reason && e.stopped_reason !== 'plan_paused' ? `stopped on ${e.stopped_reason}` : 'finished') : `enrolled ${ago(e.enrolled_at)}`;
+          const note = paused ? 'paused' : done ? (e.stopped_reason && e.stopped_reason !== 'plan_paused' ? `stopped on ${e.stopped_reason.replace(/_/g, ' ')}` : 'finished') : `enrolled ${ago(e.enrolled_at)}`;
           return (
             <div key={e.id} style={{ display: 'grid', gridTemplateColumns: isMobile ? 'minmax(0,1fr) auto' : 'minmax(0,1fr) 160px auto', gap: '12px', alignItems: 'center', padding: '10px 16px', borderBottom: '1px solid var(--divider-2, #f0f0f1)', opacity: done ? 0.65 : 1 }}>
               <button type="button" className="dc12" onClick={() => openRow(e)} style={{ textAlign: 'left', background: 'none', border: 0, padding: 0, cursor: (e.buyer_id != null ? onOpenBuyer : onOpenPerson) ? 'pointer' : 'default', minWidth: 0, fontFamily: 'inherit' }}>

@@ -44,6 +44,7 @@
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
+import { resolveOrCreateSeller } from '../_shared/seller-resolve.ts';
 import { corsFor, jsonWith, rateLimit, serverError, tooMany, isServiceCaller } from '../_shared/security.ts';
 import {
   type Mapping, type PodioField, type PodioPerson, type PartyRole, DEFAULT_IMPORT_STAGES, TARGETS, TEAM_ROLES, VENDOR_TYPE,
@@ -395,10 +396,13 @@ async function writeDeal(admin: SupabaseClient, ws: number, userId: string | nul
       // The first seller goes in at the contract stage (the stage trigger opens their deal, adopted below);
       // co-sellers keep the default stage so they do not open deals of their own.
       const row: Record<string, unknown> & { name: string } = { workspace_id: ws, name: p.name || 'Seller', ...base, source: 'podio', source_id: p.source_id, created_by: userId, ...(i === 0 ? (sellerStage ? { lead_stage: sellerStage } : {}) : { notes: 'Co-seller on a Podio deal' }) };
-      const made = must(await admin.from('sellers').insert(row).select(SELLER_KEY_COLS).single());
+      const res = must(await resolveOrCreateSeller(admin, ws, {
+        name: row.name, phone: p.phone, email: p.email, propertyId, mode: 'homeowner', source: 'podio', sourceId: p.source_id, fields: row,
+      }));
+      const made = must(await admin.from('sellers').select(SELLER_KEY_COLS).eq('id', res!.seller_id!).single());
       keep(pre.sellers, made);
       p.match = { table: 'sellers', id: made.id, label: row.name };
-      bump(c, 'sellers', true);
+      bump(c, 'sellers', res!.created);
       if (i === 0) sellerId = made.id;
     }
   }
@@ -904,23 +908,24 @@ async function createSubmission(c: SyncCtx, s: Submission, base: Record<string, 
       .like('source_id', `submission:%|${likeEsc(s.partner_key)}|%`).not('seller_id', 'is', null).order('id', { ascending: false }).limit(1));
     sellerId = data?.[0]?.seller_id ?? null;
   }
-  if (!sellerId && s.phone) sellerId = ok(await c.admin.from('sellers').select('id').eq('workspace_id', c.ws).eq('phone_key', s.phone).order('id').limit(1)).data?.[0]?.id ?? null;
-  if (!sellerId && s.email) sellerId = ok(await c.admin.from('sellers').select('id').eq('workspace_id', c.ws).ilike('email', likeEsc(s.email)).order('id').limit(1)).data?.[0]?.id ?? null;
   const vendor = s.partner_key
     ? ok(await c.admin.from('vendors').select('id,business_name').eq('workspace_id', c.ws).eq('source', 'podio').eq('source_id', 'partner:' + s.partner_key).limit(1)).data?.[0] ?? null
     : null;
   const stage = s.stage ?? 'New Submission';
   const where = [a.line1, a.city, [a.state, a.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ');
-  const isNewSeller = !sellerId;
+  let isNewSeller = false;
   if (!sellerId) {
-    const row = {
-      workspace_id: c.ws, name: s.person ?? vendor?.business_name ?? s.entity ?? 'Unknown submitter', phone: s.phone, email: s.email,
-      property_id: propertyId, property_address: where, lead_stage: stage, created_by: c.actor,
-      tags: ['Podio submission', ...(vendor?.business_name ? [vendor.business_name] : s.entity ? [s.entity] : []), ...(s.dead ? ['Dead'] : [])], source: 'podio', source_id: 'item:' + s.item_id,
-    };
-    const first = await c.admin.from('sellers').insert(row).select('id').single();
-    // A phone another record holds (sellers_phone_uniq): the contact goes in without it.
-    sellerId = (first.error ? must(await c.admin.from('sellers').insert({ ...row, phone: null }).select('id').single()) : first.data).id as number;
+    // The one matcher (571): the submitter's email or phone, the company, then its vendor.
+    const res = must(await resolveOrCreateSeller(c.admin, c.ws, {
+      name: s.person ?? null, company: vendor?.business_name ?? s.entity ?? null, phone: s.phone, email: s.email,
+      vendorId: vendor?.id ?? null, propertyId, mode: 'wholesaler', source: 'podio', sourceId: 'item:' + s.item_id,
+      fields: {
+        property_address: where, lead_stage: stage, created_by: c.actor,
+        tags: ['Podio submission', ...(vendor?.business_name ? [vendor.business_name] : s.entity ? [s.entity] : []), ...(s.dead ? ['Dead'] : [])],
+      },
+    }));
+    sellerId = Number(res!.seller_id);
+    isNewSeller = res!.created;
   }
   const head = [`Podio submission${s.entity ? ' · ' + s.entity : ''}`, s.podio_stage && !s.stage ? `Podio stage: ${s.podio_stage}` : '', s.link ?? ''].filter(Boolean).join('\n');
   const dealId = must(await c.admin.from('deals').insert({
@@ -1148,7 +1153,7 @@ async function syncAcquisition(c: SyncCtx, app: AppCred, item: Any, led: Ledger 
     property_id: propertyId, property_address: where,
   };
   const extra = { ...a.extra, 'Podio link': a.link ?? '' };
-  let droppedPhone: string | null = null;
+
 
   if (!sellerId) {
     const row = {
@@ -1157,15 +1162,15 @@ async function syncAcquisition(c: SyncCtx, app: AppCred, item: Any, led: Ledger 
       import_extra: extra, source: 'podio', source_id: 'acq:' + a.item_id,
       ...(a.created ? { created_at: a.created } : {}), created_by: null,
     };
-    const first = await c.admin.from('sellers').insert(row).select('id').single();
-    // A phone another record holds (sellers_phone_uniq, 23505): the seller goes in
-    // without it and the number is kept with their other numbers below. Any other
-    // error is an error.
-    const phoneTaken = !!first.error && first.error.code === '23505';
-    sellerId = (phoneTaken ? must(await c.admin.from('sellers').insert({ ...row, phone: null }).select('id').single()) : must(first)).id as number;
-    if (phoneTaken) droppedPhone = typeof row.phone === 'string' ? row.phone : null;
-    by = 'new';
-    c.counts.created++;
+    // The one matcher (571). A phone another record holds goes on the new seller's
+    // phone list there, so nothing is dropped here.
+    const res = must(await resolveOrCreateSeller(c.admin, c.ws, {
+      name: row.name, phone: a.phones[0] ?? null, email: a.emails[0] ?? null, propertyId,
+      mode: 'homeowner', source: 'podio', sourceId: 'acq:' + a.item_id, fields: row,
+    }));
+    sellerId = Number(res!.seller_id);
+    by = res!.created ? 'new' : 'matched: ' + res!.matched_by;
+    if (res!.created) c.counts.created++; else c.counts.unchanged++;
   } else {
     const { data: cur } = ok(await c.admin.from('sellers').select(SELLER_COLS).eq('id', sellerId).eq('workspace_id', c.ws).maybeSingle());
     if (!cur) {
@@ -1198,7 +1203,7 @@ async function syncAcquisition(c: SyncCtx, app: AppCred, item: Any, led: Ledger 
   // Every number after the first, for the dialer and for matching texts.
   // Position 1 is the record's own phone; these start at 2. A primary that lost
   // the sellers_phone_uniq race is kept here too.
-  const extraPhones = [...(droppedPhone ? [droppedPhone] : []), ...a.phones.slice(1)];
+  const extraPhones = a.phones.slice(1);
   const more = extraPhones.map((p, i) => ({ workspace_id: c.ws, seller_id: sellerId, phone: p, phone_key: p, position: i + 2, kind: 'other', source: 'podio' }));
   if (more.length) {
     const { error: phonesError } = await c.admin.from('seller_phones').upsert(more, { onConflict: 'seller_id,phone', ignoreDuplicates: true });

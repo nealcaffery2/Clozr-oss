@@ -37,26 +37,62 @@ export async function listDealFiles(dealId: number): Promise<DealFile[]> {
   return (data as DealFile[]) ?? [];
 }
 
+export async function listDealLinks(dealId: number, signal: AbortSignal): Promise<Pick<DealFile, 'kind' | 'url'>[]> {
+  if (!supabase) return [];
+  const { data } = await supabase.from('deal_files')
+    .select('kind,url').eq('deal_id', dealId).eq('kind', 'link')
+    .not('url', 'is', null).order('created_at', { ascending: false }).order('id', { ascending: false })
+    .abortSignal(signal);
+  return (data as Pick<DealFile, 'kind' | 'url'>[]) ?? [];
+}
+
 const isImage = (type: string, name: string) => type.startsWith('image/') || /\.(jpe?g|png|gif|webp|heic|heif|avif|bmp|tiff?)$/i.test(name);
+const videoTypes: Record<string, string> = { mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/mp4', webm: 'video/webm' };
+
+function videoType(type: string, name: string): string | undefined {
+  if (type.startsWith('video/')) return type;
+  const extension = name.match(/\.([a-z0-9]+)$/i)?.[1].toLowerCase();
+  return extension && Object.hasOwn(videoTypes, extension) ? videoTypes[extension] : undefined;
+}
+
+export const isDealVideo = (file: DealFile) => file.kind === 'file' && !!videoType(file.content_type ?? '', file.name);
+export const DEAL_MEDIA_ACCEPT = 'image/*,video/*,.heic,.heif,.mp4,.mov,.m4v,.webm';
+const MEDIA_MAX_BYTES = 50_000_000;
+
+export function dealMediaIssue(file: File): string | null {
+  if (!isImage(file.type, file.name) && !videoType(file.type, file.name)) return 'Choose a photo or video.';
+  if (!file.size) return 'This file is empty.';
+  if (file.size > MEDIA_MAX_BYTES) return 'This file exceeds 50 MB.';
+  return null;
+}
+
+export type UploadSettled = (file: File, error: string | null) => void;
 
 /** Upload any number of files at once; each lands as its own row. */
-export async function uploadDealFiles(workspaceId: number, dealId: number, files: File[]): Promise<Result> {
-  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
+export async function uploadDealFiles(workspaceId: number, dealId: number, files: File[], settled?: UploadSettled): Promise<Result> {
+  if (!supabase) {
+    const message = 'Storage is unavailable. Try again.';
+    files.forEach((file) => settled?.(file, message));
+    return { ok: false, message };
+  }
   const sb = supabase;
   const one = async (file: File): Promise<string | null> => {
     const safe = file.name.replace(/[^\w.\- ]+/g, '_');
     const path = `ws/${workspaceId}/deals/${dealId}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${safe}`;
-    const up = await sb.storage.from('deal-files').upload(path, file, { contentType: file.type || undefined });
-    if (up.error) return `${file.name}: ${up.error.message}`;
+    const photo = isImage(file.type, file.name);
+    const video = videoType(file.type, file.name);
+    const contentType = video || file.type || undefined;
+    const up = await sb.storage.from('deal-files').upload(path, file, { contentType });
+    if (up.error) return up.error.message;
     const { error } = await sb.from('deal_files').insert({
-      workspace_id: workspaceId, deal_id: dealId, kind: isImage(file.type, file.name) ? 'photo' : 'file',
-      name: file.name, storage_path: path, content_type: file.type || null, byte_size: file.size, source: 'upload',
+      workspace_id: workspaceId, deal_id: dealId, kind: photo ? 'photo' : 'file',
+      name: file.name, storage_path: path, content_type: contentType ?? null, byte_size: file.size, source: 'upload',
       // A dropped "Title Commitment.pdf" is labelled the way an emailed one is.
-      ...(isImage(file.type, file.name) ? {} : { category: classifyDoc(file.name, '', file.type) }),
+      ...(photo || video ? {} : { category: classifyDoc(file.name, '', file.type) }),
     });
     if (error) {
       await sb.storage.from('deal-files').remove([path]);
-      return `${file.name}: ${error.message}`;
+      return error.message;
     }
     return null;
   };
@@ -66,8 +102,9 @@ export async function uploadDealFiles(workspaceId: number, dealId: number, files
   let count = 0;
   await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
     for (let f = queue.shift(); f; f = queue.shift()) {
-      const err = await one(f);
-      if (err) failures.push(err); else count++;
+      const err = await one(f).catch((error: unknown) => error instanceof Error ? error.message : 'Upload failed. Try again.');
+      if (err) failures.push(`${f.name}: ${err}`); else count++;
+      settled?.(f, err);
     }
   }));
   if (failures.length) return { ok: false, message: failures.length === 1 ? failures[0] : `${failures.length} files failed: ${failures[0]}` };

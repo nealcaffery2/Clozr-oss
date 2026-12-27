@@ -66,6 +66,7 @@ check('next: backslash trick', safeNext('/\\evil.example') === '/app');
 check('next: not under /app', safeNext('/login') === '/app' && safeNext('/apple') === '/app');
 check('next: dot segments out of /app', safeNext('/app/../login') === '/app');
 check('next: javascript', safeNext('javascript:alert(1)') === '/app');
+check('next: not the app', safeNext('/evil/app') === '/app');
 check('next: control characters', safeNext('/app\n') === '/app');
 
 console.log(`\n${passed} passed, ${failed} failed`);

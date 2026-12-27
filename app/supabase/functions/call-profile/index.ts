@@ -15,7 +15,7 @@
  * free-text notes are dropped when they fail the no-AI-slop check.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { UNTRUSTED_RULE, corsFor, fence, jsonWith, rateLimit, serverError, tooMany } from '../_shared/security.ts';
 import { CLAUDE_HAIKU_MODEL, HAIKU_THINKING, cachedSystem, toolRule } from '../_shared/models.ts';

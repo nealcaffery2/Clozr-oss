@@ -4,7 +4,7 @@
 'use client';
 
 import React from 'react';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/lib/icons';
 import { LIMITS, addChip, type Rule } from '@/lib/voice-agent';
 import { fieldId, firstError, moveItem, removeAt, uniqueId } from '@/lib/voice-agent-console';
 import { AreaField, Banner, ChipList, Empty, Field, HoursEditor, ItemControls, LockedRow, RuleCard, Section, SettingRow, Switch, TextField, ghost, MUTED, eyebrow } from '../kit';

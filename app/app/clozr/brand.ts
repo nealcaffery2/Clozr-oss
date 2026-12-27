@@ -37,28 +37,6 @@ export const TALKR_INK = '#e6142e';
 export const TALKR_TINT = 'var(--c-talkr-soft, #ffe9ec)';
 
 /**
- * Deal Machine — the Chrome extension that scrapes deals and cash buyers and
- * posts them through /ingest. Orange.
- *
- * The one mark here not lifted from its own product's stylesheet: the
- * extension's `--accent` is #2d5bff, which is COMPR's royal blue exactly, and
- * two products sharing a dot in the same nav row defeats the point of this
- * file. Orange keeps it tellable apart from COMPR's blue, Lane's pink,
- * Genius's violet and Talkr's red at a 6px dot.
- */
-export const DEAL_MACHINE = '#ea580c';
-/** Deal Machine's tint, for chips and empty states. */
-export const DEAL_MACHINE_TINT = 'var(--tint-orange, #fff7ed)';
-
-/**
- * Facebook buyer comments and discovered buyers.
- * Teal, so the Tools row can tell it apart from Genius violet and Deal Machine orange.
- */
-export const BUYR = '#0f766e';
-/** Tint for the selected deal and discovery notes. */
-export const BUYR_TINT = '#f0fdfa';
-
-/**
  * Lane — the TC assistant. Pink, so it no longer reads as CLOZR's own mint.
  * #db2777 is 4.9:1 on white, fine for a label or a fill carrying white text.
  * The same values are CSS tokens (--c-lane*) in tokens.css for the inline styles.

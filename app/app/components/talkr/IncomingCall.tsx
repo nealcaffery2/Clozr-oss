@@ -146,6 +146,7 @@ export function IncomingCall({ record = null, callback = null }: { record?: Cloz
               style={{ font: '500 12px/1.5 var(--sans)', color: 'var(--muted-2)' }}
             >
               <span className="truncate">
+                {incoming.transferFrom ? `Transfer from ${incoming.transferFrom} · ` : incoming.waiting ? 'Call waiting, Answer ends your call · ' : ''}
                 {name ? formatPhone(incoming.from) : 'Incoming call'}
                 {contact?.company ? ` · ${contact.company}` : ''}
               </span>

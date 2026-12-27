@@ -26,7 +26,7 @@
 //     }} />
 'use client';
 
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { formatDollars, parseDollars } from '@/lib/money';
 
 export type InlineType = 'text' | 'money' | 'number' | 'date' | 'select' | 'phone' | 'email' | 'textarea';
@@ -177,9 +177,24 @@ export function InlineField({
     setBusy(false);
     if (!r.ok) {
       setOptimistic(null);
+      // What was typed stays in the field to fix or retry, not thrown away.
+      setDraft(text);
       setError(r.message || 'The save didn’t go through. Try again');
     }
   };
+  // Leaving the screen (or the record) with a field still open saves it: only
+  // blur used to, and a field unmounted mid-edit lost what was typed on the deal sheet.
+  const pending = useRef<{ text: string | null; current: InlineValue; save: InlineSave } | null>(null);
+  // Kept current after every commit (not during render), so the unmount below reads the last draft.
+  useLayoutEffect(() => { pending.current = { text: draft, current, save: onSave }; });
+  useEffect(() => () => {
+    const p = pending.current;
+    if (!p || p.text === null || cancelled.current) return;
+    const read = readInline(type, p.text, { allowBlank });
+    if (read.error || read.value === (p.current ?? null)) return;
+    drafts.delete(key);
+    void Promise.resolve(p.save(read.value)).catch(() => { drafts.set(key, p.text as string); });
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const text = format ? format(current) : shown(type, current, options);
   const errId = `${id}-err`;
@@ -187,7 +202,7 @@ export function InlineField({
 
   if (readOnly) {
     return (
-      <span className="ds-inline" data-readonly="" title={readOnly} style={width ? { width } : undefined}>
+      <span className="ds-inline" data-readonly="" data-type={type} title={readOnly} style={width ? { width } : undefined}>
         {labelEl}
         <span className="ds-inline-text" aria-label={`${label}: ${text || 'empty'}`}>{text || <span className="ds-inline-empty">—</span>}</span>
       </span>
@@ -210,7 +225,7 @@ export function InlineField({
   } as const;
 
   return (
-    <span className="ds-inline" data-editing={draft !== null ? '' : undefined} style={width ? { width } : undefined}>
+    <span className="ds-inline" data-type={type} data-editing={draft !== null ? '' : undefined} style={width ? { width } : undefined}>
       {labelEl}
       {draft === null ? (
         <button type="button" className="ds-inline-text" onClick={begin} aria-label={`${label}: ${text || 'empty'}. Edit`}

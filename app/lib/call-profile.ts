@@ -247,8 +247,8 @@ export function buyerGaps(b: { markets: readonly string[]; price: string; strate
  * text. Eight lines, one every four seconds, like the seller script.
  */
 export const DEMO_BUYER_LINES: ReadonlyArray<[rep: boolean, text: string]> = [
-  [true, 'Acme Homes, this is Taylor.'],
-  [false, 'Hey Taylor, Marcus Reed with Alamo Ridge Homes. I got your text about the house on Pecan Street.'],
+  [true, 'Acme Homes, this is Dana.'],
+  [false, 'Hey Dana, Marcus Reed with Alamo Ridge Homes. I got your text about the house on Pecan Street.'],
   [true, 'Thanks for calling back. What are you buying right now?'],
   [false, 'Mostly flips in San Antonio and New Braunfels. Single family, some townhomes.'],
   [true, 'What price range works for you?'],

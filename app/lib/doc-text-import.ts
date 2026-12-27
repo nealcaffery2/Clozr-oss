@@ -17,8 +17,8 @@ export type TextTemplate = {
 };
 
 const BLANK = /_{3,}|\.{6,}|…{3,}/g;
-const LABEL: Record<Who, string> = { seller: 'Seller', seller2: 'Seller 2', buyer: 'Buyer', assignor: 'Assignor', assignee: 'Assignee', company: 'Company' };
-const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'company'];
+const LABEL: Record<Who, string> = { seller: 'Seller', seller2: 'Seller 2', buyer: 'Buyer', assignor: 'Assignor', assignee: 'Assignee', company: 'Company', other: 'Other party' };
+const ORDER: Who[] = ['seller', 'seller2', 'buyer', 'assignor', 'assignee', 'other', 'company'];
 
 /** "Forwarding address" → "Fill.ForwardingAddress": a fill-in the New contract form asks for. */
 export function fillToken(label: string): string {

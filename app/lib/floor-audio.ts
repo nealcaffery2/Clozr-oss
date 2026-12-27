@@ -2,6 +2,9 @@
 // Good badges get an airhorn. Shame badges get a sad slide. A signed
 // contract gets a pulled bell. Passes get a short bright chime.
 
+import { alertDeviceFor, getAudioPrefs } from './phone-audio';
+import { isSilent } from './silent-mode';
+
 type Tone = { freq: number; at: number; dur: number; type?: OscillatorType; peak?: number; slide?: number };
 
 let ctx: AudioContext | null = null;
@@ -99,18 +102,35 @@ export function playFloorSound(kind: FloorSound): void {
   if (!c) return;
   if (c.state === 'suspended') void c.resume().catch(() => undefined);
   if (!unlocked && c.state !== 'running') return;
-  const gain = c.createGain();
-  gain.gain.value = 0.9;
-  gain.connect(c.destination);
-  const t = c.currentTime + 0.02;
-  if (kind === 'airhorn') {
-    noiseBurst(c, gain, t, 0.45, 0.25);
-    schedule(c, gain, HORNS, t);
-  } else if (kind === 'shame') schedule(c, gain, SHAME, t);
-  else if (kind === 'bell') {
-    noiseBurst(c, gain, t, 0.08, 0.2);
-    schedule(c, gain, BELL, t);
-  } else schedule(c, gain, CHIME, t);
+  if (isSilent()) return;
+  void onAlertSpeaker(c).then(() => {
+    const gain = c.createGain();
+    gain.gain.value = 0.9;
+    gain.connect(c.destination);
+    const t = c.currentTime + 0.02;
+    if (kind === 'airhorn') {
+      noiseBurst(c, gain, t, 0.45, 0.25);
+      schedule(c, gain, HORNS, t);
+    } else if (kind === 'shame') schedule(c, gain, SHAME, t);
+    else if (kind === 'bell') {
+      noiseBurst(c, gain, t, 0.08, 0.2);
+      schedule(c, gain, BELL, t);
+    } else schedule(c, gain, CHIME, t);
+  });
+}
+
+type SinkContext = AudioContext & { sinkId?: string | object; setSinkId?: (id: string) => Promise<void> };
+
+/**
+ * Floor sounds are alerts, so they play on the alert speaker (Settings, Audio
+ * & sounds), not the headset. Chrome and Edge only; elsewhere the system
+ * default, as before.
+ */
+function onAlertSpeaker(c: SinkContext): Promise<void> {
+  const dev = alertDeviceFor(getAudioPrefs());
+  const want = dev && dev !== 'default' ? dev : '';
+  if (!c.setSinkId || (typeof c.sinkId === 'string' ? c.sinkId : '') === want) return Promise.resolve();
+  return c.setSinkId(want).catch(() => undefined);
 }
 
 export function soundFor(kind: 'badge-good' | 'badge-shame' | 'contract' | 'pass'): FloorSound {

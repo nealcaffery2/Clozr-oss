@@ -9,6 +9,7 @@
  * and by completeContract in docs.ts.
  */
 import { prepareForFlatten } from './parity/flatten-prep.ts';
+import { settleForm } from './offer-pdf.ts';
 import { PDFDict, PDFDocument, PDFImage, PDFName, type PDFFont, StandardFonts, degrees, rgb } from 'npm:pdf-lib@1.17.1';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import {
@@ -59,6 +60,7 @@ export type PdfCreateInput = {
   kind: string; name?: string | null;
   ids: { sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null };
   signers: { role: string; label?: string; name?: string | null; email?: string | null; phone?: string | null; optional?: boolean; recipient_type?: string | null }[];
+  hasOfflineSigners?: boolean;
   /** Fields for a one-off upload placed before creating it (usually none: they are placed on the draft). */
   fields?: unknown[] | null;
   message?: string | null; expiresDays?: number | null; send?: boolean; email?: boolean;
@@ -101,6 +103,7 @@ export async function createPdfContract(admin: SupabaseClient, i: PdfCreateInput
     kind: i.kind, provider: 'clozr', mode: 'pdf',
     template_id: i.template?.id ? String(i.template.id) : null, template_key: i.template?.key ?? null, template_name: i.template?.name ?? 'Uploaded PDF',
     ref_number: ref, signing_order_mode: i.orderMode === 'sequential' ? 'sequential' : 'parallel',
+    ...(i.hasOfflineSigners ? { has_offline_signers: true } : {}),
     ...(i.reminders ? { reminder_policy: i.reminders } : {}),
     name, name_auto: !i.name, status: i.send ? 'sent' : 'draft', body_md: null, tokens: [],
     recipients: active.map((s) => ({ email: s.email ?? null, name: s.name ?? null, role: s.role })),
@@ -166,16 +169,31 @@ export async function createPdfContract(admin: SupabaseClient, i: PdfCreateInput
 }
 
 /** A draft's fields for the editor, by signer role, with a 10-minute link to the original. */
+/** A draft's source PDF swapped for the packet the sender rebuilt in the editor (documents added, pages moved). */
+export async function replaceDraftSource(admin: SupabaseClient, row: Record<string, Any>, ws: number, srcPath: string) {
+  if (row.status !== 'draft') throw new Error('Only a draft can change its document.');
+  if (!srcPath.startsWith(`ws/${ws}/`)) throw new Error('That file belongs to another workspace.');
+  const bytes = await download(admin, 'doc-sources', srcPath);
+  const pages = await pdfPageCount(bytes);
+  // A new name each time: a link to the old file must never serve as the new one.
+  const path = await storePdf(admin, ws, row.id, `source-${Date.now().toString(36)}.pdf`, bytes);
+  if (!path) throw new Error('Could not store the PDF.');
+  await admin.from('contracts').update({ source_pdf_path: path, pdf_path: path, sha256: await sha256Hex(bytes) }).eq('id', row.id);
+  return { pages };
+}
+
 export async function draftFields(admin: SupabaseClient, row: Record<string, Any>) {
   const [{ data: fields }, { data: signers }] = await Promise.all([
     admin.from('contract_fields').select(FIELD_COLS).eq('contract_id', row.id).order('page').order('sort'),
-    admin.from('contract_signers').select('id, role, label, name, email, recipient_type, sort').eq('contract_id', row.id).order('sort'),
+    // '*': company (migration 576) rides along without breaking before that migration lands.
+    admin.from('contract_signers').select('*').eq('contract_id', row.id).order('sort'),
   ]);
   const roleOf = new Map((signers ?? []).map((s) => [s.id, s.role]));
   const { data: link } = row.source_pdf_path ? await admin.storage.from('contracts').createSignedUrl(row.source_pdf_path, 600) : { data: null };
   return {
     fields: (fields ?? []).map((f) => ({ ...f, role: roleOf.get(f.signer_id) ?? '' })),
-    signers: signers ?? [], source_url: link?.signedUrl ?? null,
+    // Only what the editor shows: never tokens, codes or signature images.
+    signers: (signers ?? []).map((s) => ({ id: s.id, role: s.role, label: s.label, name: s.name, email: s.email, company: s.company ?? null, recipient_type: s.recipient_type, sort: s.sort })), source_url: link?.signedUrl ?? null,
   };
 }
 
@@ -251,7 +269,7 @@ export async function signerFields(admin: SupabaseClient, row: Record<string, An
     if (!mine && !(f.value ?? '').trim()) return [];
     return [{
       id: f.id, type: f.type, page: f.page, x: f.x, y: f.y, w: f.w, h: f.h,
-      required: mine ? f.required : false, read_only: mine ? effectiveReadOnly(f as ContractField) : true,
+      required: mine ? f.required : false, read_only: mine ? effectiveReadOnly(f) : true,
       label: f.label, options: mine ? f.options : null, validation: mine ? f.validation : null,
       value: f.value, filled_at: f.filled_at, mine,
       // PandaDoc parity: the signing page evaluates groups, conditions and formulas with these.
@@ -382,10 +400,11 @@ export async function flattenPdfContract(admin: SupabaseClient, row: Record<stri
   const pages = doc.getPages();
   const boxes: PageBox[] = pages.map((p) => { const c = p.getCropBox(); return { x0: c.x, y0: c.y, width: c.width, height: c.height, rotation: p.getRotation().angle }; });
 
-  const { data } = await admin.from('contract_fields').select('id, type, page, x, y, w, h, value, label, field_key, group_key, conditions, formula, signer_id, font_size, font_family').eq('contract_id', row.id).order('page').order('sort');
+  const { data } = await admin.from('contract_fields').select('id, type, page, x, y, w, h, value, label, field_key, group_key, conditions, formula, signer_id, font_size, font_family, validation, filled_at').eq('contract_id', row.id).order('page').order('sort');
   // PandaDoc parity: new types mapped to drawable ones, hidden conditional fields blanked, formulas current.
   const { data: atts } = await admin.from('contract_attachments').select('id, label').eq('contract_id', row.id);
-  const fields = prepareForFlatten((data ?? []) as Any[], new Map((atts ?? []).map((a) => [a.id, a.label ?? 'file']))) as Array<Pick<ContractField, 'type' | 'page' | 'x' | 'y' | 'w' | 'h' | 'value' | 'font_size' | 'font_family'>>;
+  const fields = prepareForFlatten((data ?? []) as Any[], new Map((atts ?? []).map((a) => [a.id, a.label ?? 'file']))) as Array<Pick<ContractField, 'type' | 'page' | 'x' | 'y' | 'w' | 'h' | 'value' | 'font_size' | 'font_family' | 'validation'>>;
+  settleForm(doc, boxes, fields);
   const images = new Map<string, PDFImage>();
   for (const f of fields) {
     const v = (f.value ?? '').trim();
@@ -405,7 +424,17 @@ export async function flattenPdfContract(admin: SupabaseClient, row: Record<stri
     if (!page) continue;
     if (o.op === 'text') page.drawText(clean(o.text), { x: o.x, y: o.y, size: o.size, font: fonts[o.font], color: ink, rotate: degrees(o.rotate) });
     else if (o.op === 'image') { const img = images.get(o.png); if (img) page.drawImage(img, { x: o.x, y: o.y, width: o.width, height: o.height, rotate: degrees(o.rotate) }); }
+    else if (o.op === 'dot') page.drawCircle({ x: o.x, y: o.y, size: o.r, color: ink });
     else page.drawLine({ start: o.start, end: o.end, thickness: o.thickness, color: ink });
+  }
+
+  // Under each signature, when it was signed (Central time), the way DocuSign prints it.
+  // shortcut: upright pages only, a rotated page gets no stamp (the certificate still has every time); add rotation math if rotated contracts show up.
+  for (const f of (data ?? []) as Any[]) {
+    const b = boxes[f.page - 1];
+    if (f.type !== 'signature' || !f.filled_at || !b || b.rotation || !images.has(String(f.value ?? '').trim())) continue;
+    const at = new Date(f.filled_at).toLocaleString('en-US', { timeZone: 'America/Chicago', month: '2-digit', day: '2-digit', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+    pages[f.page - 1].drawText(clean(`Signed ${at} CT`), { x: b.x0 + f.x * b.width, y: Math.max(b.y0 + 2, b.y0 + b.height * (1 - f.y - f.h) - 7), size: 6, font: fonts.helvetica, color: ink });
   }
 
   // The certificate is the same page the rich-text contracts get.

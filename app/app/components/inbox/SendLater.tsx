@@ -5,7 +5,7 @@
 // pending bubble a scheduled text shows until the tick sends it.
 
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock } from '@/lib/icons';
 import { PRESETS, type SchedulePreset, presetTime, scheduleProblem, sendsLabel, toLocalInput } from '@/lib/inbox-schedule';
 import type { ScheduledRow } from '@/lib/use-scheduled';
 import { Bubble } from '@/app/components/talkr/Bubble';

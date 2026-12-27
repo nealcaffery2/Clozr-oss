@@ -41,7 +41,7 @@ export type FolderItem = {
 
 /** The channel tabs a folder means something on. Missed is calls; Unreplied, Awaiting, Scheduled and Opted out are conversations. */
 export const FOLDER_KINDS: Record<Folder, readonly FolderItem['kind'][]> = {
-  all: ['sms', 'email', 'call'], unread: ['sms', 'email'], missed: ['call'], unreplied: ['sms', 'email'], awaiting: ['sms', 'email'],
+  all: ['sms', 'email', 'call'], unread: ['sms', 'email', 'call'], missed: ['call'], unreplied: ['sms', 'email'], awaiting: ['sms', 'email'],
   scheduled: ['sms', 'email'], optout: ['sms'], archived: ['sms', 'email', 'call'],
 };
 
@@ -51,6 +51,7 @@ export function foldersFor(kind: FolderItem['kind'] | null): typeof FOLDERS {
 }
 
 export function inFolder(i: FolderItem, f: Folder): boolean {
+  if (!FOLDER_KINDS[f].includes(i.kind)) return false;
   if (f === 'archived') return i.archived;
   if (i.archived) return false;
   switch (f) {
@@ -64,6 +65,16 @@ export function inFolder(i: FolderItem, f: Folder): boolean {
     case 'scheduled': return !!i.scheduled;
     case 'optout': return i.optedOut;
   }
+}
+
+/**
+ * Which folder a search spans. Browsing a folder (Unread, Unreplied, Awaiting,
+ * …) must not trap a search to it: a query searches the whole inbox. Archived
+ * is the exception, so searching inside Archived stays in Archived.
+ */
+export function searchFolder(folder: Folder, searching: boolean): Folder {
+  if (!searching) return folder;
+  return folder === 'archived' ? 'archived' : 'all';
 }
 
 /** How many threads each folder holds; on a channel tab (`kind`), only that channel's threads and folders count. */
@@ -106,7 +117,7 @@ export function quietOptOuts<C extends QuietConv, L extends { conversations: C[]
 
 /**
  * Talkr's "You have been unsubscribed" as our last text: they left that one
- * campaign. Not an opt-out from us (Sam, 2026-10-23), but nothing to
+ * campaign. Not an opt-out from us, but nothing to
  * answer either, so the thread is closed: off Unreplied and Awaiting reply.
  */
 export const leftCampaign = (lastOurs: string | null | undefined) => !!lastOurs && /^\W*you (have been|are now|are) unsubscribed\b/i.test(lastOurs.trim());
@@ -215,6 +226,24 @@ export const areaCodeOf = (phone: string | null | undefined): string => {
   return ten.length === 10 ? ten.slice(0, 3) : '';
 };
 
+const searchText = (value: string) => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+export function matchesInboxSearch(query: string, ...fields: (string | null | undefined)[]): boolean {
+  const needle = searchText(query);
+  return !needle || fields.some((field) => field && searchText(field).includes(needle));
+}
+
+export function matchesInboxName(query: string, ...names: (string | null | undefined)[]): boolean {
+  const words = (value: string) => searchText(value).match(/[\p{L}\p{N}]+/gu) ?? [];
+  const wanted = words(query);
+  return wanted.length > 0 && names.some((name) => {
+    const parts = words(name ?? '');
+    return wanted.every((word) => parts.some((part) => part.startsWith(word)));
+  });
+}
+
+const responseDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' });
+
 export function matchesFilter(i: FilterItem, f: InboxFilter): boolean {
   const have = lower(i.labels);
   if (f.include.length) {
@@ -224,8 +253,9 @@ export function matchesFilter(i: FilterItem, f: InboxFilter): boolean {
   }
   if (f.exclude.length && lower(f.exclude).some((w) => have.includes(w))) return false;
   if (f.from || f.to) {
-    const day = i.lastTheirsAt ? i.lastTheirsAt.slice(0, 10) : '';
-    if (!day) return false;
+    const at = Date.parse(i.lastTheirsAt);
+    if (!Number.isFinite(at)) return false;
+    const day = responseDay.format(at);
     if (f.from && day < f.from) return false;
     if (f.to && day > f.to) return false;
   }

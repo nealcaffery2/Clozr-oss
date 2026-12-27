@@ -4,7 +4,7 @@
 'use client';
 
 import React from 'react';
-import { Wrench } from 'lucide-react';
+import { Wrench } from '@/lib/icons';
 import { TOOL_KEYS, TOOL_META, type ToolKey } from '@/lib/voice-agent';
 import { Badge, Banner, LINE, Section, Switch, linkBtn, INK, MUTED } from '../kit';
 import type { TabCtx } from '../types';

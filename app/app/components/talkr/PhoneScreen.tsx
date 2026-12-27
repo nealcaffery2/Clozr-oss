@@ -57,6 +57,8 @@ import { RvmPanel } from './RvmPanel';
 import { onShellPopstate } from '@/lib/shell-history';
 import { TalkrMark } from '@/app/components/brand/TalkrMark';
 import { openReach } from '@/app/components/record/reach';
+import { requestInboxSms } from '@/app/clozr/screens/inboxHandoff';
+import { Phone as PhoneIcon } from '@/lib/icons';
 
 type DialerTab = 'Dial' | 'Queue' | 'Recent' | 'Voicemail' | 'RVM' | 'Live';
 type ContextTab = CallContextTab | 'notes';
@@ -64,9 +66,7 @@ type ContextTab = CallContextTab | 'notes';
 /** The Phone app's handset, filled (Icon's phone path, painted rather than stroked). */
 function Handset({ size = 32, down = false }: { size?: number; down?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden style={down ? { transform: 'rotate(135deg)' } : undefined}>
-      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6A19.79 19.79 0 0 1 2.12 4.18 2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-    </svg>
+    <PhoneIcon aria-hidden size={size} weight="fill" />
   );
 }
 
@@ -451,7 +451,7 @@ function PhoneSurface({ V }: { V: ClozrView }) {
     body = (
       <>
         <div className="flex flex-none flex-col items-center px-6 text-center" style={{ marginTop: 48 }}>
-          <span className="inline-flex items-center gap-1.5" style={{ font: '400 13px/1.2 var(--sans)', color: 'rgba(255,255,255,.6)' }}><TalkrMark size={14} color="#fff" />Talkr · incoming call</span>
+          <span className="inline-flex items-center gap-1.5" style={{ font: '400 13px/1.2 var(--sans)', color: 'rgba(255,255,255,.6)' }}><TalkrMark size={14} color="#fff" />{sp.incoming?.transferFrom ? `Transfer from ${sp.incoming.transferFrom}` : sp.incoming?.waiting ? 'Talkr · call waiting' : 'Talkr · incoming call'}</span>
           <span
             data-testid="incoming-name"
             style={{ marginTop: 8, font: '600 34px/1.12 var(--sans)', color: 'var(--on-dark, #fff)', overflow: 'hidden', display: '-webkit-box', WebkitBoxOrient: 'vertical', WebkitLineClamp: 2 }}
@@ -471,7 +471,7 @@ function PhoneSurface({ V }: { V: ClozrView }) {
           </span>
           {(callState === 'wrapup' || inCall) && (
             <span style={{ marginTop: 10, font: '400 13px/1.3 var(--sans)', color: '#FFB340' }}>
-              {callState === 'wrapup' ? 'Accepting ends wrap-up' : `You're on a call with ${onLine ?? 'someone'}`}
+              {callState === 'wrapup' ? 'Accepting ends wrap-up' : `On with ${onLine ?? 'someone'} · Accept ends that call`}
             </span>
           )}
         </div>
@@ -514,7 +514,9 @@ function PhoneSurface({ V }: { V: ClozrView }) {
             style={{ color: '#FF453A', fontWeight: 600 }}
             onClick={() => {
               sp.rejectIncoming();
-              away(() => V.goInbox());
+              // The sheet says the inbox opens on them: open their thread, not the list.
+              const from = incoming?.from ?? '';
+              away(() => { if (/^\+\d{7,}$/.test(from)) requestInboxSms(from); V.goInbox(); });
             }}
           >
             Decline &amp; message
@@ -752,7 +754,7 @@ function PhoneSurface({ V }: { V: ClozrView }) {
               )}
               {digits && (
                 <div className="phone-actions mt-3 flex gap-2">
-                  <button type="button" className="phone-pill" onClick={openText}>
+                  <button type="button" className="phone-pill" onClick={() => openText(e164 || undefined)}>
                     <Icon name="msg" size={16} />
                     Message
                   </button>
@@ -815,7 +817,7 @@ function PhoneSurface({ V }: { V: ClozrView }) {
         <PhoneSheet open={sheet === 'options'} onClose={() => setSheet(null)} title="Phone options" testId="phone-options">
           <div className="phone-dark flex flex-col gap-3" style={{ background: 'transparent' }}>
             <div className="flex flex-col">
-              <button type="button" className="phone-row" onClick={openText}>
+              <button type="button" className="phone-row" onClick={() => openText(e164 || undefined)}>
                 <span className="inline-flex w-7 justify-center" style={{ color: 'var(--muted)' }}>
                   <Icon name="msg" size={20} />
                 </span>

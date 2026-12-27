@@ -21,6 +21,13 @@ eq('no speaker name uses the media default', pickOutputSink([{ deviceId: 'defaul
 eq('communications id is the earpiece when unlabeled', pickOutputSink([{ deviceId: 'communications', label: '' }], 'earpiece'), 'communications');
 eq('speakerphone is not treated as the earpiece', pickOutputSink([{ deviceId: 'spk', label: 'Default - Speakerphone' }], 'earpiece'), COMMUNICATIONS_SINK);
 
+const iphone = [
+  { deviceId: 'spk', label: 'Speaker' },
+  { deviceId: 'rcv', label: 'Receiver' },
+];
+eq('iPhone receiver is the earpiece', pickOutputSink(iphone, 'earpiece'), 'rcv');
+eq('iPhone speaker is the loudspeaker', pickOutputSink(iphone, 'speaker'), 'spk');
+
 if (failed) {
   console.error(`${failed} failed`);
   process.exit(1);

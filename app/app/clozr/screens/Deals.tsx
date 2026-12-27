@@ -19,13 +19,16 @@ import { openReach } from '@/app/components/record/reach';
 import { Button, buttonClass } from '@/components/ds/Button';
 import { Badge, SectionLabel } from '@/components/ds/Text';
 import { textTone } from '@/lib/text-tone';
-import { ArrowDown, ArrowUp, FileText } from 'lucide-react';
+import { ArrowDown, ArrowUp, FileText } from '@/lib/icons';
 import { DEAL_COL_LABELS, DEAL_TABLE_DEFAULT } from '@/lib/deal-tracker-sheet';
 import { FilterPanel } from '@/app/components/filters/FilterPanel';
 import { AttackGapFields, DateRangeFields } from '@/app/components/filters/RangeFilters';
 import { DealsRvm, dealSellers } from '@/app/components/bulk/DealsRvm';
 import { CloseBar } from '@/app/components/deals/CloseBar';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { matcherFor } from '@/lib/command';
+import { searchList } from '@/lib/record-search';
+import { Zap } from '@/lib/icons';
 
 function DealTypeBadge({ label }: { label?: string }) {
   const tone = DEAL_TYPES.find((t) => t.label === label);
@@ -299,13 +302,20 @@ export function Deals({ V }: { V: ClozrView }) {
   const visibleFields = tableCols.map((k) => fieldDefs.find((f) => f.key === k)).filter((f): f is ColumnDef => !!f);
   const viewMenu = <ViewMenu sv={sv} current={current} dirty={dirty} onApply={apply} onToast={V.showToast} pill={V.isMobile} align={V.isMobile ? 'left' : 'right'} />;
   const needle = q.trim().toLowerCase();
-  const hit = (...parts: (string | undefined)[]) => !needle || parts.join(' ').toLowerCase().includes(needle);
+  // Every word, any order, "street" = "st", phone digits however typed (lib/command).
+  const test = matcherFor(needle);
+  const hit = (...parts: (string | undefined)[]) => test(parts.filter(Boolean).join(' '));
+  // A search reaches both shelves (live and archived), the current one first;
+  // with no search only the current shelf shows.
+  const searched = <T extends { addr: string; search: string; shelf?: boolean }>(list: T[]): T[] => (!needle
+    ? list.filter((d) => d.shelf !== false)
+    : searchList(list, needle, (d) => ({ name: d.addr, find: d.search, hay: d.search })).sort((a, b) => Number(a.shelf === false) - Number(b.shelf === false)));
   const order = <T extends DealSortable>(list: T[], pipeline = false): T[] => {
     if (sort.key === 'tracker') return list;
     if (pipeline && !PIPELINE_SORTS.has(sort.key)) return list;
     return [...list].sort((a, b) => cmpSort(dealSortValue(a, sort.key), dealSortValue(b, sort.key), sort.dir));
   };
-  const rows = order((V.dealRows || []).filter((d) => !needle || d.search.includes(needle)));
+  const rows = searched(order(V.dealRows || []));
   // Only deals still on this list count as selected: a filter change or an archive drops the rest.
   const selectedIds = Object.keys(picked).filter((id) => picked[id] && rows.some((d) => d.dealId === id));
   const togglePick = (id: string) => setPicked((cur) => ({ ...cur, [id]: !cur[id] }));
@@ -324,7 +334,14 @@ export function Deals({ V }: { V: ClozrView }) {
     }
     return { ...c, cards: order((c.cards || []).filter((x) => hit(x.addr, x.city, x.seller, x.search)), true), pagedTotal: null as number | null };
   });
-  const mobileCards = order((V.mobileDealCards || []).filter((d) => hit(d.addr, d.seller, d.search)));
+  // A search also reaches the other shelf: its hits in one column after the
+  // stages, out of the totals, and not a drop target.
+  const otherHits = needle && V.dealsOtherShelf ? order(V.dealsOtherShelf(needle), true) : [];
+  if (otherHits.length && cols.length) {
+    cols.push({ ...cols[0]!, stage: V.dealsArchived ? 'Live deals' : 'Archived', color: '#71717a', count: otherHits.length, total: '',
+      cards: otherHits, pagedTotal: null, page: undefined, over: () => {}, drop: (e: React.DragEvent) => e.preventDefault() });
+  }
+  const mobileCards = searched(order(V.mobileDealCards || []));
   const sortMenu = (
     <SortMenu
       options={DEAL_SORT_OPTIONS}
@@ -341,7 +358,7 @@ export function Deals({ V }: { V: ClozrView }) {
   // rows or phone cards left after the owner / market / status menus and the
   // search box. Closed and terminated deals are excluded even when their
   // column shows, since their fees are booked or gone, not pipeline.
-  const onScreen: { feeRaw: number; contractRaw: number; inPipeline: boolean }[] = V.isMobile ? mobileCards : V.isTable ? rows : cols.flatMap((c) => c.cards);
+  const onScreen: { feeRaw: number; contractRaw: number; inPipeline: boolean }[] = (V.isMobile ? mobileCards : V.isTable ? rows : cols.flatMap((c) => c.cards)).filter((d) => (d as { shelf?: boolean }).shelf !== false);
   const inPipeline = onScreen.filter((d) => d.inPipeline);
   const feeTotal = inPipeline.reduce((a, d) => a + d.feeRaw, 0);
   const money = (n: number) => '$' + Math.round(n).toLocaleString('en-US');
@@ -481,9 +498,7 @@ export function Deals({ V }: { V: ClozrView }) {
         ) : null}
         {V.can.automations ? (
         <button className="dc2" onClick={V.goAutomations} style={{height: "32px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", fontSize: "12.5px", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px"}}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
-          </svg>
+          <Zap aria-hidden size={13} />
           Automations
         </button>
         ) : null}
@@ -806,7 +821,7 @@ export function Deals({ V }: { V: ClozrView }) {
                         </span>
                       ) : isContact ? (
                         <a className="clozr-contact" href={(i === C.phone ? 'tel:' : 'mailto:') + cell} onClick={(e) => { e.stopPropagation(); e.preventDefault(); if (i === C.phone) V.callPhone(cell); else openReach('email', { name: '', email: cell, audience: 'seller' }); }}>{cell}</a>
-                      ) : cell}
+                      ) : String(cell).length > 32 ? <span className="cz-wrap">{cell}</span> : cell}
                     </td>
                     );
                   })}

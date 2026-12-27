@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-// Overflow check: no control a person can press sits past the right edge of
-// the window.
+// Overflow check: the workspace stays in the viewport and its controls are reachable.
 //
 // The audit of 2026-10 found header actions (People Import / New list, Tasks
 // Task, Buyers Contracts, Buyer Send a deal, Leaderboard Badges / TV mode) and
@@ -24,7 +23,7 @@
 // Options (env):
 //   CLOZR_URL        the demo URL (default http://localhost:4377/demo)
 //   SCREENS          comma list to check a subset (e.g. "people,tasks")
-//   VIEWPORTS        "phone", "laptop" or both (default both)
+//   VIEWPORTS        comma list of phone, laptop, landscape (default phone,laptop)
 //   PLAYWRIGHT_PATH  where to load Playwright from when it is not installed in
 //                    app/ (e.g. /opt/node-tools/node_modules/playwright)
 //
@@ -59,6 +58,7 @@ const ALL_SCREENS = [
 const VIEWPORTS = {
   phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 },
   laptop: { viewport: { width: 1024, height: 768 } },
+  landscape: { viewport: { width: 844, height: 390 } },
 };
 
 const pick = process.env.SCREENS ? new Set(process.env.SCREENS.split(',').map((s) => s.trim())) : null;
@@ -152,11 +152,35 @@ async function main() {
         const seen = new Set();
         const bad = [...first, ...again].filter((b) => (seen.has(b.name + b.right) ? false : seen.add(b.name + b.right)));
         const label = `${vp.padEnd(6)} ${key}`;
+        if (key === 'inbox') {
+          // Live inboxes have offscreen deal-blast rows with absolute sr-only labels.
+          const excess = await page.locator('.ax-scroll').evaluate((list) => {
+            const row = document.createElement('div');
+            const label = document.createElement('span');
+            row.style.paddingTop = '200vh';
+            label.className = 'sr-only';
+            label.textContent = 'Deal blast';
+            row.append(label);
+            list.append(row);
+            try {
+              const panel = list.closest('main');
+              return panel.scrollHeight - panel.clientHeight;
+            } finally {
+              row.remove();
+            }
+          });
+          if (excess > 1) throw new Error(`${label}: inbox rows add ${excess}px of outer scrolling`);
+        }
+        const extraHeight = await page.evaluate(() => document.scrollingElement.scrollHeight - innerHeight);
+        if (extraHeight > 1) {
+          failures++;
+          console.log(`FAIL ${label}: document extends ${extraHeight}px below the workspace`);
+        }
         if (bad.length) {
           failures += bad.length;
           console.log(`FAIL ${label}`);
           for (const b of bad) console.log(`     "${b.name}" spans ${b.left}–${b.right}px, window is ${b.width}px`);
-        } else {
+        } else if (extraHeight <= 1) {
           console.log(`ok   ${label}`);
         }
       }
@@ -166,7 +190,7 @@ async function main() {
     await browser.close();
   }
   if (failures) {
-    console.log(`\n${failures} control${failures === 1 ? '' : 's'} past the right edge.`);
+    console.log(`\n${failures} overflow findings.`);
     process.exit(1);
   }
   console.log('\nEvery control is inside the window.');

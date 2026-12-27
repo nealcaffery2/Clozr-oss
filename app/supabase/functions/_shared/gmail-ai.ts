@@ -6,7 +6,7 @@
 // on or breaks because of it. null is the model's own "none of these", which
 // relinkEmail remembers so the same email is not asked again every run.
 import { WRITING_RULE } from './no-ai-slop.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { type DealRef, pickFromAi } from './gmail-match.ts';
 import { fence, UNTRUSTED_RULE } from './security.ts';
 import { CLAUDE_HAIKU_MODEL, cachedSystem } from './models.ts';

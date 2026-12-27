@@ -6,7 +6,7 @@
 // switching records starts clean.
 
 import React, { useEffect, useState } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw } from '@/lib/icons';
 import type { LeadMemory, RecordKind } from '@/lib/lead-memory';
 import { loadLeadMemory, refreshLeadMemoryNow } from '@/lib/lead-memory-client';
 

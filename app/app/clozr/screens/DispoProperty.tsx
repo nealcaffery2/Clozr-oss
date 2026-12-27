@@ -20,6 +20,7 @@ import { HandoffCard } from '@/app/components/dispo/HandoffCard';
 import { OfferDesk } from '@/app/components/dispo/OfferDesk';
 import { MentionText } from '@/app/components/record/MentionField';
 import { Walkthroughs } from '@/app/components/dispo/Walkthroughs';
+import { Check, Search as SearchIcon } from '@/lib/icons';
 
 const none = (text: string, pad = "14px 16px") => (
   <div style={{padding: pad, fontSize: "12.5px", color: "var(--meta, #71717a)"}}>{text}</div>
@@ -297,10 +298,7 @@ export function DispoProperty({ V }: { V: ClozrView }) {
           <>
           <div style={{display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "12px"}}>
             <div style={{display: "flex", alignItems: "center", gap: "8px", height: "32px", padding: "0 10px", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "8px", background: "var(--surface, #fff)", width: "240px"}}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--meta, #71717a)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
+              <SearchIcon aria-hidden size={14} color="var(--meta, #71717a)" />
               <input value={V.matchQ} onChange={V.setMatchQ} placeholder="Search buyers" style={{border: "0", outline: "0", fontSize: "13px", width: "100%", background: "none"}} />
             </div>
             <span style={{fontSize: "12px", color: "var(--meta, #71717a)"}}>
@@ -389,7 +387,7 @@ export function DispoProperty({ V }: { V: ClozrView }) {
                       <React.Fragment key={w__i}>
                       <div style={{fontSize: "12px", color: "var(--ink-2, #27272a)", display: "flex", gap: "6px"}}>
                         <span style={{color: "var(--tx-mint, #0a8560)", display: "inline-flex"}}>
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{flex: "none", marginTop: "3px"}}><path d="M20 6 9 17l-5-5" /></svg>
+                          <Check aria-hidden size={12} style={{flex: "none", marginTop: "3px"}} />
                         </span>
                         {w.w}
                       </div>

@@ -19,6 +19,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { FilterMenu } from './FilterPanel';
 import './filter-panel.css';
 import './filter-rail.css';
+import { Check as CheckIcon, ChevronDown, Filter, PanelLeft, X } from '@/lib/icons';
 
 export type { FilterMenu };
 
@@ -45,16 +46,13 @@ function readFolded(key: string): string[] {
 }
 
 const Chevron = ({ open }: { open: boolean }) => (
-  <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
-    style={{ transform: open ? 'rotate(180deg)' : undefined }}>
-    <path d="m6 9 6 6 6-6" />
-  </svg>
+  <ChevronDown aria-hidden size={12} style={{ transform: open ? 'rotate(180deg)' : undefined }} />
 );
 const Check = () => (
-  <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round" strokeLinejoin="round"><path d="m5 12 5 5 9-10" /></svg>
+  <CheckIcon aria-hidden size={10} />
 );
 const XIcon = ({ size = 12 }: { size?: number }) => (
-  <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+  <X aria-hidden size={size} />
 );
 
 /** One filter: its name and what it is set to, then its options, open unless the rep folded it. */
@@ -154,21 +152,13 @@ function FilterBody({ menus, groups, extras, storageKey }: { menus: FilterMenu[]
   );
 }
 
-const PanelIcon = ({ open }: { open: boolean }) => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <rect x="3" y="3" width="18" height="18" rx="2" />
-    <path d="M9 3v18" />
-    {open ? <path d="m16 15-3-3 3-3" /> : <path d="m14 9 3 3-3 3" />}
-  </svg>
-);
-
 /** Open until this browser folds it away, like the list rail. */
 export function useFilterRailOpen(screen: string, openByDefault = true): [boolean, () => void] {
   const key = `clozr.filterRail.${screen}`;
-  // Under 1280px the list rail, this rail and the side menu left the table
+  // Under 1680px the list rail, this rail and the side menu left the table
   // a third of the window, so there it starts folded; a choice the rep made
   // still wins.
-  const wide = typeof window === 'undefined' || window.innerWidth >= 1280;
+  const wide = typeof window === 'undefined' || window.innerWidth >= 1680;
   const fallback = openByDefault && wide;
   const stored = (): boolean => {
     try {
@@ -204,7 +194,7 @@ export function FilterRail({ menus, groups, extras, active, onClearAll, onHide, 
       <div className="cz-fr-top">
         <h2 className="cz-fr-title">Filters{active ? <span className="cz-fp-count">{active}</span> : null}</h2>
         <button type="button" className="cz-fr-link" onClick={onClearAll} disabled={!active}>Clear all</button>
-        <button type="button" className="cz-fr-hide" onClick={onHide} aria-label="Hide filters" aria-expanded title="Hide filters"><PanelIcon open /></button>
+        <button type="button" className="cz-fr-hide" onClick={onHide} aria-label="Hide filters" aria-expanded title="Hide filters"><PanelLeft size={16} aria-hidden /></button>
       </div>
       <div className="cz-fr-scroll">
         <FilterBody menus={menus} groups={groups} extras={extras} storageKey={storageKey} />
@@ -217,7 +207,7 @@ export function FilterRail({ menus, groups, extras, active, onClearAll, onHide, 
 export function FilterRailShow({ active, onShow }: { active: number; onShow: () => void }) {
   return (
     <button type="button" className={'cz-fp-trigger' + (active ? ' is-on' : '')} onClick={onShow} aria-expanded={false} title="Show filters">
-      <PanelIcon open={false} />
+      <PanelLeft size={16} aria-hidden />
       Filters
       {active ? <span className="cz-fp-count">{active}</span> : null}
     </button>
@@ -246,7 +236,7 @@ export function FilterSheet({ menus, groups, extras, active, onClearAll, showLab
     <>
       <button ref={trigger} type="button" className={'cz-fp-trigger' + (active ? ' is-on' : '') + (pill ? ' cz-fr-pill' : '')} onClick={() => setOpen(true)}
         aria-haspopup="dialog" aria-expanded={open} data-testid="filters-open">
-        <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 5h18l-7 8.5V19l-4 2v-7.5z" /></svg>
+        <Filter aria-hidden size={14} />
         Filters
         {active ? <span className="cz-fp-count">{active}</span> : null}
       </button>

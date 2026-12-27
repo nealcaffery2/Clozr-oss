@@ -91,6 +91,14 @@ export type Seller = {
   /** Migration 134: what an import brings beyond the core fields. Optional: older databases lack them (lib/import-extras.ts). */
   mailing_line1?: string | null; mailing_city?: string | null; mailing_state?: string | null; mailing_zip?: string | null;
   do_not_mail?: boolean | null; owner2_name?: string | null; other_emails?: string[]; import_extra?: Json;
+  /** Migration 474: outbound calls, calls picked up, texts, emails, ringless voicemails, and their replies, kept by trigger. Optional: older databases lack them. */
+  touch_calls?: number; touch_answered?: number; touch_texts?: number; touch_emails?: number; touch_rvms?: number; touch_inbound?: number;
+  /** Migration 476: the stage they had before Flying Dutchman, and when they went in. */
+  dutchman_from?: string | null; dutchman_at?: string | null;
+  /** Migration 370 / 475: the verifier's word on the email; 'invalid' when it bounced or was marked bad. */
+  email_status?: string | null; email_safe_to_send?: boolean | null;
+  /** Migration 479: power-dialer rotation. */
+  dial_state?: string; dial_passes?: number; dial_last_pass_at?: string | null; dial_state_at?: string | null; dial_state_reason?: string | null;
 };
 
 export type Property = {
@@ -132,6 +140,14 @@ export type Buyer = {
   /** Migration 192: the Genius method that found them, and its proof. Optional: older databases lack it. */
   found_via?: string | null;
   found_evidence?: Json | null;
+  /** Migration 249: what compr-trial-sync knows about a Compr user (_shared/compr-trial-sync.ts ComprSignup). Null for every other buyer. */
+  compr_signup?: Json | null;
+  /** Migration 474: outbound calls, calls picked up, texts, emails, ringless voicemails, and their replies, kept by trigger. Optional: older databases lack them. */
+  touch_calls?: number; touch_answered?: number; touch_texts?: number; touch_emails?: number; touch_rvms?: number; touch_inbound?: number;
+  /** Migration 476: the stage they had before Flying Dutchman, and when they went in. */
+  dutchman_from?: string | null; dutchman_at?: string | null;
+  /** Migration 370 / 475: the verifier's word on the email; 'invalid' when it bounced or was marked bad. */
+  email_status?: string | null; email_safe_to_send?: boolean | null;
 };
 
 /** Migration 192: an LLC or person on an assignment in the Dispositions Drive, or on a deed a method read. */
@@ -200,6 +216,7 @@ export type Contract = {
   // CLOZR's own engine (migration 27): which engine, the filled body, the PDF in storage.
   provider: 'pandadoc' | 'clozr'; template_key: string | null; body_md: string | null; pdf_path: string | null; sha256: string | null;
   offer_id: number | null; expires_at: string | null; message: string | null;
+  has_offline_signers?: boolean;
   needs_notary?: boolean; notary_mode?: 'digital' | 'wet' | 'vendor' | null; notary_status?: string | null; notary_vendor?: string | null; notarized_at?: string | null;
   // AI extraction (migration 116).
   extract_status?: 'running' | 'done' | 'failed' | null; extracted_at?: string | null; extract_error?: string | null;
@@ -232,7 +249,7 @@ export type ContractExtractionRow = {
   applied_to_deal_at: string | null; applied_by: string | null; dismissed_at: string | null; model: string | null; created_at: string;
 };
 
-/** One Genius Mode run: nearby cash buyers found for a deal (migration 26). */
+/** One buyer discovery run: nearby cash buyers found for a deal (migration 26). */
 export type DiscoverRun = {
   id: number; workspace_id: number; deal_id: number | null; seller_id: number | null;
   radius_mi: number; months: number; kinds: string[] | null; subject: Json; sales_scanned: number; candidates: Json;
@@ -242,7 +259,7 @@ export type DiscoverRun = {
   properties_scanned: number | null; buyer_count: number | null; top_score: number | null; credits: Json; finished_at: string | null;
 };
 
-/** Every number a buyer has, one row each; Genius Mode marks them good or wrong. */
+/** Every number a buyer has, one row each; a discovery run marks them good or wrong. */
 /** Migration 106. */
 export type BuyerScoreRow = {
   buyer_id: number; workspace_id: number; response_rate: number | null; score: number | null;
@@ -287,12 +304,16 @@ export type BuyerPhoneRow = {
   kind: string | null; source: string | null; is_dnc: boolean | null; is_verified: boolean | null;
   call_count: number | null; message_count: number | null; last_contacted_at: string | null;
   created_at: string; updated_at: string; phone_key: string | null;
+  /** Migration 475: a bad number, and why (manual, disposition, carrier). */
+  is_wrong?: boolean; wrong_reason?: string | null; wrong_at?: string | null;
 };
 
 /** Migration 162: a buyer's other email addresses; buyers.email stays the primary. `email_key` is the lower-cased address. */
 export type BuyerEmailRow = {
   id: number; workspace_id: number; buyer_id: number; email: string; email_key: string; position: number;
   kind: string | null; source: string | null; created_at: string; updated_at: string;
+  /** Migration 370 / 475: 'invalid' when it bounced or was marked bad. */
+  email_status?: string | null; email_safe_to_send?: boolean | null;
 };
 
 /** Migration 129: a seller's other numbers; sellers.phone stays the primary. `phone` is E.164, `phone_key` set by trigger. */
@@ -300,6 +321,8 @@ export type SellerPhoneRow = {
   id: number; workspace_id: number; seller_id: number; phone: string; phone_key: string | null; position: number;
   kind: string | null; source: string | null; is_dnc: boolean; is_wrong: boolean;
   call_count: number; last_called_at: string | null; created_at: string; updated_at: string;
+  /** Migration 475: why it is wrong (manual, disposition, carrier) and since when. */
+  wrong_reason?: string | null; wrong_at?: string | null;
 };
 
 export type Vendor = {
@@ -310,7 +333,7 @@ export type Vendor = {
   /** Migration 40: where the vendor came from ('podio' + the Podio reference), so a re-import updates it. */
   source: string | null; source_id: string | null;
   /** Migration 80: where this contact works, and the one to call first for the company there. */
-  city: string | null; state: string | null; office_address: string | null; is_main_poc: boolean;
+  city: string | null; state: string | null; office_address: string | null; is_main_poc: boolean; website: string | null; submission_url: string | null;
 };
 
 /** Migration 40: one person or company on a deal, by role. Points at a CLOZR row when there is one. */
@@ -408,7 +431,7 @@ export type InboxUserPrefs = {
 /** A named look at the Deals, People or Buyers table (migration 77). `config` is the screen's own shape. */
 export type SavedViewRow = {
   id: number; workspace_id: number; user_id: string;
-  screen: 'deals' | 'people' | 'buyers'; name: string;
+  screen: 'deals' | 'people' | 'buyers' | 'property-search'; name: string;
   config: Record<string, unknown>; shared: boolean;
   created_at: string; updated_at: string;
 };
@@ -418,6 +441,8 @@ export type CallQueueItemRow = {
   id: number; workspace_id: number; user_id: string;
   seller_id: number | null; buyer_id: number | null;
   position: number; created_at: string;
+  /** The deal a queued buyer is being called about (migration 536). */
+  deal_id?: number | null;
 };
 
 /** The AI notes Talkr writes from a transcript, plus its one-paragraph summary. */
@@ -549,6 +574,8 @@ export type Deal = {
   contract_date: string | null; close_date: string | null;
   owner_id: string | null; market: string | null;
   source: string | null; source_id: string | null; notes: string | null; podio_item_id?: number | null;
+  /** Migration 118: set when the deal leaves the live lists. */
+  archived_at?: string | null;
   created_by: string | null; created_at: string; updated_at: string;
   // The Podio deal sheet (migration 19). Acquisition:
   underwriting_url: string | null; compr_report_url?: string | null; condition_notes: string | null; occupancy_notes: string | null;
@@ -580,6 +607,8 @@ export type Deal = {
   compr_photos_synced_at?: string | null;
   /** When a person set the low / the high offer; null follows COMPR's offer (migration 184). */
   offer_low_set_at?: string | null; offer_high_set_at?: string | null;
+  /** The rehab, ARV and MAO a hand-set side was typed against; a change to any of them releases it (migration 570). */
+  offer_hand_basis?: { mao: number | null; arv: number | null; rehab: number | null } | null;
   /** Busy or timed-out COMPR sweep tries in a row today (migration 184). */
   compr_sweep_tries?: number;
   tracker_no: number | null; target_assignment: number | null; price_drop: number | null; marketed_price: number | null; marketed_fee: number | null;
@@ -675,6 +704,7 @@ export type TaskRow = {
   buyer_id: number | null;
   /** A step the plan sends by itself (migration 291): off the task lists. */
   automated: boolean;
+  held: boolean;
 };
 
 /** Someone invited to an appointment, and what they said. Google emails the invitation when the event is pushed. */
@@ -762,6 +792,10 @@ export type ActionPlanRow = {
   on_end_next_plan_id: number | null;
   /** Migration 142: where a lead goes when the plan ends — lib/plans.ts OnComplete. Optional: older databases lack it. */
   on_complete?: Json;
+  /** Migration 577: an 'audience' trigger's list (lib/sms-campaigns.ts Audience). Optional: older databases lack it. */
+  audience?: Json;
+  /** Migration 577: hold audience enrolment back until then; null starts as soon as the plan is active. */
+  audience_scheduled_at?: string | null;
 };
 
 export type ActionPlanStep = {
@@ -894,6 +928,16 @@ export type ActivityRow = {
   actor_id: string | null; occurred_at: string; created_at: string;
 };
 
+/** Migration 498: a decline email for one deal and one submitter. */
+export type UnderwriteDeclineNoticeRow = {
+  id: number; workspace_id: number; deal_id: number; seller_id: number | null;
+  submitter_email: string; submitter_name: string | null; submitter_company: string | null;
+  reason: string; note: string | null; subject: string; body_text: string; body_html: string;
+  status: 'draft' | 'sent' | 'skipped' | 'cancelled'; skip_reason: string | null;
+  mode: 'draft' | 'send'; created_by: string | null; sent_at: string | null;
+  sent_communication_id: number | null; error: string | null; created_at: string; updated_at: string;
+};
+
 /**
  * A member's connected Google account, as the browser is allowed to see it —
  * the tokens are in `google_tokens`, which has RLS on, no policy, and no grant.
@@ -946,6 +990,8 @@ export type DispoCampaignRow = {
   email_provider: 'resend' | 'gmail'; email_sender_id: number | null;
   starts_at: string; created_at: string; updated_at: string;
   stopped_at?: string | null; stopped_by?: string | null; stop_reason?: string | null;
+  /** Migration 495. Null, or `insufficient_funds` when the blast paused itself. */
+  pause_reason?: string | null;
 };
 export type EmailSenderRow = {
   id: number; workspace_id: number; provider: 'resend'; from_email: string; from_name: string | null; reply_to: string | null; user_id: string | null; domain: string; active: boolean;
@@ -966,7 +1012,7 @@ export type DispoMessageRow = {
   channel: 'sms' | 'email' | 'rvm' | 'ai_call'; kind: 'intro' | 'brief' | 'followup'; seq: number;
   subject: string | null; body: string; body_html: string | null; media_urls: string[];
   send_at: string; only_if_no_reply: boolean;
-  status: 'queued' | 'sending' | 'sent' | 'delivered' | 'failed' | 'skipped' | 'cancelled';
+  status: 'queued' | 'sending' | 'sent' | 'delivered' | 'failed' | 'skipped' | 'cancelled' | 'blocked';
   attempts: number; last_error: string | null; sent_at: string | null; provider_id: string | null; communication_id: number | null;
   created_at: string; updated_at: string;
 };
@@ -1132,6 +1178,7 @@ export type Database = {
       enrollments: Table<EnrollmentRow, 'workspace_id' | 'plan_id'>;
       message_templates: Table<MessageTemplateRow, 'workspace_id' | 'name' | 'channel'>;
       activity: Table<ActivityRow, 'workspace_id' | 'entity_type' | 'entity_id' | 'kind' | 'title'>;
+      underwrite_decline_notices: Table<UnderwriteDeclineNoticeRow, 'workspace_id' | 'deal_id' | 'submitter_email' | 'reason' | 'subject' | 'body_text' | 'body_html'>;
       workspace_invites: Table<WorkspaceInvite, 'workspace_id' | 'email' | 'role'>;
       deal_buyer_matches: Table<DealBuyerMatch, 'workspace_id' | 'deal_id' | 'buyer_id'>;
       // Rows are created by deal_public_link_ensure(); the client only ever
@@ -1238,6 +1285,10 @@ export type Database = {
       offer_gap_people: { Row: OfferGapPersonRow; Relationships: [] };
     };
     Functions: {
+      /** Migration 475: the record's bad-number toggle (marks or clears is_wrong; the record's own phone gets a row). */
+      set_phone_wrong: { Args: { p_kind: 'seller' | 'buyer'; p_person: number; p_phone: string; p_wrong: boolean }; Returns: number };
+      /** Migration 475: the record's bad-email toggle (suppression 'invalid', email_safe_to_send false). */
+      set_email_bad: { Args: { p_kind: 'seller' | 'buyer'; p_person: number; p_email: string; p_bad: boolean }; Returns: undefined };
       vendor_set_main_poc: { Args: { p_vendor: number; p_on?: boolean }; Returns: undefined };
       /** Migration 194: the bulk RVM pre-send check (lib/rvm-send.ts reads it). Members only. */
       rvm_send_preview: { Args: { p_ws: number; p_seller_ids: number[]; p_buyer_ids: number[] }; Returns: Json };
@@ -1271,7 +1322,7 @@ export type Database = {
       normalize_address: { Args: { p_raw: string }; Returns: string | null };
       has_role: { Args: { ws: number; roles: string[] }; Returns: boolean };
       /** The matcher (migration 26): rows written to deal_buyer_matches. */
-      set_ingest_setting: { Args: { p_id: number; p_key: 'creates' | 'auto_compr' | 'jotform_api_key' | 'round_robin' | 'sync_form'; p_value: string }; Returns: undefined };
+      set_ingest_setting: { Args: { p_id: number; p_key: 'creates' | 'auto_compr' | 'jotform_api_key' | 'round_robin' | 'sync_form' | 'push_assign_to' | 'push_plan_id'; p_value: string }; Returns: undefined };
       set_investorbase_key: { Args: { p_workspace_id: number; p_key: string }; Returns: undefined };
       investorbase_connected: { Args: { p_workspace_id: number }; Returns: boolean };
       set_ivueit_keys: { Args: { p_workspace_id: number; p_key: string | null; p_secret: string | null; p_base_url: string | null; p_template_id: string | null }; Returns: undefined };
@@ -1339,6 +1390,8 @@ export type Database = {
       free_agent_markets: { Args: { p_workspace_id: number }; Returns: Json };
       /** Latest communication per live seller, one jsonb array. */
       seller_last_touch: { Args: { p_workspace: number }; Returns: Json };
+      /** Migration 538: of these buyers, who another rep has called, and whose they are (their latest conversation was with that rep). */
+      buyers_spoken_for: { Args: { p_workspace: number; p_buyer_ids: number[]; p_days?: number }; Returns: { buyer_id: number; called_by: string | null; talked_by: string | null; talked_at: string | null; white_flag: boolean | null }[] };
       /** Migration 276: the reporting read's communications (no subject or body), newest first, one jsonb array. */
       report_comms: { Args: { p_ws: number; p_limit?: number; p_since?: string }; Returns: Json };
       /** Migration 391: communications grouped per rep, line owner, seller rep, day, channel and direction, plus each seller's first outbound contact. */
