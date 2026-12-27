@@ -3,12 +3,12 @@
 // Dispo header: share the whole active inventory in one link.
 //
 // "Full inventory link" mints a signed link (14 days) to
-// yourcompany.com/inventory that shows every deal on the marketplace with
+// the marketplace (/marketplace?k=) that shows every deal on it with
 // street address, photos and COMPR report, for pasting into a text, a group
 // or an email. "Public marketplace" is the teaser page anyone can open.
 
 import React, { useState } from 'react';
-import { mintInventoryShare, SITE_INVENTORY_URL, SITE_MARKETPLACE_URL } from '@/lib/dispo';
+import { mintInventoryShare, marketplaceUrl } from '@/lib/dispo';
 import { keepInView } from '@/components/ds/keepInView';
 import { Share2 } from '@/lib/icons';
 import type { ToastTone } from '@/app/clozr/toastStore';
@@ -57,12 +57,12 @@ export function ShareInventoryButton({ toast, iconOnly }: { toast: (m: string, t
               <span>Copy full inventory link</span>
               <span style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 400 }}>Addresses, photos, reports. Expires in 14 days.</span>
             </button>
-            <button type="button" role="menuitem" className="dc2 cz-menu-item" onClick={() => sharePublic(SITE_INVENTORY_URL, 'Public inventory')}
+            <button type="button" role="menuitem" className="dc2 cz-menu-item" onClick={() => sharePublic(marketplaceUrl(), 'Marketplace')}
               style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '2px', height: 'auto', padding: '8px 10px' }}>
-              <span>Copy public inventory link</span>
+              <span>Copy marketplace link</span>
               <span style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 400 }}>City and numbers only. Join to unlock.</span>
             </button>
-            <button type="button" role="menuitem" className="dc2 cz-menu-item" onClick={() => { setOpen(false); window.open(SITE_MARKETPLACE_URL, '_blank', 'noopener'); }}>
+            <button type="button" role="menuitem" className="dc2 cz-menu-item" onClick={() => { setOpen(false); window.open(marketplaceUrl(), '_blank', 'noopener'); }}>
               Open the marketplace
             </button>
           </div>

@@ -49,7 +49,7 @@ export default function SmsBannerPlayground() {
     return [{ id, who, preview, arrivedAt: Date.now(), open: () => { setOpened(who); setBanners((l) => l.filter((b) => b.id !== id)); } }, ...list];
   });
   const V = {
-    smsBanners: banners, dealCards: [], isMobile: phone, sectionGapMore: 0, dismissSectionGaps: () => setReminder(false),
+    talkrPhone: { data: { me: null } }, smsBanners: banners, dealCards: [], isMobile: phone, sectionGapMore: 0, dismissSectionGaps: () => setReminder(false),
     // The id ends in the reminder's day (once a day per browser); a fresh stamp stands in so it shows on every visit and every press here.
     sectionGapPops: reminder ? [{ id: `g1:${loadedAt}`, cat: 'Acquisitions', text: '8855 Barrow Path has no asking price on its deal sheet.', open: () => setReminder(false), dismiss: () => setReminder(false) }] : [],
   } as unknown as ClozrView;

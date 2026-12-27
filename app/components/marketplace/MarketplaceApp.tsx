@@ -10,7 +10,7 @@ import { BuyerGate, type GateMode } from './BuyerGate';
 import { DealMap } from './DealMap';
 import { DealPage } from './DealPage';
 import { MARKET_CSS } from './styles';
-import { api, dealLink, saveAccess, streetPhoto, takeLinkAccess, toggleSaved, useAccess, useDealParam, useSaved } from './store';
+import { api, dealLink, saveAccess, streetPhoto, takeLinkAccess, toggleSaved, useAccess, useDealParam, useSaved, useShareParam } from './store';
 
 type SortKey = 'latest' | 'price-asc' | 'price-desc' | 'margin';
 type Filters = { min: string; max: string; types: string[]; beds: number; status: 'all' | 'Available' | 'Sale Pending'; savedOnly: boolean };
@@ -20,6 +20,7 @@ export function MarketplaceApp() {
   const access = useAccess();
   const saved = useSaved();
   const [dealId, openDeal] = useDealParam();
+  const shareKey = useShareParam();
   const [feed, setFeed] = useState<{ key: string; rows: Listing[]; member: boolean } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [q, setQ] = useState('');
@@ -36,20 +37,20 @@ export function MarketplaceApp() {
   const placed = useRef(geo);
   useEffect(() => { placed.current = geo; }, [geo]);
 
-  const feedKey = access?.token ?? '';
+  const feedKey = `${access?.token ?? ''}|${shareKey ?? ''}`;
   useEffect(() => {
     let cancel = false;
-    fetch(api.feed(feedKey || null))
-      .then((r) => r.json() as Promise<{ deals?: Record<string, unknown>[]; member?: boolean }>)
+    fetch(api.feed(access?.token ?? null, shareKey))
+      .then((r) => r.json() as Promise<{ deals?: Record<string, unknown>[]; member?: boolean; shared?: boolean }>)
       .then((body) => {
         if (cancel) return;
         const member = !!body.member;
-        setFeed({ key: feedKey, rows: (body.deals ?? []).map((d) => fromFeed(member || d.locked ? d : lockCard(d))), member });
+        setFeed({ key: feedKey, rows: (body.deals ?? []).map((d) => fromFeed(member || body.shared || d.locked ? d : lockCard(d))), member });
         setFailed(null);
       })
       .catch(() => { if (!cancel) setFailed(feedKey); });
     return () => { cancel = true; };
-  }, [feedKey]);
+  }, [feedKey, access?.token, shareKey]);
   const rows = useMemo(() => feed?.rows ?? [], [feed]);
   const state: 'loading' | 'ready' | 'error' = failed === feedKey ? 'error' : feed ? 'ready' : 'loading';
 

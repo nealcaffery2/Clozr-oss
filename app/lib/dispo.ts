@@ -173,10 +173,6 @@ async function requestBuyerLinks(
   return { ok: true, data: { ...res, url: res.url ? toAppListingUrl(res.url) : res.url, links } };
 }
 
-/** The public Acme Homes marketplace and the shareable full-inventory page. */
-export const SITE_MARKETPLACE_URL = 'https://www.yourcompany.com/marketplace';
-export const SITE_INVENTORY_URL = 'https://www.yourcompany.com/inventory';
-
 /**
  * A full-inventory link for pasting anywhere: whoever opens it sees every
  * active deal with street address, photos and COMPR report until it expires.
@@ -194,5 +190,5 @@ export async function mintInventoryShare(days = 14): Promise<Res<{ url: string; 
     return { ok: false, message };
   }
   const res = data as { token: string; expires_at: string };
-  return { ok: true, data: { url: `${SITE_INVENTORY_URL}?k=${encodeURIComponent(res.token)}`, expiresAt: res.expires_at } };
+  return { ok: true, data: { url: `${marketplaceUrl()}?k=${encodeURIComponent(res.token)}`, expiresAt: res.expires_at } };
 }

@@ -9,7 +9,10 @@ import { readSigninHash } from '@/supabase/functions/_shared/market-signin';
 const BASE = SUPABASE_URL.replace(/\/+$/, '') + '/functions/v1/listing';
 
 export const api = {
-  feed: (access: string | null) => `${BASE}/market.json${access ? `?access=${encodeURIComponent(access)}` : ''}`,
+  feed: (access: string | null, share: string | null = null) => {
+    const q = new URLSearchParams({ ...(access ? { access } : {}), ...(share ? { share } : {}) }).toString();
+    return `${BASE}/market.json${q ? `?${q}` : ''}`;
+  },
   async post<T = Record<string, unknown>>(path: 'join' | 'access' | 'inquiry' | 'offer', body: Record<string, unknown>) {
     try {
       const r = await fetch(`${BASE}/${path}`, {
@@ -100,6 +103,10 @@ export function useDealParam(): [string | null, (id: string | null) => void] {
   };
   return [id, go];
 }
+
+/** ?k= is a rep's inventory link: full cards until it expires, without signing anyone in. */
+export const useShareParam = () =>
+  useSyncExternalStore(subscribeUrl, () => new URLSearchParams(window.location.search).get('k'), () => null);
 
 export const dealLink = (id: string) => `${window.location.origin}/marketplace?deal=${encodeURIComponent(id)}`;
 

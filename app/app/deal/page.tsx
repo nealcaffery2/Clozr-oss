@@ -1,5 +1,5 @@
-// Buyer links prefer the Acme Homes marketplace for published inventory.
-// Private and older listing pages still render from the listing function.
+// The buyer-facing page of one deal, rendered from the listing function on
+// the app's own domain. The buyer's token stays on the offer form.
 'use client';
 
 import React, { useEffect, useSyncExternalStore } from 'react';
@@ -22,19 +22,7 @@ export default function DealPage() {
     let gone = false;
     void (async () => {
       try {
-        const preferred = new URL(src, window.location.origin);
-        preferred.searchParams.set('marketplace', '1');
-        const r = await fetch(preferred, { headers: { accept: 'text/html, application/json' } });
-        if (r.headers.get('content-type')?.includes('application/json')) {
-          const { marketplace } = await r.json() as { marketplace?: unknown };
-          if (typeof marketplace !== 'string') throw new Error('Missing marketplace destination');
-          const dest = new URL(marketplace);
-          if (dest.origin !== 'https://www.yourcompany.com' || dest.pathname !== '/marketplace/deal') {
-            throw new Error('Invalid marketplace destination');
-          }
-          if (!gone) window.location.replace(dest.href);
-          return;
-        }
+        const r = await fetch(src, { headers: { accept: 'text/html' } });
         const html = await r.text();
         if (gone) return;
         if (!/<html|<!doctype/i.test(html)) throw new Error('not a page');

@@ -15,7 +15,7 @@ import {
 } from '@/lib/plans';
 import { askPlanAi } from '@/lib/plans-ai';
 import { buildPlanProgress, fetchPlanProgress, type PlanProgress, type ResultsKind } from '@/lib/plan-progress';
-import { loadSmartLists } from '@/lib/smart-lists';
+import { loadSmartLists, smartListVisible } from '@/lib/smart-lists';
 import { serverFilters } from '@/lib/people-page';
 import { SELLER_STAGE_LABELS } from '@/lib/stages';
 import type { Audience } from '@/lib/sms-campaigns';
@@ -169,6 +169,7 @@ export function usePlans(opts: { onSaved?: () => void; notify?: (msg: string) =>
       if (!alive || !lists) return;
       const picks: AudiencePick[] = [];
       for (const l of lists) {
+        if (userId && !smartListVisible(l, userId)) continue;
         const spec = serverFilters({ list: l.name, saved: true, pf: l.filters, q: '', me: userId, teamIds, hiddenIds: [], stageOrder: SELLER_STAGE_LABELS });
         if (spec) picks.push({ id: l.id, name: l.name, audience: { kind: 'filter', spec, label: l.name, count: 0 } });
       }
