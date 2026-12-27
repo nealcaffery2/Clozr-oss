@@ -403,14 +403,14 @@ export function shouldRefreshCoaching(existing: unknown, incoming: CoachingSourc
   return incoming === 'recording' && existing.source === 'live';
 }
 
-/** The scripted demo call (Taylor and Kara), so the wrap-up shows the card with no model. */
+/** The scripted demo call (Dana and Kara), so the wrap-up shows the card with no model. */
 export function demoCoachingReview(): CallCoachingReview {
   const built = buildReview({
     scores: {
       opening: 8, empathy: 8, emotion: 7, non_neediness: 7, stories: 5,
       assertive: 6, self_sell: 7, isolate: 6, close: 6, next_steps: 7,
     },
-    verdict: 'Calm and clear. Kara said certainty twice and Taylor stayed on the date. The 235 offer is still sitting there. Next step is a revised number before 2, with the Sept 30 close in the first line.',
+    verdict: 'Calm and clear. Kara said certainty twice and Dana stayed on the date. The 235 offer is still sitting there. Next step is a revised number before 2, with the Sept 30 close in the first line.',
     keep: ['Opened with why she was calling.', 'Let Kara say certainty before pitching the date.'],
     fix: [
       'Ask who else decides before you leave the brother.',
@@ -419,7 +419,7 @@ export function demoCoachingReview(): CallCoachingReview {
     ],
     worst_line: 'If we could guarantee your close date and cover moving costs, how would that compare to a higher number with uncertainty?',
     better_line: 'You said you have to be out by Sept 30. If we lock that date and cover the move, is the other 235 still better?',
-  }, { repName: 'Taylor', prospectName: 'Kara', talk: { prospect: 58, rep: 42 } });
+  }, { repName: 'Dana', prospectName: 'Kara', talk: { prospect: 58, rep: 42 } });
   if (!built.ok) throw new Error(built.error);
   return { ...built.review, model: null, source: 'ondemand', scored_at: '2026-09-25T00:00:00.000Z' };
 }

@@ -15,6 +15,8 @@ const nextConfig: NextConfig = {
     return [
       { source: '/app/:path+', destination: '/app' },
       { source: '/demo/:path+', destination: '/demo' },
+      { source: '/lane/app/:path+', destination: '/lane/app' },
+      { source: '/lane/demo/:path+', destination: '/lane/demo' },
     ];
   },
 };

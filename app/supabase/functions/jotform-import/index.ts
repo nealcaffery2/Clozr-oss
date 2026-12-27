@@ -30,7 +30,7 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { type SupabaseClient, createClient } from 'jsr:@supabase/supabase-js@2';
 import { corsFor, jsonWith, rateLimit, serverError, tooMany, isServiceCaller } from '../_shared/security.ts';
-import { flatToEnvelope, jotAnswersFromApi, jotformToFlat } from '../_shared/flat.ts';
+import { flatToEnvelope, jotAnswersFromApi, jotformToFlat, withKeyDefaults } from '../_shared/flat.ts';
 import { hasRoundRobin, roundRobinLead } from '../_shared/round-robin.ts';
 import { jotIso, needsApply } from '../_shared/jotform-sync.ts';
 
@@ -82,7 +82,7 @@ async function syncKey(admin: SupabaseClient, k: SyncKey, apiKey: string) {
   for (const x of subs) {
     if (!needsApply(x, known.get(x.id))) continue;
     const createdAt = jotIso(x.created_at);
-    const flat = jotformToFlat(jotAnswersFromApi(x.answers), { submissionId: x.id, formTitle: form.content?.title, creates, createdAt });
+    const flat = withKeyDefaults(jotformToFlat(jotAnswersFromApi(x.answers), { submissionId: x.id, formTitle: form.content?.title, creates, createdAt }), k.settings);
     const envelope = flatToEnvelope('jotform', flat, x.id);
     if ('error' in envelope) { failed++; continue; }
     const { data, error } = await admin.rpc('ingest_apply_flat', { p_workspace_id: k.workspace_id, p_envelope: envelope });
@@ -186,13 +186,13 @@ Deno.serve(async (req) => {
       let created = 0, deduped = 0, updated = 0, skipped = 0;
       for (const s of subs) {
         if (s.status !== 'ACTIVE') { skipped++; continue; }
-        const flat = jotformToFlat(jotAnswersFromApi(s.answers), {
+        const flat = withKeyDefaults(jotformToFlat(jotAnswersFromApi(s.answers), {
           submissionId: s.id,
           formTitle: form.content?.title,
           creates,
           // Jotform returns account-local "YYYY-MM-DD HH:MM:SS"; close enough for a historical timestamp.
           createdAt: s.created_at ? s.created_at.replace(' ', 'T') + 'Z' : undefined,
-        });
+        }), chosen.settings);
         const envelope = flatToEnvelope('jotform', flat, s.id);
         if ('error' in envelope) { skipped++; continue; }
         const { data, error } = await admin.rpc('ingest_apply_flat', { p_workspace_id: ws, p_envelope: envelope });

@@ -54,7 +54,7 @@ export function commLineName(c: CommLike, lines: Map<string, LineRow>): string |
 
 /**
  * The teammate a line's name points at: its first word is exactly one
- * teammate's first name ("Diego Main" → Diego). Null when none or several
+ * teammate's first name ("Marco Main" → Marco). Null when none or several
  * match, so a guess is only ever offered, never made for two people.
  */
 export function suggestLineOwner<T extends { user_id: string; full_name: string | null }>(label: string, team: T[]): T | null {

@@ -188,7 +188,7 @@ const TEMPLATES: CampaignData['templates'] = [
   { id: 21, name: 'Dispo blast · Acme Homes deal', channel: 'email', category: 'dispo-blast', subject: SAMPLE_EMAIL_SUBJECT, body_text: SAMPLE_EMAIL_TEXT, body_html: SAMPLE_EMAIL_HTML },
   {
     id: 22, name: 'New deal email (plain)', channel: 'email', category: 'dispo', subject: 'New deal: {{address}} · {{price}}', body_html: null,
-    body_text: 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} under contract at {{price}} ({{beds}} bd / {{baths}} ba). {{purchase_note}}\n\nPhotos and numbers: {{listing_url}}\n\nReply if you want a walkthrough.',
+    body_text: 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} ({{beds}} bd / {{baths}} ba), asking {{price}}. {{purchase_note}}\n\nPhotos and numbers: {{listing_url}}\n\nReply if you want a walkthrough.',
   },
   { id: 31, name: 'Follow-up · still available', channel: 'sms', category: 'dispo-followup', subject: null, body_html: null, body_text: 'Hi {{first_name}}, {{address}} is still open at {{price}}. Want to walk it this week?' },
   { id: 32, name: 'Follow-up · offers due', channel: 'sms', category: 'dispo-followup', subject: null, body_html: null, body_text: '{{first_name}} - taking offers on {{address}} through Friday. Want the numbers?' },
@@ -248,7 +248,7 @@ export function demoMarketing(listingBase: (slug: string) => string, now = new D
   const buyers = gens.map((g) => g.b);
   const matches = gens.flatMap((g) => [...(g.match ? [g.match] : []), ...g.history]);
   // Deals closed with us make a Closer (L5); everything else a buyer bought is
-  // what a Genius run for this deal saw, measured against it.
+  // what a buyer search for this deal saw, measured against it.
   const CLOSERS = new Set(['Marisol Vega', 'Devon Price', 'Chris Anderson', 'Dana Ortiz']);
   const closed = gens.filter((g) => CLOSERS.has(g.b.name)).flatMap((g) => g.closed);
   const candidates = gens.filter((g) => !CLOSERS.has(g.b.name) && g.closed.length).map((g) => ({
@@ -265,7 +265,7 @@ export function demoMarketing(listingBase: (slug: string) => string, now = new D
   ];
   const data: CampaignData = {
     deal: {
-      id: DEMO_DEAL_ID, sellerId: null, price: 236000, updatedAt: iso(now.getTime() - 3 * DAY),
+      id: DEMO_DEAL_ID, sellerId: null, price: 236000, contract: 216000, marketedPrice: 236000, updatedAt: iso(now.getTime() - 3 * DAY),
       address: '2207 Willow Street', city: 'Dallas', state: 'TX', zip: '75211', lat: DEAL.lat, lng: DEAL.lng, sqft: 1850, beds: 3, baths: 2, propertyType: 'single_family',
     },
     buyers: [...buyers, ...PROSPECTS], matches, offers, closed, runs: [{ deal_id: DEMO_DEAL_ID, candidates }], inbound: [], photos: PHOTOS, templates: TEMPLATES,

@@ -5,7 +5,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bot, Check, ChevronDown, Minus, RefreshCw } from 'lucide-react';
+import { Bot, Check, ChevronDown, Minus, RefreshCw } from '@/lib/icons';
 import { READ_ONLY_TITLE } from '@/lib/read-only-context';
 import type { Api, TestVersion } from '@/lib/voice-agent-client';
 import {

@@ -4,7 +4,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { ChevronDown, ClipboardCheck, RefreshCw } from 'lucide-react';
+import { ChevronDown, ClipboardCheck, RefreshCw } from '@/lib/icons';
 import type { Api } from '@/lib/voice-agent-client';
 import { formatDuration, scenarioFits, timeAgo, type AgentCall, type Scenario } from '@/lib/voice-agent';
 import { Badge, Banner, Dialog, Empty, GREEN, INK, LINE, MUTED, Skeleton, card, ghost, h2, sub } from './kit';

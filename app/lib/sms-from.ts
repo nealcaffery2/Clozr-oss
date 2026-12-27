@@ -16,6 +16,7 @@
 import { useSyncExternalStore } from 'react';
 import { talkr, talkrToken, type MeDto } from './talkr';
 import { isAiLine } from './caller-spin';
+import { api } from './talkr-web/api';
 
 const KEY = 'clozr.smsFrom';
 export type SmsLine = MeDto['org_numbers'][number];
@@ -77,4 +78,28 @@ export function useSmsLines(): Lines | null {
     () => loaded,
     () => null,
   );
+}
+
+// ---- the line a contact was last texted on ------------------------------------
+
+const threadLines = new Map<string, Promise<string | null>>();
+
+/**
+ * The org number (E.164) of the latest thread with `e164`: what Talkr sends
+ * from when no line is picked (services/messages.ts reuses the most recent
+ * thread with that number). Null when there is no thread yet. Once per number
+ * per page load; a failed read is not kept.
+ */
+export function threadLineFor(e164: string): Promise<string | null> {
+  const hit = threadLines.get(e164);
+  if (hit) return hit;
+  const tail = e164.replace(/\D/g, '').slice(-10);
+  const p = api.listConversations({ q: tail, limit: 10 }).then((r) => {
+    const mine = r.conversations
+      .filter((c) => c.their_number.replace(/\D/g, '').slice(-10) === tail)
+      .sort((a, b) => Date.parse(b.last_message_at ?? '') - Date.parse(a.last_message_at ?? ''));
+    return mine[0]?.our_number ?? null;
+  }, () => { threadLines.delete(e164); return null; });
+  threadLines.set(e164, p);
+  return p;
 }

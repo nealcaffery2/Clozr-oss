@@ -6,7 +6,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { type CrmData, type NotificationRow, type ReuseSlices, emptyLiveData, enrichWorkspace, mapNotificationRow, loadBuyerSlice, loadBuyerSlices, loadDealGallery, loadSellerSlice, loadSellerSlices, loadSharedReads, loadTaskRow, loadWorkspace, mergeBuyerSlice, mergeBuyerSlices, mergeSlice, mergeTaskRow, reuseSlicesOf, withGallery } from './crm';
+import { type CrmData, type NotificationRow, type ReuseSlices, emptyLiveData, enrichWorkspace, mapNotificationRow, loadBuyerSlice, loadBuyerSlices, loadDealGallery, loadLinkedRecord, loadSellerSlice, loadSellerSlices, loadSharedReads, loadTaskRow, loadWorkspace, mergeBuyerSlice, mergeBuyerSlices, mergeSlice, mergeTaskRow, reuseSlicesOf, withGallery } from './crm';
 import { LEAD_BATCH_MS, LEAD_HOLD_AT, RELOAD_DEBOUNCE_MS, planLeadRefresh } from './lead-refresh';
 import { playEvent } from './phone-audio';
 import { supabase } from './supabase';
@@ -14,6 +14,8 @@ import { reportClientError } from './client-errors';
 import { type WorkspaceSettings, loadSettings } from './integrations';
 import { peoplePagesStale, sellersChanged } from './people-page';
 import { ensureCatalogPlans } from './plans';
+import { parsePath } from './routes';
+import { parseSlugPath, recordLinkIndex } from './slug-links';
 import { useSession } from './session';
 
 export type CrmState = {
@@ -27,7 +29,7 @@ export type CrmState = {
    * a screen tells them apart.
    */
   ok: boolean;
-  /** True while the first screen shows the shell read (newest 1,000 sellers); the full read is still coming. */
+  /** True while the first screen shows the linked record or shell read and the full read is still coming. */
   partial: boolean;
   /**
    * Re-read the whole workspace (about 30 reads; the big tables come as one
@@ -200,17 +202,46 @@ export function useCrm(): CrmState {
     // so it never shrinks the list to the shell.
     const first = !loadedRef.current || !loadedRef.current.startsWith(`${workspaceId}:`);
     let fullLanded = false;
-    // Both reads take the same messages, activity, team and pins: asked for
-    // once, and the full read reuses the shell's answers.
+    // Both workspace reads take the same messages, activity, team and pins.
     const shared = first ? loadSharedReads(workspaceId) : undefined;
+    const pathname = window.location.pathname;
+    const slug = first && parseSlugPath(pathname);
+    const linked = slug ? loadLinkedRecord(workspaceId, pathname).catch(() => null) : Promise.resolve(null);
     if (first) {
-      void Promise.all([loadWorkspace(workspaceId, { shell: true, shared }), settingsP]).then(([{ ok, data }, settings]) => {
+      const route = parsePath(pathname);
+      const seller = route?.screen === 'person' ? /^s(\d+)$/.exec(route.id ?? '') : null;
+      // A direct People link can paint from the same indexed read a record
+      // refresh uses. An old seller needn't wait for the full workspace.
+      const firstPaint = slug ? linked.then((data) => data ? { ok: true, data } : null) : seller
+        ? loadSellerSlice(workspaceId, Number(seller[1]), route?.deal ? Number(route.deal.slice(1)) : undefined).then((slice) => {
+          if (!slice?.person || (route?.deal && !slice.deals.some((deal) => deal.id === route.deal))) return null;
+          return { ok: true, data: mergeSlice(emptyLiveData(), slice) };
+        })
+        : loadWorkspace(workspaceId, { shell: true, shared });
+      void Promise.all([firstPaint, settingsP]).then(([paint, settings]) => {
+        if (!paint) return;
+        const { ok, data } = paint;
         if (live && !fullLanded && ok) setLoaded((prev) => (prev && prev.key === key ? prev : { key, data: replay(data, startedAt), ok, settings, partial: true }));
       }).catch(() => { /* the full read below answers for it */ });
     }
-    void Promise.all([loadWorkspace(workspaceId, { shared }), settingsP]).then(([{ ok, data }, settings]) => {
+    void Promise.all([loadWorkspace(workspaceId, { shared }), settingsP]).then(async ([{ ok, data: workspace }, settings]) => {
+      const linkedRecord = slug && !recordLinkIndex(workspace).resolve(pathname) ? await linked : null;
       fullLanded = true;
       if (!live) { settle(); return; }
+      // An archived buyer or a record outside the workspace's first page can
+      // still be reachable through its readable link.
+      const appendMissing = <T extends { id: string }>(rows: T[], extra: T[]) => {
+        const have = new Set(rows.map((r) => r.id));
+        return [...rows, ...extra.filter((r) => !have.has(r.id))];
+      };
+      const data = linkedRecord ? {
+        ...workspace,
+        people: appendMissing(workspace.people, linkedRecord.people),
+        archivedPeople: appendMissing(workspace.archivedPeople ?? [], linkedRecord.archivedPeople ?? []),
+        deals: appendMissing(workspace.deals, linkedRecord.deals),
+        buyers: appendMissing(workspace.buyers, linkedRecord.buyers),
+        vendors: appendMissing(workspace.vendors, linkedRecord.vendors),
+      } : workspace;
       setLoaded({ key, data: replay(data, startedAt), ok, settings });
       if (!ok) { settle(); return; }
       // Photos every time. Offer gaps and the reporting history only while
@@ -499,7 +530,8 @@ export function useCrm(): CrmState {
       .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${userId}` }, (m) => {
         const row = m.new as NotificationRow & { workspace_id?: number };
         if (row.workspace_id !== workspaceId || row.id == null) return;
-        const n = mapNotificationRow(row);
+        // Stamped here and only here: a text that lands while the app is open raises a banner (lib/sms-banner).
+        const n = { ...mapNotificationRow(row), arrivedAt: Date.now() };
         applyRef.current((d) => ({ ...d, notifications: [n, ...d.notifications.filter((x) => x.id !== n.id)] }));
       })
       .subscribe();

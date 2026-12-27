@@ -15,6 +15,7 @@ import { TeamStoplight } from '@/app/components/reporting/TeamStoplight';
 import { holdReporting } from '@/lib/use-crm';
 import { ScreenHeader } from '@/components/ds/Screen';
 import '@/app/components/reporting/diagrams/diagrams.css';
+import { Monitor } from '@/lib/icons';
 
 export function Reporting({ V }: { V: ClozrView }) {
   React.useEffect(() => holdReporting(), []);
@@ -55,11 +56,7 @@ export function Reporting({ V }: { V: ClozrView }) {
           Export
           </button>}
           {V.canSeeLeaderboard ? <button className="dc10" onClick={V.goLeaderboard} style={{height: "28px", padding: "0 10px", borderRadius: "7px", border: "1px solid var(--c-primary)", background: "var(--c-primary)", color: "#fff", fontSize: "12px", fontWeight: "600", cursor: "pointer", display: "inline-flex", alignItems: "center", gap: "6px"}}>
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <rect x="2" y="3" width="20" height="14" rx="2" />
-              <line x1="8" y1="21" x2="16" y2="21" />
-              <line x1="12" y1="17" x2="12" y2="21" />
-            </svg>
+            <Monitor aria-hidden size={12} />
             TV leaderboard
           </button> : null}
         </>}>

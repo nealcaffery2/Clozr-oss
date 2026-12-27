@@ -17,6 +17,7 @@ import { normalizeBuyBox } from '@/lib/buyer-profile';
 import { BULK_BUYER_SOURCE } from '@/lib/prospect-lists';
 import { formatDollars, parseDollars } from '@/lib/money';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { Plus, Search as SearchIcon } from '@/lib/icons';
 
 /** Rows a page. 142,878 buyer rows used to come back as the first 1,000. */
 const PAGE = 100;
@@ -358,10 +359,7 @@ export function LiveLists({
           ) : null}
           actions={<>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, height: 32, padding: '0 10px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: 8, background: 'var(--canvas, #fafafa)', width: 220 }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--meta, #71717a)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
+            <SearchIcon aria-hidden size={14} color="var(--meta, #71717a)" />
             <input
               value={searchText}
               aria-label={`Search ${current.toLowerCase()}`}
@@ -371,7 +369,7 @@ export function LiveLists({
             />
           </div>
           <button onClick={openNew} style={{ ...btnDark, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+            <Plus aria-hidden size={13} />
             Add {current.slice(0, -1).toLowerCase()}
           </button>
           </>} />

@@ -4,7 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bath, BedDouble, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Eye, FileBarChart, FileText, Hammer,
   Heart, Home, Images, LandPlot, Lock, MapPin, MessageSquare, Ruler, Send, Share2, ShieldCheck, X,
-} from 'lucide-react';
+} from '@/lib/icons';
 import { PropertyPhoto } from '@/components/PropertyPhoto';
 import { daysSince, moneyLabel, type Listing } from '@/lib/marketplace-public';
 import { DealMap } from './DealMap';
@@ -19,10 +19,12 @@ const DISCLOSURES: [string, string][] = [
   ['For buyers-list members', 'Deal details are shared with members of the Acme Homes buyers list. Share the link with a partner rather than reposting the details.'],
 ];
 
-export function DealPage({ listing, nearby, access, saved, onBack, onGate, onSave, onShare, onToast, onSelect }: {
+export function DealPage({ listing, nearby, access, shared, saved, onBack, onGate, onSave, onShare, onToast, onSelect }: {
   listing: Listing;
   nearby: Listing[];
   access: Access | null;
+  /** Opened from a rep's inventory link: the full card, but nobody is signed in to offer or ask. */
+  shared: boolean;
   saved: boolean;
   onBack: () => void;
   onGate: (reason: string, then?: () => void) => void;
@@ -34,7 +36,7 @@ export function DealPage({ listing, nearby, access, saved, onBack, onGate, onSav
   const [sheet, setSheet] = useState<'offer' | 'inquiry' | null>(null);
   const [viewer, setViewer] = useState<number | null>(null);
   const [more, setMore] = useState(false);
-  const locked = listing.locked || !access;
+  const locked = listing.locked || !(access || shared);
   const photos = listing.photos;
   const margin = listing.arv != null && listing.price != null ? listing.arv - listing.price : null;
   const net = margin != null && listing.repairs != null ? margin - listing.repairs : null;
@@ -54,6 +56,7 @@ export function DealPage({ listing, nearby, access, saved, onBack, onGate, onSav
   }, [access, listing.id, listing.locked]);
 
   const need = (reason: string, then: () => void) => (locked ? onGate(reason, then) : then());
+  const needBuyer = (reason: string, then: () => void) => (access ? need(reason, then) : onGate(reason, then));
   const description = listing.description || summary(listing);
   const details = ([
     [<Home key="t" size={16} aria-hidden />, 'Type', listing.propertyType],
@@ -171,10 +174,10 @@ export function DealPage({ listing, nearby, access, saved, onBack, onGate, onSav
               {listing.repairs ? <div className="mk-price-row"><span>Est. repairs</span><strong>{moneyLabel(listing.repairs)}</strong></div> : null}
               {margin != null && margin > 0 ? <div className="mk-price-row is-sub"><span>Gross margin</span><strong>{moneyLabel(margin)}</strong></div> : null}
               {net != null && net > 0 ? <div className="mk-price-row is-sub"><span>After repairs</span><strong>{moneyLabel(net)}</strong></div> : null}
-              <button type="button" className="mk-primary mk-wide" disabled={!listing.allowOffers || listing.status === 'Sale Pending'} onClick={() => need('Join to make an offer on this house.', () => setSheet('offer'))}>
+              <button type="button" className="mk-primary mk-wide" disabled={!listing.allowOffers || listing.status === 'Sale Pending'} onClick={() => needBuyer('Join to make an offer on this house.', () => setSheet('offer'))}>
                 {listing.status === 'Sale Pending' ? 'Sale pending' : 'Make offer'}
               </button>
-              <button type="button" className="mk-ghost mk-wide" onClick={() => need('Join to message dispositions about this house.', () => setSheet('inquiry'))}><MessageSquare size={16} aria-hidden />Send inquiry</button>
+              <button type="button" className="mk-ghost mk-wide" onClick={() => needBuyer('Join to message dispositions about this house.', () => setSheet('inquiry'))}><MessageSquare size={16} aria-hidden />Send inquiry</button>
               <div className="mk-side-row">
                 <button type="button" className="mk-text-btn" aria-pressed={saved} onClick={onSave}><Heart size={16} aria-hidden fill={saved ? 'currentColor' : 'none'} />{saved ? 'Saved' : 'Save'}</button>
                 <button type="button" className="mk-text-btn" onClick={onShare}><Share2 size={16} aria-hidden />Share</button>
@@ -187,7 +190,7 @@ export function DealPage({ listing, nearby, access, saved, onBack, onGate, onSav
                 <strong>Acme Homes Dispositions</strong>
                 <span>Off-market homes, sold as-is</span>
               </div>
-              <button type="button" className="mk-ghost mk-wide" onClick={() => need('Join to message dispositions.', () => setSheet('inquiry'))}><Send size={15} aria-hidden />Message us</button>
+              <button type="button" className="mk-ghost mk-wide" onClick={() => needBuyer('Join to message dispositions.', () => setSheet('inquiry'))}><Send size={15} aria-hidden />Message us</button>
             </section>
           </aside>
         </div>

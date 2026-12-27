@@ -3,7 +3,7 @@
 'use client';
 
 import React from 'react';
-import { Wrench } from 'lucide-react';
+import { Wrench } from '@/lib/icons';
 import type { TestLine } from '@/lib/voice-agent';
 import { Empty, GREEN, INK, MUTED, Spinner } from './kit';
 import { toolText, type Phase, type ToolNote } from './useCallSession';

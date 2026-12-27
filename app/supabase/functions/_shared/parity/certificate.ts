@@ -84,7 +84,8 @@ export async function appendAuditTrail(
   header();
 
   const who = new Map(p.signers.map((s: Any) => [s.id, `${s.name || s.email || s.role}${s.label ? ' (' + s.label + ')' : ''}`]));
-  for (const e of p.events) {
+  // Live watch stores every page turn and field focus (esign heartbeat); they stay in the table, not on the certificate.
+  for (const e of p.events.filter((x) => x.event !== 'page' && x.event !== 'field')) {
     const title = LABELS[e.event] ?? e.event.replace(/_/g, ' ');
     const actor = e.signer_id ? who.get(e.signer_id) : (e.actor_type === 'user' ? (e.actor_id ?? 'Clozr user') : (e.actor_type === 'system' ? 'Clozr' : (e.actor_id ?? '')));
     const detailBits: string[] = [];

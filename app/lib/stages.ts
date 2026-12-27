@@ -20,15 +20,15 @@ export const PIPELINE_STAGES: DealStage[] = ['Under Contract Seller', 'Ready To 
  * Where a buyer is with us, kept on buyers.status. Older rows say 'active' in
  * lower case; buyerStageOf reads those as Active.
  */
-export const BUYER_STAGES = ['Prospect', 'Contacted', 'Active', 'Qualified', 'Closed With Us', 'Inactive'] as const;
+export const BUYER_STAGES = ['Prospect', 'Contacted', 'Active', 'Qualified', 'Closed With Us', 'Inactive', 'Flying Dutchman'] as const;
 export type BuyerStage = (typeof BUYER_STAGES)[number];
 /**
  * The Compr workspace (settings.buyer_profile = 'compr') sells Compr, so its
- * contacts sit on six stages on the same buyers.status column (owner call
- * 2026-10-27, migration 417): replies, sends and the Compr sync move them,
+ * contacts sit on six stages on the same buyers.status column
+ * (migration 417): replies, sends and the Compr sync move them,
  * and Not interested takes them off every plan.
  */
-export const COMPR_STAGES = ['Not contacted', 'Contacted', 'Interested', 'Not interested', 'Free trial', 'Paid'] as const;
+export const COMPR_STAGES = ['Not contacted', 'Contacted', 'Interested', 'Not interested', 'Free trial', 'Paid', 'Flying Dutchman'] as const;
 /** The stage list a workspace's Buyers screen and record use. */
 export const buyerStagesFor = (profile: string | null | undefined): readonly string[] => (profile === 'compr' ? COMPR_STAGES : BUYER_STAGES);
 export const buyerStageOf = (status: string | null | undefined): string => {
@@ -87,6 +87,8 @@ export const SELLER_STAGES: SellerStage[] = [
   { label: 'Refund - Listed', grp: 'refund' },
   { label: 'Refund - Not Selling', grp: 'refund' },
   { label: 'Refund - Wrong Info / Other', grp: 'refund' },
+  // Migration 476: every number and email on file went bad; find their corrected info.
+  { label: 'Flying Dutchman', grp: 'other' },
   { label: 'Wholesaler', grp: 'other' },
   { label: 'Buyer', grp: 'other' },
   { label: 'Buyer Prospect', grp: 'other' },
@@ -123,7 +125,39 @@ export const PODIO_TOTAL_SUBMISSIONS = [
 /** Stage labels that are real seller_stages rows (everything in Total except US). */
 export const PODIO_SUBMISSION_STAGES = PODIO_TOTAL_SUBMISSIONS.filter((s) => s !== 'US');
 
+/**
+ * The stage a house added by hand (Quick Add › Property, a vendor's
+ * submission) goes in at: New Submission unless a submission stage was picked.
+ * Anything else falls back, so the house always lands on a Submissions list.
+ */
+export function submissionStageOf(picked: string | null | undefined): string {
+  const s = (picked ?? '').trim();
+  return (PODIO_SUBMISSION_STAGES as readonly string[]).includes(s) ? s : 'New Submission';
+}
+
+/**
+ * How a new submission deal is written: inserted at New Submission, then moved
+ * when another stage was picked. The database acts on a stage only when it
+ * changes (Offer Accepted opens dispo, Under Contract - Seller the pipeline),
+ * so a house added straight at one of those gets the same follow-through.
+ */
+export function submissionInsert(picked: string | null | undefined): { insert: 'New Submission'; move: string | null } {
+  const stage = submissionStageOf(picked);
+  return { insert: 'New Submission', move: stage === 'New Submission' ? null : stage };
+}
+
 export const SELLER_STAGE_LABELS = SELLER_STAGES.map((s) => s.label);
+
+/**
+ * Flying Dutchman (migration 476): the seller stage and buyer status for
+ * someone whose every number and email went bad (marked wrong, a dead line,
+ * a bounce). They wait here off every plan until a skip trace or a rep adds a
+ * good number or email, which puts them back where they were.
+ */
+export const FLYING_DUTCHMAN = 'Flying Dutchman';
+/** Its own colour, apart from the stage groups' (indigo; 8.6:1 on white, 7.2:1 on its tint). */
+export const FLYING_DUTCHMAN_COLOR = '#4338ca';
+export const FLYING_DUTCHMAN_TINT = '#e0e7ff';
 
 export const SELLER_GROUPS: { grp: SellerStageGroup; label: string }[] = [
   { grp: 'lead', label: 'New leads' }, { grp: 'working', label: 'Working' }, { grp: 'offer', label: 'Offers' },
@@ -145,7 +179,7 @@ export const sellerStageGroup = (label: string): SellerStageGroup => SELLER_STAG
 export const isDeadStage = (label: string) => ['dead', 'refund'].includes(sellerStageGroup(label));
 /** Stages that open or move a deal in the database: a bulk move there asks twice. */
 export const opensDeal = (label: string) => !!SELLER_STAGES.find((s) => s.label === label)?.dealStage || sellerStageGroup(label) === 'contract';
-export const sellerStageColor = (label: string) => GROUP_COLOR[sellerStageGroup(label)];
+export const sellerStageColor = (label: string) => (label === FLYING_DUTCHMAN ? FLYING_DUTCHMAN_COLOR : GROUP_COLOR[sellerStageGroup(label)]);
 export const dealStageColor = (label: string) => DEAL_COLOR[label] ?? '#71717a';
 export const isDealStage = (s: string): s is DealStage => (DEAL_STAGES as readonly string[]).includes(s);
 export const isActiveInventory = (s: string) => (ACTIVE_DEAL_STAGES as string[]).includes(s);

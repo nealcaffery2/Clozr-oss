@@ -27,7 +27,7 @@
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { corsFor, fence, jsonWith, rateLimit, serverError, tooMany, UNTRUSTED_RULE } from '../_shared/security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, toolRule } from '../_shared/models.ts';
 import { recordUsage } from '../_shared/ai-usage.ts';
@@ -66,10 +66,13 @@ const NO_KEY = 'ELEVENLABS_API_KEY is not set on the Supabase project.';
 const MAX_AGENTS = 10;
 const CONFIRM_MSG = 'Deleting an agent removes it from ElevenLabs and deletes its versions. Send confirm: true to go ahead.';
 
-const READ = ['numbers', 'get', 'list_agents', 'templates', 'preview_prompt', 'versions', 'diff', 'calls', 'stats', 'scenarios'];
-/** Any member may test the agent and grade a test (owner call 2026-10-26: reps run their own test calls). Neither writes the agent. */
+const READ = ['numbers', 'get', 'list_agents', 'templates', 'preview_prompt', 'versions', 'diff', 'calls', 'stats', 'scenarios', 'flow_get', 'flow_template'];
+/** Any member may test the agent and grade a test (reps run their own test calls). Neither writes the agent. */
 const MEMBER = [...READ, 'test_session', 'score_call'];
-const WRITE = ['save_draft', 'save_settings', 'create_agent', 'duplicate_agent', 'delete_agent', 'set_enabled', 'publish', 'connect', 'rollback', 'voices', 'preview', 'test_session', 'score_call', 'set_number', 'add_number', 'wire_numbers'];
+const WRITE = ['save_draft', 'save_settings', 'create_agent', 'duplicate_agent', 'delete_agent', 'set_enabled', 'publish', 'connect', 'rollback', 'voices', 'preview', 'test_session', 'score_call', 'set_number', 'add_number', 'wire_numbers', 'flow_save', 'flow_publish', 'flow_draft'];
+
+import { DRAFT_SYSTEM, DRAFT_TOOL, EMPTY_WORKFLOW, compileFlow, draftToFlow, normalizeFlow, type CompileCtx, type Flow } from '../_shared/voice-agent-flow.ts';
+import { FLOW_TEMPLATES } from '../_shared/voice-agent-flow-template.ts';
 
 type SettingsRow = {
   workspace_id: number; agent_key: string; role: string; name: string; status: 'draft' | 'live'; enabled: boolean; settings: unknown;
@@ -95,6 +98,7 @@ function summary(r: SettingsRow) {
     connected: !!r.agent_id && !!r.connected_at, connected_at: r.connected_at, live_version: r.live_version, latest_version: r.latest_version,
     has_unpublished_changes: !r.live_settings || JSON.stringify(settingsFromRow(r.live_settings)) !== JSON.stringify(draft), updated_at: r.updated_at,
     avatar_url: r.avatar_url ?? null, audience: r.audience ?? audienceForRole(r.role),
+    voice_id: draft.voice.voice_id, inbound: draft.channels.inbound, outbound: draft.channels.outbound,
   };
 }
 
@@ -189,6 +193,35 @@ Deno.serve(async (req) => {
     if (error && /tool_ids/.test(error.message)) ({ data, error } = await admin.from('voice_agent_secrets').select(cols).eq('workspace_id', ws).maybeSingle());
     if (error) throw error;
     return (data as SecretsRow | null) ?? null;
+  };
+  /** The agent's flow from its three tables (migration 486), in the shape normalizeFlow returns. Null when it has none, or before the migration. */
+  const readFlow = async (k: string, vars: readonly string[] = []): Promise<Flow | null> => {
+    const at = { workspace_id: ws, agent_key: k };
+    const [f, n, r] = await Promise.all([
+      admin.from('voice_agent_flows').select('name, enabled').match(at).maybeSingle(),
+      admin.from('voice_agent_flow_nodes').select('node_key, type, title, instruction, body, settings').match(at).order('position').limit(200),
+      admin.from('voice_agent_flow_routes').select('from_node, to_node, condition').match(at).order('from_node').order('position').limit(1000),
+    ]);
+    const err = f.error ?? n.error ?? r.error;
+    if (err) { if (/voice_agent_flow|does not exist|schema cache/i.test(err.message)) return null; throw err; }
+    if (!f.data) return null;
+    // Through normalizeFlow again, so a row written before a rule changed still reads as a valid flow.
+    return normalizeFlow({
+      name: (f.data as Any).name, enabled: (f.data as Any).enabled,
+      nodes: ((n.data ?? []) as Any[]).map((x) => ({ key: x.node_key, type: x.type, title: x.title, instruction: x.instruction, body: x.body, settings: x.settings })),
+      routes: ((r.data ?? []) as Any[]).map((x) => ({ from: x.from_node, to: x.to_node, condition: x.condition })),
+    }, vars).flow;
+  };
+  /** What a flow's function and agent-transfer nodes can point at: the tools that are on for these settings, and the workspace's other published agents. */
+  const flowCtx = async (k: string, settings: AgentSettings): Promise<CompileCtx> => {
+    const sec = await readSecrets();
+    const toolIds: Record<string, string> = {};
+    if (sec?.tool_id && toolOn(settings, 'lead_context')) toolIds.lead_context = sec.tool_id;
+    for (const t of builtWriteTools()) { const id = sec?.tool_ids?.[t]; if (id && toolOn(settings, t)) toolIds[t] = id; }
+    const { data } = await admin.from('voice_agent_settings').select('agent_key, agent_id').eq('workspace_id', ws).not('agent_id', 'is', null).limit(50);
+    const agentIds: Record<string, string> = {};
+    for (const a of (data ?? []) as Any[]) if (a.agent_key !== k) agentIds[String(a.agent_key)] = String(a.agent_id);
+    return { toolIds, agentIds };
   };
   /** The default agent is created on first use so a single-agent workspace works with no create_agent call. */
   const ensureAgent = async (k: string): Promise<SettingsRow | null> => {
@@ -388,14 +421,26 @@ Deno.serve(async (req) => {
     const ids = ((members ?? []) as { user_id: string }[]).map((m) => m.user_id).slice(0, 60);
     const { data: people } = ids.length ? await admin.from('profiles').select('full_name').in('id', ids) : { data: [] };
     const teamNames = ((people ?? []) as { full_name?: string | null }[]).map((p) => String(p.full_name ?? '').trim().split(/\s+/)[0]).filter(Boolean);
-    const r = await runConnect(cfg, state, settings, TEMPLATES, urls, teamNames);
+    // The flow rides on a publish only once it is switched on. Switched off after it has been live, an empty
+    // graph is sent so the agent goes back to its prompt alone. A draft that was never live sends nothing.
+    const flow = await readFlow(row.agent_key, settings.variables.map((v) => v.name));
+    const compiled = flow?.enabled ? compileFlow(flow, await flowCtx(row.agent_key, settings)) : null;
+    if (compiled?.errors.length) return json({ error: `The flow cannot be published: ${compiled.errors[0]}`, errors: compiled.errors.map((message) => ({ step: 'flow', message })) }, 422);
+    const wasLive = flow && !flow.enabled
+      ? ((await admin.from('voice_agent_flows').select('published').eq('workspace_id', ws).eq('agent_key', row.agent_key).maybeSingle()).data as Any)?.published === true
+      : false;
+    const r = await runConnect(cfg, state, settings, TEMPLATES, urls, teamNames, compiled ? compiled.workflow : wasLive ? EMPTY_WORKFLOW : undefined);
     await persist(r.state);
+    if (r.connected && flow && (flow.enabled || wasLive)) {
+      const { error: pubErr } = await admin.from('voice_agent_flows').update({ published: flow.enabled }).eq('workspace_id', ws).eq('agent_key', row.agent_key);
+      if (pubErr) console.error('voice-agent-admin flow published flag', pubErr.message);
+    }
 
     // What to do by hand: the phone number, settings ElevenLabs cannot express, and any step that failed.
     // Header secrets are never listed: a hand-made secret goes in the matching ELEVENLABS_*_SECRET project secret.
     const manual: { step: string; value_to_paste: string; where: string }[] = [];
     if (r.connected && r.state.agent_id) manual.push({ step: 'phone_number', value_to_paste: r.state.agent_id, where: 'ElevenLabs, Phone numbers: add the Telnyx SIP trunk number and assign it to this agent (docs/voice-agent.md, Telnyx SIP connection)' });
-    for (const u of r.unapplied) manual.push({ step: `setting:${u.setting}`, value_to_paste: u.value, where: u.reason });
+    for (const u of [...r.unapplied, ...(compiled?.unapplied ?? [])]) manual.push({ step: `setting:${u.setting}`, value_to_paste: u.value, where: u.reason });
     if (!r.checks.post_call_webhook) manual.push({ step: 'post_call_webhook', value_to_paste: urls.post_call, where: 'ElevenLabs, Agents, Settings: create an HMAC webhook at this URL with transcript events and retries, then set its signing secret as the ELEVENLABS_WEBHOOK_SECRET project secret' });
     for (const e of r.errors.filter((x) => x.step.startsWith('tool:'))) manual.push({ step: e.step.replace(':', '_'), value_to_paste: urls.tool.replace(/lead-context$/, e.step.slice(5).replace(/_/g, '-')), where: `ElevenLabs refused the ${e.step.slice(5)} tool (${e.message}). Publish again, or add it by hand as a webhook tool with header X-Voice-Agent-Secret` });
     if (!r.checks.tool && settings.tools.lead_context.enabled) manual.push({ step: 'lead_context_tool', value_to_paste: urls.tool, where: 'ElevenLabs, Tools: webhook tool lead_context, POST, header X-Voice-Agent-Secret set to a secret you also set as ELEVENLABS_TOOL_SECRET' });
@@ -412,7 +457,10 @@ Deno.serve(async (req) => {
     const now = new Date().toISOString();
     let version = row.latest_version + 1;
     for (let attempt = 0; attempt < 3; attempt++) {
-      const { error } = await admin.from('voice_agent_versions').insert({ workspace_id: ws, agent_key: row.agent_key, version, settings, prompt, note: note.slice(0, 200), created_by: userId });
+      const snap: Record<string, unknown> = { workspace_id: ws, agent_key: row.agent_key, version, settings, prompt, note: note.slice(0, 200), created_by: userId, flow: flow?.enabled ? flow : null };
+      let { error } = await admin.from('voice_agent_versions').insert(snap);
+      // Before migration 486: the version is kept without its flow.
+      if (error && /\bflow\b/.test(error.message)) { delete snap.flow; ({ error } = await admin.from('voice_agent_versions').insert(snap)); }
       if (!error) break;
       if (attempt === 2 || !/duplicate|23505/i.test(error.message + (error.code ?? ''))) throw error;
       version++;
@@ -435,6 +483,7 @@ Deno.serve(async (req) => {
     return json({
       ok: true, version, live_version: version, agent_key: row.agent_key, agent_id: r.state.agent_id, checks: r.checks, manual, errors, tts_model_used: r.tts_model_used,
       numbers: wired.numbers, overflow: { set: overflow.set, cleared: overflow.cleared },
+      flow: flow ? { enabled: flow.enabled, nodes: flow.nodes.length, warnings: compiled?.warnings ?? [] } : null,
     });
   }
 
@@ -661,6 +710,73 @@ Deno.serve(async (req) => {
         return await publishAgent(row, settingsFromRow(row.settings), cleanText(body.note, 200) || (action === 'connect' ? 'connect' : ''));
       }
 
+      // ---- Flow (nodes and routes, migration 486) -------------------------------
+      case 'flow_get': {
+        const row = await readOrVirtual();
+        if (!row) return notFound();
+        const draft = settingsFromRow(row.settings);
+        const flow = await readFlow(key, draft.variables.map((v) => v.name));
+        const check = flow ? compileFlow(flow, await flowCtx(key, draft)) : null;
+        return json({
+          ok: true, agent_key: key, flow, check: check ? { errors: check.errors, warnings: check.warnings, unapplied: check.unapplied } : null,
+          templates: Object.entries(FLOW_TEMPLATES).map(([id, t]) => ({ id, name: t.name, description: t.description })),
+        });
+      }
+
+      case 'flow_template': {
+        const t = FLOW_TEMPLATES[String(body.template_id ?? '')];
+        if (!t) return json({ error: 'unknown flow template' }, 404);
+        return json({ ok: true, flow: t.flow() });
+      }
+
+      // Save is also import: the body is the same JSON flow_get returns and Export downloads.
+      case 'flow_save': {
+        const row = await needAgent();
+        if (!row) return notFound();
+        const { flow, errors } = normalizeFlow(body.flow, settingsFromRow(row.settings).variables.map((v) => v.name));
+        if (errors.length) return json({ error: errors[0], errors }, 422);
+        const { error } = await admin.rpc('voice_agent_flow_replace', { p_ws: ws, p_agent_key: row.agent_key, p_flow: flow, p_user: userId });
+        if (error) return json({ error: /voice_agent_flow_replace/.test(error.message) ? 'Flows are not set up: apply migration 486 (voice_agent_flows).' : error.message }, 500);
+        const check = compileFlow(flow, await flowCtx(key, settingsFromRow(row.settings)));
+        return json({ ok: true, agent_key: key, flow, check: { errors: check.errors, warnings: check.warnings, unapplied: check.unapplied } });
+      }
+
+      // Describe the agent and get a first draft of a flow back. Nothing is saved: the console shows it for editing.
+      case 'flow_draft': {
+        const anthropicKey = Deno.env.get('ANTHROPIC_API_KEY');
+        if (!anthropicKey) return json({ error: 'ANTHROPIC_API_KEY is not set on the Supabase project.' }, 503);
+        const description = cleanText(body.description, 2000, true);
+        if (description.length < 20) return json({ error: 'Describe who the agent calls or answers and what a good call ends with, in a sentence or two.' }, 422);
+        const dl = await rateLimit(admin, `voice-agent-flow-draft:${ws}`, 20, 3600);
+        if (!dl.allowed) return tooMany(CORS, dl);
+        const ws_ = Deno.env.get('ANTHROPIC_WORKSPACE_ID');
+        const client = new Anthropic({ apiKey: anthropicKey, ...(ws_ ? { defaultHeaders: { 'anthropic-workspace-id': ws_ } } : {}) });
+        const res = await client.messages.create({
+          model: CLAUDE_MODEL, thinking: CLAUDE_THINKING, max_tokens: 8000,
+          system: toolRule('draft_flow') + DRAFT_SYSTEM + UNTRUSTED_RULE,
+          tools: [DRAFT_TOOL as unknown as Anthropic.Tool],
+          tool_choice: { type: 'auto' },
+          messages: [{ role: 'user', content: fence('description', description, 2000) }],
+        });
+        await recordUsage(admin, { ws, feature: 'voice_agent_flow_draft', model: res.model, usage: res.usage });
+        const use = res.content.find((b): b is Anthropic.ToolUseBlock => b.type === 'tool_use');
+        if (!use) return json({ error: 'No draft came back. Try again, or say a little more about the call.' }, 502);
+        const { flow, errors } = normalizeFlow(draftToFlow(use.input));
+        if (!flow.nodes.length) return json({ error: 'The draft could not be read. Try again.', errors }, 502);
+        // Routes to a node the draft never made are dropped by normalizeFlow; the rest is kept for the editor to fix.
+        const check = compileFlow(flow, await flowCtx(key, settingsFromRow((await readOrVirtual())?.settings ?? {})));
+        return json({ ok: true, flow, check: { errors: check.errors, warnings: [...errors, ...check.warnings], unapplied: check.unapplied } });
+      }
+
+      // Compile the saved flow and publish a new version of the agent. The settings sent are the ones
+      // already live (the draft on a never-published agent), so publishing a flow never slips an unreviewed draft out.
+      case 'flow_publish': {
+        const row = await needAgent();
+        if (!row) return notFound();
+        if (!(await readFlow(key))) return json({ error: 'This agent has no flow yet. Save one first.' }, 422);
+        return await publishAgent(row, settingsFromRow(row.live_settings ?? row.settings), cleanText(body.note, 200) || 'Flow');
+      }
+
       case 'versions': {
         const row = await readOrVirtual();
         if (!row) return notFound();
@@ -789,6 +905,7 @@ Deno.serve(async (req) => {
           const cand = mine ? { ...SAMPLE_CANDIDATE, name: mine } : SAMPLE_CANDIDATE;
           const mem = mine ? { brief: SAMPLE_MEMORY.brief.replaceAll('Jamie', mine), facts: { ...SAMPLE_MEMORY.facts, first_name: mine, last_contact_summary: SAMPLE_MEMORY.facts.last_contact_summary?.replaceAll('Jamie', mine) ?? null } } : SAMPLE_MEMORY;
           init = buildInitiation(resolveCaller([cand]), leg, mem, { ...persona, repName: SAMPLE_REP }, {
+            ...NO_EXTRAS,
             rep_phone: '+15125550100', lead_source: 'form', property_facts: '3 bed, 2 bath', mortgage_payoff_estimate: '$120,000',
             offer_low: quotes ? '$150,000' : '', offer_high: quotes ? '$170,000' : '', seller_asking_price: '$210,000',
             call_goal: '', rep_available: 'yes',
@@ -821,6 +938,11 @@ Deno.serve(async (req) => {
         }
         // A test from the console is the team: quiet hours and call hours do not apply, day or night.
         (init.dynamic_variables as Record<string, unknown>).call_goal = TEST_CALL_GOAL;
+        // The agent's own variables: a sample caller has no record to read them from, so the test value stands in.
+        for (const v of [...settingsFromRow(row.settings).variables, ...(row.live_settings ? settingsFromRow(row.live_settings).variables : [])]) {
+          const dv = init.dynamic_variables as Record<string, unknown>;
+          if (!dv[v.name]) dv[v.name] = v.test;
+        }
         if (typeof body.phone === 'string' && body.phone.trim()) {
           // A real phone test: the agent rings this number with the same brief. Nothing is read from or written to the CRM.
           const to = phoneE164(body.phone);

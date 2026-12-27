@@ -22,7 +22,16 @@ export type FloorBoardRead = FloorBoard & {
 export async function loadFloorBoard(workspaceId: number, since: string, changed: string): Promise<FloorBoardRead | null> {
   if (!supabase) return null;
   const { data, error } = await supabase.rpc('floor_board' as never, { p_ws: workspaceId, p_since: since, p_changed: changed } as never);
-  return error || !data ? null : (data as unknown as FloorBoardRead);
+  if (error || !data) return null;
+  const board = data as unknown as FloorBoardRead;
+  // floor_board has no name or sender, and a contract with no deal has no owner or address to show instead.
+  if (board.contracts.some((c) => c.deal_id == null && (c.completed_at ?? '') >= since)) {
+    const { data: named } = await supabase.from('contracts').select('id, name, created_by')
+      .eq('workspace_id', workspaceId).is('deal_id', null).gte('completed_at', since);
+    const byId = new Map((named ?? []).map((c) => [c.id, c]));
+    board.contracts = board.contracts.map((c) => ({ ...c, ...byId.get(c.id) }));
+  }
+  return board;
 }
 
 const SNAP_KEY = 'clozr.floor.snap.v1';

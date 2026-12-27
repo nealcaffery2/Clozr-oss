@@ -2,7 +2,7 @@
 // text from us: never a VIP or vetted buyer, never anyone who has written to
 // us, never anyone we have texted before. Every dispo blast used to carry it,
 // so the buyers list, VIPs and people we deal with weekly got told how to
-// unsubscribe on each deal (owner, 2026-10-20).
+// unsubscribe on each deal.
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 
 import { type OptOutFacts } from './opt-out-rule.ts';

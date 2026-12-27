@@ -49,6 +49,10 @@ export const MERGE_FIELDS: Array<{ token: string; label: string }> = [
   { token: '{{rep_phone}}', label: 'Rep phone' },
   { token: '{{rep_email}}', label: 'Rep email' },
   { token: '{{company}}', label: 'Company' },
+  // Offer Bot: a cover email to a listing agent (first_name and name are the agent's; asking_price is the list price).
+  { token: '{{days_on_market}}', label: 'Days on market' },
+  { token: '{{earnest_money}}', label: 'Earnest money' },
+  { token: '{{buyer_entity}}', label: 'Buying entity' },
   // Dispo: what a buyer blast says about the deal (filled from the deal in Buyers → Send marketing).
   { token: '{{full_address}}', label: 'Full address' },
   { token: '{{cash_price}}', label: 'Cash price' },
@@ -73,17 +77,29 @@ export const MERGE_FIELDS: Array<{ token: string; label: string }> = [
   { token: '{{similar_size}}', label: 'Similar-size line' },
   { token: '{{purchase_note}}', label: 'Last purchase + distance (sentence)' },
   { token: '{{purchase_count}}', label: 'Purchases on file' },
+  // The offer and decline emails (lib/offer-email.ts), filled on a seller record.
+  { token: '{{greeting}}', label: 'Good morning / afternoon' },
+  { token: '{{rehab}}', label: 'Rehab' },
+  { token: '{{rehab_condition}}', label: 'Rehab condition' },
+  { token: '{{report_link}}', label: 'COMPR report link' },
+  { token: '{{offer_accept_link}}', label: 'Accept offer link' },
+  { token: '{{offer_counter_link}}', label: 'Counter link' },
+  { token: '{{decline_reason}}', label: 'Decline reason' },
 ];
 
 /** Stand-in values for the preview, per audience, so a buyer blast does not preview as a seller letter. */
 export const SAMPLE_FIELDS: Record<Audience, Record<string, string>> = (() => {
   const house = {
     address: '1418 Oak Hollow Dr', city: 'San Antonio', state: 'TX', zip: '78209',
-    asking_price: '$245,000', offer: '$212,000', close_date: 'Oct 18', title_company: 'Title Source',
+    asking_price: '$245,000', offer: '$212,000', close_date: 'Oct 18', title_company: 'Sample Title',
     beds: '3', baths: '2', full_address: '1418 Oak Hollow Dr, San Antonio, TX 78209', cash_price: '$189,000', arv: '$280,000', sqft: '1,420', year_built: '1958', garage: '2', specs: '3 bd / 2 ba / 1,420 sf', beds_baths: '3 bd / 2 ba',
     headline: 'Woodlawn Terrace flip, well below list', description: 'Solid bones, big lot, detached 2-car garage.', marketing_link: 'https://underwriting.example.com/v/buyer-report', photos_link: 'https://underwriting.example.com/v/buyer-report#photos', comps_link: 'https://underwriting.example.com/v/buyer-cma.pdf', deal_link: 'https://clozr.app/deal?s=oak-hollow',
     photo_url: 'https://images.unsplash.com/photo-1568605114967-8130f3a36994?w=1200',
-    rep_name: 'Taylor Ortega', rep_first_name: 'Taylor', rep_phone: '(210) 555-0142', rep_email: 'taylor@yourcompany.com', company: 'Acme Homes',
+    days_on_market: '41', earnest_money: '$2,500', buyer_entity: 'Acme Homes LLC',
+    greeting: 'Good morning', rehab: '$42,000', rehab_condition: '(light cosmetic)', report_link: 'https://underwriting.example.com/r/sample-report',
+    offer_accept_link: 'https://clozr.app/offer/?t=sample&a=accept', offer_counter_link: 'https://clozr.app/offer/?t=sample&a=counter',
+    decline_reason: 'The property is listed on the MLS, and we only buy off-market houses that are under contract.',
+    rep_name: 'Dana Ruiz', rep_first_name: 'Dana', rep_phone: '(210) 555-0142', rep_email: 'dana@yourcompany.com', company: 'Acme Homes',
   };
   // What a campaign knows about one buyer (dispo-rules dispoBuyerFields), so a
   // buyer template previews with its purchase line filled rather than blank.
@@ -94,7 +110,7 @@ export const SAMPLE_FIELDS: Record<Audience, Record<string, string>> = (() => {
   return {
     seller: { ...house, first_name: 'Kara', name: 'Kara Mitchell' },
     buyer: { ...house, ...bought, first_name: 'Chris', name: 'Chris Anderson', asking_price: '$189,000' },
-    tc: { ...house, first_name: 'Evan', name: 'Evan Lipp' },
+    tc: { ...house, first_name: 'Evan', name: 'Evan Lee' },
     general: { ...house, first_name: 'Jordan', name: 'Jordan Blake' },
   };
 })();
@@ -124,6 +140,7 @@ export const BLOCK_LABEL: Record<BlockType, string> = {
   heading: 'Heading', paragraph: 'Paragraph', button: 'Button', image: 'Image',
   divider: 'Divider', spacer: 'Spacer', signature: 'Signature', property: 'Property card',
 };
+
 
 const uid = () => globalThis.crypto?.randomUUID?.() ?? String(Math.random()).slice(2);
 
@@ -168,7 +185,7 @@ const FONT = "font-family:-apple-system,'Segoe UI',Helvetica,Arial,sans-serif";
 const row = (inner: string, pad = '0 32px') => `<tr><td style="padding:${pad}">${inner}</td></tr>`;
 
 /** How every email blocksToEmail builds in CLOZR's own look begins, whatever its blocks. */
-const BLOCK_SHELL = '<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5">';
+export const BLOCK_SHELL = '<!doctype html><html><body style="margin:0;padding:0;background:#f4f4f5">';
 
 /** Which look an email is built in: CLOZR's own, or Compr's (lib/compr-email.ts) in the Compr workspace. */
 export type EmailBrand = 'default' | 'compr';
@@ -187,10 +204,13 @@ export function blocksToEmail(blocks: Block[], brand: EmailBrand = 'default'): {
         html.push(row(`<h1 style="margin:0;padding:8px 0;${FONT};font-size:24px;line-height:1.25;font-weight:700;color:#18181b">${esc(b.text)}</h1>`));
         text.push(b.text.toUpperCase());
         break;
-      case 'paragraph':
-        html.push(row(`<p style="margin:0;padding:8px 0;${FONT};font-size:15px;line-height:1.6;color:#27272a">${esc(b.text).replace(/\r?\n/g, '<br>')}</p>`));
+      case 'paragraph': {
+        const paragraph = esc(b.text).replace(/\r?\n/g, '<br>')
+          .replace(/\{\{\s*report_link\s*\}\}/gi, '<a href="{{report_link}}">{{report_link}}</a>');
+        html.push(row(`<p style="margin:0;padding:8px 0;${FONT};font-size:15px;line-height:1.6;color:#27272a">${paragraph}</p>`));
         text.push(b.text);
         break;
+      }
       case 'button':
         html.push(row(`<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:12px 0"><tr><td bgcolor="${ACCENT}" style="border-radius:8px"><a href="${safeUrl(b.url)}" target="_blank" style="display:inline-block;padding:12px 22px;${FONT};font-size:15px;font-weight:600;color:#ffffff;text-decoration:none;border-radius:8px">${esc(b.label)}</a></td></tr></table>`));
         text.push(`${b.label}: ${b.url}`);

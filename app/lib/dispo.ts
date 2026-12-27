@@ -127,7 +127,30 @@ export async function updatePublicLink(
  * Call this before building a campaign plan, not after: the {{listing_url}}
  * merge tag is filled from this map, and a buyer missing from it gets no link.
  */
+const BUYER_LINK_BATCH = 2000;
+
 export async function mintBuyerLinks(
+  dealId: number,
+  buyerIds?: number[],
+  opts: { headline?: string; description?: string } = {},
+): Promise<Res<LinksResult>> {
+  if (!buyerIds?.length) return requestBuyerLinks(dealId, buyerIds, opts);
+  const ids = [...new Set(buyerIds)];
+  let result: LinksResult | null = null;
+  for (let i = 0; i < ids.length; i += BUYER_LINK_BATCH) {
+    const batch = ids.slice(i, i + BUYER_LINK_BATCH);
+    const response = await requestBuyerLinks(dealId, batch, opts);
+    if (!response.ok) return response;
+    if (batch.some((id) => !response.data.links[id])) {
+      return { ok: false, message: 'The listing returned an incomplete set of tracked links.' };
+    }
+    if (result) Object.assign(result.links, response.data.links);
+    else result = response.data;
+  }
+  return { ok: true, data: result! };
+}
+
+async function requestBuyerLinks(
   dealId: number,
   buyerIds?: number[],
   opts: { headline?: string; description?: string } = {},
@@ -148,4 +171,24 @@ export async function mintBuyerLinks(
   // The function mints its own host into every link; the texts carry ours.
   const links: LinkMap = Object.fromEntries(Object.entries(res.links ?? {}).map(([id, u]) => [id, toAppListingUrl(u)]));
   return { ok: true, data: { ...res, url: res.url ? toAppListingUrl(res.url) : res.url, links } };
+}
+
+/**
+ * A full-inventory link for pasting anywhere: whoever opens it sees every
+ * active deal with street address, photos and COMPR report until it expires.
+ * It names no buyer, so offers still go through the buyers list.
+ */
+export async function mintInventoryShare(days = 14): Promise<Res<{ url: string; expiresAt: string }>> {
+  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
+  const { data, error } = await supabase.functions.invoke('listing/share', { body: { days } });
+  if (error) {
+    let message = error.message;
+    try {
+      const ctx = (error as { context?: Response }).context;
+      if (ctx) message = ((await ctx.json()) as { error?: string }).error ?? message;
+    } catch { /* keep the transport message */ }
+    return { ok: false, message };
+  }
+  const res = data as { token: string; expires_at: string };
+  return { ok: true, data: { url: `${marketplaceUrl()}?k=${encodeURIComponent(res.token)}`, expiresAt: res.expires_at } };
 }

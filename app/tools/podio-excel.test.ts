@@ -64,7 +64,7 @@ check('blank stage is a new submission', submissionStage('') === 'New Submission
 check('unknown stage is null', submissionStage('Something Else') === null);
 
 // ---- the plan
-const row = (o: Partial<Record<string, string>>): Row => ({ 'Created on': '2026-09-01T10:00:00', 'Created by': 'Drew Collins', Stage: 'Offer Made', ...o } as Row);
+const row = (o: Partial<Record<string, string>>): Row => ({ 'Created on': '2026-09-01T10:00:00', 'Created by': 'Jordan Lee', Stage: 'Offer Made', ...o } as Row);
 const plan = buildPlan({
   submissions: [
     row({ 'Entity Name': 'Mark Spain - NC', 'Property Address': '425 Lakeshore Avenue, High Point, NC 27263' }),

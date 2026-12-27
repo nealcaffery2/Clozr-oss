@@ -1,0 +1,367 @@
+/* The Dialer console (components/talkr/DialerDesk.tsx, 2026-11-27 redesign).
+   Left: a dark phone. Centre: the person and the call. Right: the record and
+   the thread. Scoped under .talkr-dialer so the dialer's tokens apply; the
+   dark phone re-keys those tokens, so the parts it reuses (the call card, the
+   queue, the lists) go dark without their own styles. */
+
+.talkr-dialer .dcn-body { display: flex; gap: 10px; padding: 10px; flex: 1; min-height: 0; overflow: hidden; font-variant-numeric: tabular-nums; }
+.talkr-dialer .dcn-meta { color: var(--muted); font: 500 11.5px/1.4 var(--sans); }
+.talkr-dialer .dcn-sp { margin-left: auto; }
+.talkr-dialer .dcn-card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow-rest); }
+.talkr-dialer .dcn-scroll { flex: 1; min-height: 0; overflow: auto; }
+.talkr-dialer :is(.dcn-body, .dcn-floor) button { font-family: inherit; cursor: pointer; }
+.talkr-dialer :is(.dcn-body, .dcn-floor) button:disabled { cursor: default; opacity: .5; }
+.talkr-dialer :is(.dcn-body, .dcn-floor) :is(button, input, textarea, select, summary):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ── The phone ──────────────────────────────────────────────────────────── */
+.talkr-dialer .dcn-phone {
+  --panel: var(--ink-hero, #141419); --bg: #26262e; --panel-2: #26262e; --band: #1d1d24;
+  --text: #fff; --ink: #fff; --muted: #b4b4bd; --muted-2: #a1a1aa;
+  --line: #3d3d48; --line-soft: #26262e; --line-hover: #52525b;
+  --accent-soft: #1d2b27; --green: var(--mint-light, #5fd9b0); --red: #fca5a5; --amber: #fcd34d;
+  --shadow-rest: none;
+  flex: 0 0 316px; position: relative; display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  background: var(--panel); color: var(--text); border-radius: 18px; box-shadow: 0 8px 24px -8px rgba(20, 30, 55, .45);
+  font: 500 12.5px/18px var(--sans);
+}
+.talkr-dialer .dcn-phone :is(button, input, textarea, select, summary):focus-visible { outline-color: var(--mint-light, #5fd9b0); }
+/* The shared call player (record/CallRecording) reads the record's tokens, not the
+   dialer's: without these it drew the phone's white ink on its own white card. */
+.talkr-dialer .dcn-phone [data-cr], .clozr-phone .phone-dark [data-cr] {
+  --surface: #1d1d24; --surface-2: #32323c; --ink: #fff; --ink-3: #e4e4e7; --meta: #b4b4bd; --divider: #3d3d48;
+  --edge: #3d3d48; --edge-hover: #52525b; box-shadow: none !important; /* surfaces.css rings every white card with these */
+  --on-dark: #18181b; --tx-red: #fca5a5; --cr-ring: 0 0 0 1px #52525b; --cr-accent: var(--mint-light, #5fd9b0);
+}
+.talkr-dialer .dcn-ptabs { display: flex; padding: 8px 8px 0; gap: 2px; flex: none; }
+.talkr-dialer .dcn-ptabs button { flex: 1; border: 0; background: none; color: #a1a1aa; font: 600 12px/1 var(--sans); padding: 9px 0; border-radius: 9px; }
+.talkr-dialer .dcn-ptabs button[aria-selected='true'] { background: #26262e; color: #fff; }
+.talkr-dialer .dcn-pane { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.talkr-dialer .dcn-pad { padding: 10px 14px 10px; display: flex; flex-direction: column; gap: 6px; }
+
+/* The number field (DialerParts NumberField), on the dark phone. */
+.talkr-dialer .dcn-phone .dial-display { background: none; border: 0; box-shadow: none; }
+.talkr-dialer .dcn-phone .dial-display input { color: #fff; background: none; font-weight: 650 !important; }
+.talkr-dialer .dcn-phone .dial-display input::placeholder { color: #71717a; font-size: 20px; }
+.talkr-dialer .dcn-phone .dial-who { color: var(--mint-light, #5fd9b0); }
+.talkr-dialer .dcn-qk { display: flex; gap: 6px; justify-content: center; }
+.talkr-dialer .dcn-qk button { height: 26px; padding: 0 12px; border-radius: 13px; border: 0; background: #26262e; color: #e4e4e7; font: 600 11.5px/1 var(--sans); }
+.talkr-dialer .dcn-keys { display: grid; grid-template-columns: repeat(3, 92px); gap: 6px 8px; justify-content: center; padding: 4px 0 2px; }
+.talkr-dialer .dcn-key {
+  width: 92px; height: 80px; border-radius: 22px; border: 0; background: #26262e; color: #fff;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  font: 650 54px/54px var(--sans); letter-spacing: -0.03em;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+.talkr-dialer .dcn-key::after { content: attr(data-l); font: 700 10px/11px var(--sans); min-height: 11px; color: #a1a1aa; letter-spacing: .06em; }
+.talkr-dialer .dcn-key:active { background: #3d3d48; transform: scale(.96); }
+.talkr-dialer .dcn-prow { display: flex; gap: 8px; align-items: center; }
+.talkr-dialer .dcn-pbtn { flex: 1; min-width: 0; height: 40px; border-radius: 12px; border: 0; background: #26262e; color: #fff; font: 600 12.5px/1 var(--sans); white-space: nowrap; }
+.talkr-dialer .dcn-pbtn.call { background: var(--accent); font: 700 19px/1 var(--sans); flex: 2.2; height: 58px; border-radius: 16px; }
+.talkr-dialer .dcn-pbtn.hang { background: #e6142e; font: 700 15px/1 var(--sans); height: 46px; }
+.talkr-dialer .dcn-pbtn[aria-pressed='true'] { background: #fff; color: #141419; }
+@media (hover: hover) {
+  .talkr-dialer :is(.dcn-key, .dcn-pbtn:not(.call, .hang), .dcn-qk button, .dcn-bb, .dcn-cb, .dcn-vact button, .dcn-cido):hover:not(:disabled) { background: #32323c; }
+}
+.talkr-dialer .dcn-note { font: 500 11px/1.35 var(--sans); color: var(--muted); text-align: center; margin: 0; }
+
+/* Recent and voicemail. */
+.talkr-dialer .dcn-fil { display: flex; gap: 4px; padding: 10px 12px 6px; align-items: center; flex: none; }
+.talkr-dialer .dcn-fil button { height: 28px; padding: 0 12px; border-radius: 14px; border: 0; background: none; color: #b4b4bd; font: 600 12px/1 var(--sans); }
+.talkr-dialer .dcn-fil button[aria-pressed='true'] { background: #26262e; color: #fff; }
+.talkr-dialer .dcn-rrow { display: flex; align-items: center; gap: 10px; padding: 8px 12px 8px 16px; border-top: 1px solid #26262e; }
+.talkr-dialer .dcn-rrow b { font: 600 13.5px/1.3 var(--sans); }
+.talkr-dialer .dcn-rrow b.miss { color: #fca5a5; }
+.talkr-dialer .dcn-two { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.talkr-dialer .dcn-two > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talkr-dialer .dcn-cbk { width: 36px; height: 36px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; display: grid; place-items: center; flex: none; }
+.talkr-dialer .dcn-empty { padding: 18px 16px; color: var(--muted); font: 500 12.5px/1.45 var(--sans); margin: 0; }
+.talkr-dialer .dcn-vmh { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border: 0; border-top: 1px solid #26262e; background: none; color: #fff; width: 100%; text-align: left; font: 500 12.5px/18px var(--sans); }
+.talkr-dialer .dcn-vmh b { font: 600 13.5px/1.3 var(--sans); }
+.talkr-dialer .dcn-vmh[aria-expanded='true'], .talkr-dialer .dcn-vmx { background: #1d1d24; }
+.talkr-dialer .dcn-vmx { padding: 2px 16px 12px; display: flex; flex-direction: column; gap: 9px; }
+.talkr-dialer .dcn-vtx { font: 500 13px/19px var(--sans); color: #e4e4e7; margin: 0; }
+.talkr-dialer .dcn-vact { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.talkr-dialer .dcn-vact button { height: 32px; border-radius: 9px; border: 0; background: #32323c; color: #fff; font: 600 11.5px/1 var(--sans); }
+.talkr-dialer .dcn-vact button.del { color: #fca5a5; }
+.talkr-dialer .dcn-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex: none; }
+.talkr-dialer .dcn-dot.amber { background: #d97706; }
+.talkr-dialer .dcn-dot.red { background: #e6142e; }
+
+/* Lines of a running session, in the phone. */
+.talkr-dialer .dcn-line { display: grid; grid-template-columns: 22px 1fr auto; gap: 8px; align-items: center; padding: 8px 16px; border-top: 1px solid #26262e; }
+.talkr-dialer .dcn-ln { width: 22px; height: 22px; border-radius: 7px; background: #26262e; display: grid; place-items: center; font: 700 11px/1 var(--sans); }
+.talkr-dialer .dcn-tag { font: 700 11px/1.5 var(--sans); border-radius: 6px; padding: 1px 7px; background: #3d3d48; color: #fff; white-space: nowrap; }
+.talkr-dialer .dcn-tag[data-tone='live'] { background: var(--accent); }
+.talkr-dialer .dcn-tag[data-tone='vm'] { background: #4a3a12; color: #fcd34d; }
+
+/* Calling and texting from. */
+.talkr-dialer .dcn-pfoot { margin-top: auto; border-top: 1px solid #26262e; padding: 9px 16px; flex: none; }
+.talkr-dialer .dcn-cidb { all: unset; box-sizing: border-box; width: 100%; cursor: pointer; display: grid; grid-template-columns: 1fr auto; gap: 0 8px; align-items: center; font: 500 11.5px/1.4 var(--sans); color: #c4c4cc; border-radius: 8px; }
+.talkr-dialer .dcn-cidb b { grid-column: 1; color: #fff; font: 600 12.5px/1.4 var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talkr-dialer .dcn-cidb .chev { grid-row: 1 / 3; grid-column: 2; background: #26262e; border-radius: 8px; padding: 5px 10px; color: #fff; font-weight: 600; }
+.talkr-dialer .dcn-cidp {
+  position: absolute; left: 10px; right: 10px; bottom: 62px; max-height: 60%; overflow: auto; z-index: 2;
+  background: #26262e; border-radius: 14px; padding: 6px; box-shadow: 0 16px 40px rgba(0, 0, 0, .55);
+  display: flex; flex-direction: column; gap: 2px; animation: dcnRise .28s cubic-bezier(.32, .72, 0, 1) both;
+}
+.talkr-dialer .dcn-cido { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; padding: 8px 10px; border-radius: 10px; }
+.talkr-dialer .dcn-cido b { font: 600 13px/1.35 var(--sans); }
+.talkr-dialer .dcn-cido[aria-selected='true'] { background: var(--accent); }
+.talkr-dialer .dcn-cido[aria-selected='true'] .dcn-meta { color: #d1fae5; }
+.talkr-dialer .dcn-cido[aria-disabled='true'] { opacity: .5; cursor: default; }
+.talkr-dialer .dcn-cidg { padding: 6px 10px 2px; font: 600 11px/1.3 var(--sans); color: #a1a1aa; }
+@keyframes dcnRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+
+/* ── On a call (ActiveCall variant="console") ───────────────────────────── */
+.talkr-dialer .dial-desk section.dcn-call[aria-label='Active call'] { border: 0; border-radius: 0; background: none; box-shadow: none; }
+.talkr-dialer .dcn-call { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border: 0; border-radius: 0; background: none; box-shadow: none; }
+.talkr-dialer .dcn-disp { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px; padding-top: 2px; }
+.talkr-dialer .dcn-who { color: var(--mint-light, #5fd9b0); font: 600 12px/1.4 var(--sans); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.talkr-dialer .dcn-timer { font: 700 40px/44px var(--sans); letter-spacing: -0.02em; }
+.talkr-dialer .dcn-rec { display: inline-flex; align-items: center; gap: 6px; font: 600 11.5px/1.4 var(--sans); color: #fca5a5; }
+.talkr-dialer .dcn-onc { background: #1d1d24; border-radius: 12px; padding: 4px 10px; }
+.talkr-dialer .dcn-pp { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #26262e; }
+.talkr-dialer .dcn-pp:first-child { border: 0; }
+.talkr-dialer .dcn-pp b { font-weight: 600; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.talkr-dialer .dcn-mini { height: 24px; padding: 0 8px; border-radius: 7px; border: 0; background: #32323c; color: #fff; font: 600 11px/1 var(--sans); }
+.talkr-dialer .dcn-mini.g { background: var(--accent); }
+.talkr-dialer .dcn-big3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.talkr-dialer .dcn-bb { height: 58px; border-radius: 14px; border: 0; background: #26262e; color: #fff; font: 650 12px/1 var(--sans); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; }
+.talkr-dialer :is(.dcn-bb, .dcn-cb)[aria-pressed='true'] { background: #fff; color: #141419; }
+.talkr-dialer .dcn-ctl { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+.talkr-dialer .dcn-cb { height: 46px; border-radius: 11px; border: 0; background: #26262e; color: #fff; font: 600 10.5px/1 var(--sans); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 0; }
+.talkr-dialer .dcn-call .dcn-vm > div { align-items: stretch; }
+.talkr-dialer .dcn-call .dcn-vm button { margin-top: 0 !important; background: #26262e !important; border: 0 !important; color: #fff; }
+.talkr-dialer .dcn-tones { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.talkr-dialer .dcn-tones button { height: 40px; border-radius: 11px; border: 0; background: #26262e; color: #fff; font: 600 17px/1 var(--sans); }
+
+/* ── Centre ─────────────────────────────────────────────────────────────── */
+.talkr-dialer .dcn-centre { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.talkr-dialer .dcn-person { padding: 13px 16px; display: flex; flex-direction: column; gap: 10px; flex: none; }
+.talkr-dialer .dcn-phead { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.talkr-dialer .dcn-name { font: 700 20px/1.2 var(--sans); letter-spacing: -0.02em; margin: 0; color: var(--text); }
+.talkr-dialer .dcn-acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.talkr-dialer .dcn-pill { font: 600 11px/1.5 var(--sans); border-radius: 6px; padding: 1px 7px; background: var(--panel-2); color: var(--text); white-space: nowrap; }
+.talkr-dialer .dcn-live { display: inline-flex; align-items: center; gap: 6px; font: 700 13px/1.4 var(--sans); color: #b90f24; background: var(--c-talkr-soft, #ffe9ec); border-radius: 8px; padding: 3px 9px; }
+.talkr-dialer .dcn-facts { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.talkr-dialer .dcn-facts span { display: flex; flex-direction: column; min-width: 0; }
+.talkr-dialer .dcn-facts b { font: 650 14px/1.35 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.talkr-dialer .dcn-gh { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font: 600 11.5px/1 var(--sans); color: var(--text); white-space: nowrap; }
+.talkr-dialer .dcn-pri { height: 28px; padding: 0 12px; border-radius: 10px; border: 0; background: var(--accent); color: #fff; font: 600 12.5px/1 var(--sans); white-space: nowrap; }
+@media (hover: hover) {
+  .talkr-dialer .dcn-gh:hover:not(:disabled) { border-color: var(--line-hover); }
+  .talkr-dialer .dcn-pri:hover:not(:disabled) { background: var(--accent-hover); }
+}
+.talkr-dialer .dcn-work { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.talkr-dialer .dcn-tabs { display: flex; gap: 16px; padding: 0 16px; border-bottom: 1px solid var(--line-soft); flex: none; }
+.talkr-dialer .dcn-tabs button { border: 0; background: none; padding: 10px 0 8px; font: 600 12.5px/1.3 var(--sans); color: var(--muted); border-bottom: 2px solid transparent; }
+.talkr-dialer .dcn-tabs button[aria-selected='true'] { color: var(--text); border-color: var(--accent); }
+.talkr-dialer .dcn-tabpane { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+/* The reused cards sit flat inside the tab pane. */
+.talkr-dialer .dcn-tabpane > :is(section, div)[class*='rounded'], .talkr-dialer .dcn-flat { box-shadow: none; }
+.talkr-dialer .dcn-out { padding: 11px 16px 12px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+.talkr-dialer .dcn-hd { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.talkr-dialer .dcn-ct { font: 650 13px/1.3 var(--sans); margin: 0; color: var(--text); }
+/* Each stop is as wide as its word needs, and they share what is left. */
+.talkr-dialer .dcn-track { display: flex; gap: 4px; }
+.talkr-dialer .dcn-stg { flex: 1 1 auto; min-width: 0; height: 36px; border: 1px solid var(--line); background: var(--panel); border-radius: 9px; font: 600 12px/1 var(--sans); color: var(--text); display: flex; align-items: center; gap: 6px; padding: 0 8px; white-space: nowrap; overflow: hidden; }
+.talkr-dialer .dcn-stg i { font: 700 10.5px/1 var(--sans); font-style: normal; color: var(--muted); border: 1px solid var(--line); border-radius: 5px; width: 16px; height: 16px; display: grid; place-items: center; flex: none; }
+.talkr-dialer .dcn-stg[data-at='past'] { background: var(--panel-2); color: var(--muted); }
+.talkr-dialer .dcn-stg[data-at='cur'] { border-color: var(--text); }
+.talkr-dialer .dcn-stg[aria-pressed='true'] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.talkr-dialer .dcn-stg[aria-pressed='true'] i { color: #fff; border-color: rgba(255, 255, 255, .5); }
+.talkr-dialer .dcn-stg:disabled { opacity: 1; }
+.talkr-dialer .dcn-reb { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.talkr-dialer .dcn-nc { height: 28px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font: 600 11.5px/1 var(--sans); color: var(--text); }
+.talkr-dialer .dcn-nc[aria-pressed='true'] { background: var(--text); border-color: var(--text); color: var(--panel); }
+.talkr-dialer .dcn-nc.dead[aria-pressed='true'] { background: #b90f24; border-color: #b90f24; color: #fff; }
+
+/* ── Right ──────────────────────────────────────────────────────────────── */
+.talkr-dialer .dcn-right { flex: 0 0 380px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.talkr-dialer .dcn-rec-card { flex: 0 1 auto; max-height: 42%; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.talkr-dialer .dcn-right .dial-texts { flex: 1; min-height: 0; border-radius: 14px; }
+.talkr-dialer .dcn-types { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.talkr-dialer .dcn-ty { height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); font: 600 11.5px/1 var(--sans); color: var(--text); padding: 0; }
+.talkr-dialer .dcn-ty[aria-checked='true'] { background: var(--text); border-color: var(--text); color: var(--panel); }
+.talkr-dialer .dcn-add { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+/* The record: one closed header (name, stage, the three actions), details under it on a click. */
+.talkr-dialer .dcn-rhead { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.talkr-dialer .dcn-rhead[data-open='true'] { max-height: 45%; }
+.talkr-dialer .dcn-rhead-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 8px 10px; flex: none; }
+.talkr-dialer .dcn-rhead-tog { all: unset; box-sizing: border-box; cursor: pointer; flex: 1 1 100%; min-width: 0; display: flex; align-items: center; gap: 8px; border-radius: 8px; color: var(--text); }
+.talkr-dialer .dcn-rhead-tog b { font: 700 14.5px/1.3 var(--sans); }
+.talkr-dialer .dcn-rhead-tog svg { flex: none; color: var(--muted); transition: transform 160ms ease; }
+.talkr-dialer .dcn-rhead .rr-actions { margin: 0; gap: 6px; flex-wrap: wrap; }
+.talkr-dialer .dcn-rhead .rr-actions :is(.rr-btn, button) { min-height: 28px; padding: 0 8px; font-size: 11.5px; white-space: nowrap; }
+.talkr-dialer .dcn-rhead-body { min-height: 0; overflow: auto; border-top: 1px solid var(--line-soft); padding: 8px; }
+.talkr-dialer .dcn-rhead-body .rr-card { box-shadow: none; }
+/* The thread is the tall part. Its head is one row: the tabs and Open in inbox (the name is on the record header above). */
+.talkr-dialer .dcn-right .dial-texts-head { flex-wrap: nowrap; padding: 6px 10px; gap: 8px; min-height: 0; }
+.talkr-dialer .dcn-right .dial-texts-head > :is(.dial-texts-icon, .dial-texts-title) { display: none; }
+.talkr-dialer .dcn-right .dial-texts-head .dial-link { margin-left: auto; white-space: nowrap; }
+/* From: one compact line, not a band. */
+.talkr-dialer .dcn-right .msg-thread .glass-bar:has(> .msg-from) { padding: 4px 10px; }
+.talkr-dialer .dcn-right .msg-from { flex-wrap: nowrap; justify-content: flex-start; gap: 6px; }
+.talkr-dialer .dcn-right .msg-from select { height: 24px; min-height: 0; padding-top: 0; padding-bottom: 0; font-size: 11.5px; flex: 1; min-width: 0; }
+/* Bubbles: a long link wraps, never widens the thread. */
+.talkr-dialer .dcn-right .bubble { overflow-wrap: anywhere; }
+/* The composer: tools, a one-line box that grows to four lines, and Send, all on one row. */
+.talkr-dialer .dcn-right .dial-texts :has(> .composer-pill) { flex-wrap: nowrap; gap: 4px; padding: 6px 8px 8px; }
+.talkr-dialer .dcn-right .dial-texts :has(> .composer-pill) .plus-btn { width: 30px; height: 30px; flex: none; }
+.talkr-dialer .dcn-right .dial-texts :has(> .composer-pill) > span:has(> button) > button { width: 30px; height: 30px; }
+.talkr-dialer .dcn-right .dial-texts .composer-pill { flex: 1 1 0; min-width: 0; }
+/* Four lines of 16px / 1.3 and the box's own padding; past that the draft scrolls inside the box. */
+.talkr-dialer .dcn-right .dial-texts .composer-pill textarea { max-height: 94px !important; overflow-y: auto; }
+.talkr-dialer .dcn-right .dial-texts .composer-pill textarea::placeholder { white-space: nowrap; }
+/* The newest message lands above the composer, which is stuck to the foot of the same scroller. */
+.talkr-dialer .dcn-right .msg-thread > div { scroll-padding-bottom: 130px; }
+.talkr-dialer .dcn-right .dial-texts .composer-pill .send-btn { flex: none; }
+/* Calls and recordings. */
+.talkr-dialer .dcn-cc { border-top: 1px solid var(--line-soft); padding: 8px 12px; display: flex; flex-direction: column; gap: 7px; }
+.talkr-dialer .dcn-cc:first-child { border: 0; }
+.talkr-dialer .dcn-cc[data-open='true'] { background: var(--band, #fafafa); }
+.talkr-dialer .dcn-crow { display: grid; grid-template-columns: 28px 1fr auto; gap: 8px; align-items: center; }
+.talkr-dialer .dcn-crow b { font: 600 12.5px/1.35 var(--sans); }
+.talkr-dialer .dcn-play { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel); display: grid; place-items: center; color: var(--text); padding: 0; }
+/* Email, as the Gmail phone app lists it: an avatar, then sender and date over subject over snippet. */
+.talkr-dialer .dcn-right .dial-mail { background: #f8fafd; }
+.talkr-dialer .dcn-right .dial-mail .email-tab { max-height: none; }
+.talkr-dialer .dcn-right .dial-mail .em-row {
+  display: grid; grid-template-columns: 36px minmax(0, 1fr) auto; grid-template-areas: 'av from date' 'av main main';
+  gap: 0 12px; align-items: start; height: auto; min-height: 0; padding: 10px 14px; border: 0; background: none;
+}
+.talkr-dialer .dcn-right .dial-mail .em-row::before {
+  content: ''; grid-area: av; width: 36px; height: 36px; border-radius: 50%;
+  background: var(--accent) center / 18px no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='8' r='4'/%3E%3Cpath d='M4 21a8 8 0 0 1 16 0'/%3E%3C/svg%3E");
+}
+.talkr-dialer .dcn-right .dial-mail .em-cell-sender { grid-area: from; width: auto; padding: 0; font-size: 14.5px; }
+.talkr-dialer .dcn-right .dial-mail .em-cell-date { grid-area: date; width: auto; font-size: 11.5px; visibility: visible; }
+.talkr-dialer .dcn-right .dial-mail .em-cell-main { grid-area: main; display: flex; flex-direction: column; min-width: 0; font-size: 13px; line-height: 18px; }
+.talkr-dialer .dcn-right .dial-mail :is(.em-subject-line, .em-snippet) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.talkr-dialer .dcn-right .dial-mail .em-snippet::before { content: none; }
+@media (hover: hover) { .talkr-dialer .dcn-right .dial-mail .em-row:hover { background: #eef2f8; } }
+.talkr-dialer .dcn-right .dial-mail .dial-mail-bar .ui-btn, .talkr-dialer .dcn-right .dial-mail .dial-mail-bar button { border-radius: 16px; }
+
+/* ── Rest: nobody on the line ───────────────────────────────────────────── */
+.talkr-dialer .dcn-rest { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.talkr-dialer .dcn-hero {
+  --muted: #b4b4bd; background: var(--ink-hero, #141419); color: #fff; border-radius: 18px; padding: 22px 24px;
+  display: flex; flex-direction: column; gap: 12px; flex: none; animation: dcnRise .5s cubic-bezier(.32, .72, 0, 1) both;
+}
+.talkr-dialer .dcn-hero :is(button, input):focus-visible { outline-color: var(--mint-light, #5fd9b0); }
+.talkr-dialer .dcn-hi { font: 700 40px/44px var(--sans); letter-spacing: -0.03em; margin: 0; }
+.talkr-dialer .dcn-hsearch { display: flex; align-items: center; gap: 10px; height: 54px; border-radius: 15px; background: #26262e; padding: 0 16px; transition: box-shadow .2s; }
+.talkr-dialer .dcn-hsearch:focus-within { box-shadow: 0 0 0 2px var(--mint-light, #5fd9b0); }
+.talkr-dialer .dcn-hsearch input { flex: 1; min-width: 0; background: none; border: 0; outline: 0; color: #fff; font: 500 17px/1 var(--sans); }
+.talkr-dialer .dcn-hsearch input::placeholder { color: #8b8b95; }
+.talkr-dialer .dcn-body .dcn-hsearch input:focus-visible { outline: 0; }
+.talkr-dialer .dcn-kbd { font: 700 10.5px/16px var(--sans); border: 1px solid rgba(255, 255, 255, .3); border-radius: 5px; padding: 0 5px; }
+.talkr-dialer .dcn-hres { display: flex; flex-direction: column; background: #1d1d24; border-radius: 14px; padding: 2px 12px; max-height: 260px; overflow: auto; }
+.talkr-dialer .dcn-hr { display: grid; grid-template-columns: 74px minmax(0, 1.3fr) minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-top: 1px solid #2c2c35; }
+.talkr-dialer .dcn-hr:first-child { border: 0; }
+.talkr-dialer .dcn-hr b { font: 600 14px/1.3 var(--sans); }
+.talkr-dialer .dcn-hr .dcn-tag { text-align: center; }
+.talkr-dialer .dcn-hr .dcn-mini { height: 30px; padding: 0 12px; }
+.talkr-dialer .dcn-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.talkr-dialer .dcn-tile { all: unset; box-sizing: border-box; cursor: pointer; background: #26262e; border-radius: 14px; padding: 12px 14px; display: flex; gap: 12px; align-items: center; transition: background-color .15s, transform .15s; font: 500 12.5px/18px var(--sans); }
+.talkr-dialer .dcn-tile b { font: 700 30px/32px var(--sans); letter-spacing: -0.03em; }
+.talkr-dialer .dcn-tile b.mint { color: var(--mint-light, #5fd9b0); }
+@media (hover: hover) { .talkr-dialer .dcn-tile:hover { background: #32323c; transform: translateY(-2px); } }
+.talkr-dialer .dcn-twocol { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex: 1; min-height: 0; }
+.talkr-dialer .dcn-rl { padding: 12px 14px; overflow: auto; min-height: 0; }
+.talkr-dialer .dcn-rr { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line-soft); }
+.talkr-dialer .dcn-rr:first-of-type { margin-top: 8px; }
+.talkr-dialer .dcn-rr b { font: 600 13.5px/1.3 var(--sans); }
+.talkr-dialer .dcn-rr b.miss { color: #b90f24; }
+
+/* ── Session setup and live lines ───────────────────────────────────────── */
+.talkr-dialer .dcn-setup { flex: 1; min-height: 0; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; overflow: auto; }
+.talkr-dialer .dcn-s2 { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; flex: 1; align-content: start; }
+.talkr-dialer .dcn-lrow { display: grid; grid-template-columns: 18px 1fr auto; gap: 10px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line-soft); cursor: pointer; font: 500 12.5px/18px var(--sans); }
+.talkr-dialer .dcn-lrow:first-of-type { margin-top: 8px; }
+.talkr-dialer .dcn-lrow input { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+.talkr-dialer .dcn-lrow b { font-weight: 600; }
+.talkr-dialer .dcn-lrow[data-fixed] { cursor: default; }
+.talkr-dialer .dcn-sum { display: flex; align-items: center; gap: 12px; background: #f3fcf8; border: 1px solid var(--accent-light, #a8ecd2); border-radius: 14px; padding: 12px 14px; flex: none; color: #18181b; }
+.talkr-dialer .dcn-will { font: 700 34px/36px var(--sans); letter-spacing: -0.03em; color: var(--tx-mint-deep, #066b47); }
+.talkr-dialer .dcn-lv { display: flex; gap: 8px; overflow-x: auto; flex: none; padding: 2px; }
+.talkr-dialer .dcn-lc { min-width: 172px; flex: 1; display: grid; grid-template-columns: 28px 1fr; gap: 5px 9px; align-items: center; padding: 9px 11px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); animation: dcnRise .45s cubic-bezier(.32, .72, 0, 1) both; font: 500 12.5px/18px var(--sans); }
+.talkr-dialer .dcn-lc:nth-child(2) { animation-delay: .06s; }
+.talkr-dialer .dcn-lc:nth-child(3) { animation-delay: .12s; }
+.talkr-dialer .dcn-lc:nth-child(4) { animation-delay: .18s; }
+.talkr-dialer .dcn-lc:nth-child(5) { animation-delay: .24s; }
+.talkr-dialer .dcn-lc b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+.talkr-dialer .dcn-lvs { grid-column: 1 / 3; font: 600 11.5px/1.4 var(--sans); color: #3f3f46; }
+.talkr-dialer .dcn-lvbar { grid-column: 1 / 3; height: 3px; border-radius: 2px; background: var(--line-soft); overflow: hidden; display: none; }
+.talkr-dialer .dcn-lvbar i { display: block; height: 100%; background: #d97706; animation: dcnFill 5s linear infinite; }
+@keyframes dcnFill { from { width: 0; } to { width: 100%; } }
+.talkr-dialer .dcn-lvi { width: 28px; height: 28px; border-radius: 50%; display: flex; align-items: center; justify-content: center; gap: 2px; background: #e4e4e7; color: #fff; }
+.talkr-dialer .dcn-lvi i { width: 3px; height: 6px; border-radius: 2px; background: currentColor; opacity: 0; }
+.talkr-dialer .dcn-lc[data-tone='live'] { border-color: var(--accent); box-shadow: 0 0 0 3px var(--mint-dim, #e7f8f1); }
+.talkr-dialer .dcn-lc[data-tone='live'] .dcn-lvi { background: var(--accent); }
+.talkr-dialer .dcn-lc[data-tone='live'] .dcn-lvs { color: var(--tx-mint-deep, #066b47); }
+.talkr-dialer .dcn-lc[data-tone='live'] .dcn-lvi i { opacity: 1; animation: dcnEq .55s ease-in-out infinite alternate; }
+.talkr-dialer .dcn-lc[data-tone='live'] .dcn-lvi i:nth-child(2) { animation-delay: .18s; }
+.talkr-dialer .dcn-lc[data-tone='live'] .dcn-lvi i:nth-child(3) { animation-delay: .36s; }
+@keyframes dcnEq { to { height: 15px; } }
+.talkr-dialer .dcn-lc[data-tone='ring'] .dcn-lvi { background: #d97706; animation: dcnRing 1.2s ease-out infinite; }
+.talkr-dialer .dcn-lc[data-tone='ring'] .dcn-lvs, .talkr-dialer .dcn-lc[data-tone='vm'] .dcn-lvs { color: #b45309; }
+@keyframes dcnRing { 0% { box-shadow: 0 0 0 0 rgba(217, 119, 6, .55); } 100% { box-shadow: 0 0 0 13px rgba(217, 119, 6, 0); } }
+.talkr-dialer .dcn-lc[data-tone='vm'] .dcn-lvi { background: #b45309; }
+.talkr-dialer .dcn-lc[data-tone='vm'] .dcn-lvbar { display: block; }
+.talkr-dialer .dcn-lc[data-tone='hold'] .dcn-lvi { background: var(--sms-out, #0b6fe6); animation: dcnBlink 1.4s ease-in-out infinite; }
+.talkr-dialer .dcn-lc[data-tone='hold'] .dcn-lvs { color: #0b5fc4; }
+@keyframes dcnBlink { 50% { opacity: .35; } }
+.talkr-dialer .dcn-lc[data-tone='dead'] { background: var(--panel-2); }
+.talkr-dialer .dcn-lc[data-tone='dead'] .dcn-lvs { color: var(--muted); }
+
+/* ── Floor ──────────────────────────────────────────────────────────────── */
+/* The shell's floating buttons (bug, help, Clozr AI: components/help/help.css .mk-dock) stood in a column
+   over this corner, on top of the thread's composer. On the Dialer they sit in a row at the end of the floor
+   strip, which keeps that much room for them, so nothing on the desk is under a float. */
+body:has(.dcn-floor) .mk-dock { flex-direction: row; gap: 6px; right: 12px; bottom: calc(6px + var(--clozr-callbar, 0px)); }
+body:has(.dcn-floor) .mk-dock .mk-fab { width: 34px; height: 34px; box-shadow: 0 1px 3px rgba(18, 22, 40, .12); }
+body:has(.dcn-floor) .mk-dock .mk-fab svg { width: 18px; height: 18px; }
+.talkr-dialer .dcn-floor { display: flex; align-items: flex-end; gap: 10px; min-height: 46px; box-sizing: border-box; padding: 7px 146px 7px 16px; background: var(--panel); border-top: 1px solid var(--line); flex: none; }
+.talkr-dialer .dcn-floor .sv-strip { flex: 1; min-width: 0; border: 0; padding: 0; background: none; }
+.talkr-dialer .dcn-floor-btns { display: flex; gap: 6px; flex: none; margin-left: auto; }
+
+/* ── Dialogs opened from the phone ──────────────────────────────────────── */
+.talkr-dialer .dcn-dialog { border: 1px solid var(--line); border-radius: 16px; padding: 0; width: min(560px, calc(100vw - 32px)); max-height: min(720px, calc(100dvh - 48px)); background: var(--bg); color: var(--text); box-shadow: 0 24px 60px -12px rgba(18, 22, 40, .28); }
+.talkr-dialer .dcn-dialog::backdrop { background: rgba(20, 20, 25, .4); }
+.talkr-dialer .dcn-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.talkr-dialer .dcn-dialog-body { padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+
+@media (max-width: 1279px) {
+  .talkr-dialer .dcn-phone { flex-basis: 300px; }
+  .talkr-dialer .dcn-right { flex-basis: 290px; }
+}
+@media (max-width: 1439px) {
+  .talkr-dialer .dcn-right { flex-basis: 330px; }
+  .talkr-dialer .dcn-stg { padding: 0 5px; gap: 4px; font-size: 11.5px; }
+}
+@media (max-width: 1279px) {
+  .talkr-dialer .dcn-right { flex-basis: 300px; }
+  .talkr-dialer .dcn-keys { grid-template-columns: repeat(3, 86px); }
+  .talkr-dialer .dcn-key { width: 86px; }
+}
+/* A short screen keeps the whole keypad on the phone without scrolling it. */
+@media (max-height: 880px) {
+  .talkr-dialer .dcn-key { height: 62px; font-size: 40px; line-height: 42px; }
+  .talkr-dialer .dcn-pbtn.call { height: 50px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .talkr-dialer :is(.dcn-cidp, .dcn-hero, .dcn-lc, .dcn-lvi, .dcn-lvi i, .dcn-lvbar i) { animation: none !important; }
+  .talkr-dialer .dcn-lvbar i { width: 60%; }
+  .talkr-dialer :is(.dcn-key, .dcn-tile, .dcn-hsearch) { transition: none; }
+  .talkr-dialer :is(.dcn-key:active, .dcn-tile:hover) { transform: none; }
+}
+
+/* ── Key hints (components/talkr/CallHotkeys.tsx) ───────────────────────── */
+.talkr-dialer .dcn-k, .dcn-k { font: 700 10px/14px var(--sans, inherit); border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; opacity: .7; white-space: nowrap; }
+.talkr-dialer :is(.dcn-bb, .dcn-cb, .dcn-pbtn) { position: relative; }
+.talkr-dialer :is(.dcn-bb, .dcn-cb) > .dcn-k { position: absolute; top: 4px; right: 5px; border: 0; padding: 0; font-size: 9.5px; }
+.talkr-dialer .dcn-pbtn > .dcn-k { margin-left: 6px; }
+.talkr-dialer .dcn-keys-sheet { width: 100%; border-collapse: collapse; font: 500 12.5px/1.4 var(--sans); }
+.talkr-dialer .dcn-keys-sheet :is(th, td) { text-align: left; padding: 6px 8px 6px 0; border-top: 1px solid var(--line-soft); vertical-align: top; }
+.talkr-dialer .dcn-keys-sheet th { border: 0; font-weight: 600; color: var(--muted); }

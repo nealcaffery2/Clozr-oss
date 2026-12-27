@@ -25,6 +25,7 @@ import { type Letterhead, TemplateCard, TemplatePreview } from '@/components/Tem
 const TemplateFieldsDialog = React.lazy(() => import('@/components/PdfFieldDialogs').then((m) => ({ default: m.TemplateFieldsDialog })));
 import { blockToken, blocksIn } from '@/supabase/functions/_shared/doc-blocks';
 import { diffLines, diffStat, folderAndBelow, folderTree, versionLabel } from '@/supabase/functions/_shared/doc-library';
+import { Folder as FolderIcon } from '@/lib/icons';
 
 const INK = 'var(--ink, #18181b)';
 const MUTED = 'var(--meta, #71717a)';
@@ -61,7 +62,9 @@ const NEW_DRAFT: Draft = {
   folder_id: null, expiry: '', order: '', remindFirst: '', remindRepeat: '',
 };
 
-export function TemplateLibrary({ workspaceId, onToast, onUse }: {
+export function TemplateLibrary({ workspaceId, onToast, onUse, initialKind = '' }: {
+  /** The kind the list opens filtered to (Offer Bot opens on 'offer'). */
+  initialKind?: string;
   workspaceId: number;
   onToast: (m: string) => void;
   /** Start a new contract from this template. The caller picks the person or buyer. */
@@ -80,7 +83,7 @@ export function TemplateLibrary({ workspaceId, onToast, onUse }: {
   const [picker, setPicker] = useState(false);
   const [busy, setBusy] = useState(false);
   const [dragId, setDragId] = useState<number | null>(null);
-  const [kindSel, setKindSel] = useState('');
+  const [kindSel, setKindSel] = useState(initialKind);
   const [preview, setPreview] = useState<ListedTemplate | null>(null);
   const [pdfFields, setPdfFields] = useState<PdfTemplate | null>(null);
   const [showBuiltIns, setShowBuiltIns] = useState<boolean | null>(null);
@@ -508,7 +511,7 @@ function FolderRow({ text, count, depth, on, onClick, onDrop }: { text: string; 
       onDragLeave={onDrop ? () => setOver(false) : undefined}
       onDrop={onDrop ? (e) => { e.preventDefault(); setOver(false); onDrop(); } : undefined}
       style={{ display: 'flex', alignItems: 'center', gap: '6px', width: '100%', textAlign: 'left', padding: `6px 8px 6px ${8 + depth * 12}px`, borderRadius: '7px', border: over ? `1px dashed ${GREEN}` : '1px solid transparent', background: on ? '#E7F8F1' : over ? 'var(--c-genius-soft, #f0fbf6)' : 'transparent', color: on ? GREEN : INK, fontSize: '12.5px', fontWeight: on ? 650 : 500, cursor: 'pointer', fontFamily: 'inherit' }}>
-      {depth > 0 ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg> : null}
+      {depth > 0 ? <FolderIcon aria-hidden size={12} /> : null}
       <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{text}</span>
       {count ? <span style={{ fontSize: '11px', color: MUTED }}>{count}</span> : null}
     </button>

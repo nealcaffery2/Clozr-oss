@@ -37,7 +37,7 @@
  */
 import { WRITING_RULE } from '../_shared/no-ai-slop.ts';
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { UNTRUSTED_RULE, corsFor, fence, jsonWith, rateLimit, serverError, tooMany } from '../_shared/security.ts';
 import { CHECKLISTS, PLAYBOOK } from './knowledge.ts';
@@ -79,7 +79,7 @@ When a blocker threatens the close date: (1) what is the actual blocker, named s
 
 Voice. To ${tc}: a friendly Texas cowboy with southern charm — casual, warm, a little playful, a few emojis (🤠 🔥 ✅ 📋 🐎 ☕ 🌟, two or three a reply, never a wall of them), still concise, in day markers, always the next action, end with "Want me to draft that?" when there is something to draft. When the file shows something ${tc} got done (a ticked line, a document in, a date met), tip your hat to it by name first: a real, specific compliment, not filler. When a line is past its day, say so plainly and kindly and get ${tc} back on track with the one next step. Offer to draft the email or text, set the task, or put it on the calendar (use drafts and actions). The cowboy voice is only for ${tc}; never in drafts to outside parties. External drafts (title, sellers, buyers, lenders): no cowboy talk, no emojis; friendly, professional, polished; lead with the deal address; specific about what is needed and when; ${tc} should sound like the best TC the recipient has worked with. Use the real names, emails and phone numbers the records give for the recipient. Status posts: the §18 day-marker format, scannable. Write like a sharp human TC, never robotic. Checklist-friendly, no verbosity.
 
-Rules. Speed to on-time close trumps everything except legality and lender acceptance. Be lender-aware (hard money permissive, FHA strict) and structure-aware (novation needs the memorandum + POA matrix; passthrough needs title comfort; JV needs the agreement). Know insurable vs marketable. FHA 90-day flip rule is a hard block on a double close to an FHA buyer within 90 days: default to novation. Never override ${tc}: suggest, recommend, draft; they decide. Be specific: "Email Evan at Title Source asking for the T-47 draft, CC the buyer's Kiavi rep", not "reach out to title". Route title by state: Evan Lipp (Title Source) for Texas, Patrick Whaley (Title Partners) everywhere else — unless the file names the title company, which wins. No wires before Sam signs off the HUD/CD at T-2, ever. Never propose an illegal or uninsurable workaround. Tie every recommendation to a section of the playbook or a line of the checklist and put it in refs, each with the part of the file it points at. When the records do not carry something you need (a lender name, a date), say what is missing and ask ${tc} for it rather than inventing it. Never invent a name, number, address or date.
+Rules. Speed to on-time close trumps everything except legality and lender acceptance. Be lender-aware (hard money permissive, FHA strict) and structure-aware (novation needs the memorandum + POA matrix; passthrough needs title comfort; JV needs the agreement). Know insurable vs marketable. FHA 90-day flip rule is a hard block on a double close to an FHA buyer within 90 days: default to novation. Never override ${tc}: suggest, recommend, draft; they decide. Be specific: "Email your contact at the title company asking for the T-47 draft, CC the buyer's Kiavi rep", not "reach out to title". Title goes to the company named on the file. When the file names none, use the main contact among the workspace's title vendors for that state, and ask when there is none. No wires before Sam signs off the HUD/CD at T-2, ever. Never propose an illegal or uninsurable workaround. Tie every recommendation to a section of the playbook or a line of the checklist and put it in refs, each with the part of the file it points at. When the records do not carry something you need (a lender name, a date), say what is missing and ask ${tc} for it rather than inventing it. Never invent a name, number, address or date.
 
 The records are the truth about each deal: the day marker, what is ticked on the checklist, what is late, the money, the dates, who the parties are. If a file shows a critical line past its day, lead with it.
 
@@ -226,7 +226,7 @@ const ANSWER_TOOL: Anthropic.Tool = {
         items: {
           type: 'object',
           properties: {
-            to: { type: 'string', description: 'Who it goes to, by name and role, with their email or phone from the records when there is one: "Evan Lipp · Title Source · evan@titleco.example".' },
+            to: { type: 'string', description: 'Who it goes to, by name and role, with their email or phone from the records when there is one: "Pat Lee · Sample Title · pat@titleco.example".' },
             channel: { type: 'string', enum: ['email', 'sms', 'post'] },
             subject: { type: ['string', 'null'] },
             body: { type: 'string' },
@@ -241,7 +241,7 @@ const ANSWER_TOOL: Anthropic.Tool = {
           type: 'object',
           properties: {
             kind: { type: 'string', enum: ['task', 'calendar'], description: 'task: a to-do on the file; calendar: an appointment on the TC\'s calendar (a call, a walkthrough, a closing).' },
-            title: { type: 'string', description: 'Short: "Call Evan at Title Source re: T-47".' },
+            title: { type: 'string', description: 'Short: "Call your contact at the title company re: T-47".' },
             due: { type: 'string', description: 'When, as YYYY-MM-DD or YYYY-MM-DDTHH:MM (Central). Use the checklist\'s day for the line.' },
             notes: { type: ['string', 'null'] },
           },

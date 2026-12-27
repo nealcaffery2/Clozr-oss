@@ -11,7 +11,7 @@ import {
   type InboxOwner, type OrgLine, EVERYONE, UNASSIGNED, eventTouches, lineOwners, linesFor, mergeOwnerThreads, resolveOwner, unreadThreads,
 } from '@/lib/inbox-owner';
 import { eventFacts, messageFromEvent, onTalkrEvent, useTalkrEvents } from '@/lib/talkr-events';
-import { optedOutOf } from '@/lib/inbox-folders';
+import { matchesInboxName, optedOutOf } from '@/lib/inbox-folders';
 
 export type InboxScope = {
   owner: InboxOwner;
@@ -19,7 +19,7 @@ export type InboxScope = {
   me: string | null;
   /** Every org line, with its owner. */
   lines: OrgLine[];
-  /** "My inbox", "Diego Ortiz’s inbox". */
+  /** "My inbox", "Marco Ortiz’s inbox". */
   title: string;
 };
 
@@ -103,6 +103,37 @@ export function withUnread<C extends { id: string; last_message_at: string | nul
   if (!extra.length) return recent;
   return [...recent, ...extra].sort((a, b) => (Date.parse(b.last_message_at ?? '') || 0) - (Date.parse(a.last_message_at ?? '') || 0));
 }
+
+/** Search the selected inbox beyond its recent page. */
+export function useOwnerThreadSearch(scope: InboxScope | null, enabled: boolean, query: string) {
+  const term = query.trim();
+  const key = enabled && scope && (scope.owner !== 'me' || scope.me) && term.length >= 2
+    ? JSON.stringify([scopeKey(scope), term]) : '';
+  const [result, setResult] = useState<{ key: string; rows: ConversationDto[] } | null>(null);
+  const scopeRef = useRef(scope);
+  useEffect(() => { scopeRef.current = scope; }, [scope]);
+  useEffect(() => {
+    if (!key) return;
+    let active = true;
+    const timer = setTimeout(() => {
+      const current = scopeRef.current;
+      if (!current) return;
+      void readOwnerConversations(current, { q: term, sort: 'recent' }, 200).then(async (data) => {
+        const words = term.split(/\s+/);
+        if (!active || data.conversations.length || words.length < 2) return data.conversations;
+        const fallback = await readOwnerConversations(current, { q: words.at(-1), sort: 'recent' }, 200);
+        return fallback.conversations.filter((c) => matchesInboxName(term, c.contact_name));
+      }).then(
+        (rows) => { if (active) setResult({ key, rows }); },
+        () => { if (active) setResult({ key, rows: [] }); },
+      );
+    }, 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [key, term]);
+  return result && result.key === key ? result.rows : NO_MATCHES;
+}
+
+const NO_MATCHES: ConversationDto[] = [];
 
 /**
  * The owner's threads: the newest `limit`, plus every unread one past them.

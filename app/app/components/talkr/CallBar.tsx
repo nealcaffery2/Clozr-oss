@@ -12,10 +12,11 @@
  * the full dialer — so a desk call never forces the rep into another screen.
  */
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { everyWhileVisible } from '@/lib/visible-timer';
 import { useSoftphone } from './softphoneAdapter';
+import { controlSentence } from './ActiveCall';
 import { formatDialed } from './DialerParts';
 import { Icon, HangupIcon } from './Icon';
 import { Button } from './ui';
@@ -23,6 +24,7 @@ import { PhoneText } from './CopyPhone';
 import { ProspectTime } from './ProspectTime';
 import { duration } from '@/lib/talkr-web/time';
 import { toE164 } from '@/lib/talkr';
+import { openReach } from '@/app/components/record/reach';
 
 const DARK_BTN: CSSProperties = { background: 'rgba(255,255,255,.06)', border: '1px solid var(--dark-2)', color: '#e4e4e7' };
 const PANEL_IN = {
@@ -33,10 +35,43 @@ const PANEL_IN = {
 
 type Panel = 'none' | 'keypad' | 'add' | 'transfer' | 'message';
 
+/**
+ * The call follows the rep: one live call, shown in one of three places (the
+ * Dialer's phone, this footer bar, the pop-up dialer). When it moves, the
+ * surface it lands in grows out of the box the last one left (its position
+ * and size, eased over about half a second) while its contents fade in, so it
+ * reads as one thing gliding across rather than two things swapping. Off under
+ * reduced motion. `on`: this surface is showing the call.
+ */
+let lastCallBox: { rect: DOMRect; goneAt: number } | null = null;
+export function useCallMorph(ref: RefObject<HTMLElement | null>, on: boolean): void {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!on || !el) return;
+    const to = el.getBoundingClientRect();
+    const from = lastCallBox && performance.now() - lastCallBox.goneAt < 600 ? lastCallBox.rect : null;
+    lastCallBox = null;
+    if (from && to.width && to.height && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const timing = { duration: 520, easing: 'cubic-bezier(.32,.72,0,1)' };
+      el.animate([
+        { transformOrigin: '0 0', transform: `translate(${from.left - to.left}px, ${from.top - to.top}px) scale(${from.width / to.width}, ${from.height / to.height})` },
+        { transformOrigin: '0 0', transform: 'none' },
+      ], timing);
+      for (const child of Array.from(el.children)) child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], { duration: 520, easing: 'linear' });
+    }
+    // Where this surface is when it goes, for whichever one the call lands in next.
+    const mine = { rect: to, goneAt: 0 };
+    const watch = new ResizeObserver(() => { const r = el.getBoundingClientRect(); if (r.width && r.height) mine.rect = r; });
+    watch.observe(el);
+    return () => { watch.disconnect(); mine.goneAt = performance.now(); lastCallBox = mine; };
+  }, [ref, on]);
+}
+
 export function CallBar({ V }: { V: ClozrView }) {
   const {
     callState, active, serverStatus, hangup, toggleMute, sendDigit,
     onHold, toggleHold, participants, addParticipant, transfer, completeTransfer, team,
+    controlError, controlErrorCode,
   } = useSoftphone();
   const [elapsed, setElapsed] = useState(0);
   const [panel, setPanel] = useState<Panel>('none');
@@ -55,7 +90,9 @@ export function CallBar({ V }: { V: ClozrView }) {
 
   // The full Dialer screen already is the call; the bar would only repeat it.
   // On a phone the call is a full-screen sheet (DialerPanel), never a strip.
-  const shown = callState !== 'idle' && callState !== 'wrapup' && !!active && !V.isDialer && !V.isMobile;
+  // While the pop-up dialer is open the call is there: one call, one place.
+  const shown = callState !== 'idle' && callState !== 'wrapup' && !!active && !V.isDialer && !V.isMobile && !V.dialerOpen;
+  useCallMorph(ref, shown);
 
   useEffect(() => {
     const el = ref.current;
@@ -90,6 +127,9 @@ export function CallBar({ V }: { V: ClozrView }) {
     && participants.some((p) => p.role !== 'agent' && p.state !== 'left');
 
   const toggle = (p: Panel) => setPanel((cur) => (cur === p ? 'none' : p));
+  // Hold, add call and transfer close their panel when sent: a refusal has to show on the bar itself.
+  const refusal = controlSentence(controlErrorCode, controlError);
+  const teammates = team.filter((m) => !m.is_self);
 
   const runAdd = async () => {
     if (!valid || busy) return;
@@ -116,7 +156,10 @@ export function CallBar({ V }: { V: ClozrView }) {
       setPanel('none');
       return;
     }
-    if (V.can.inbox) V.goInbox();
+    // No record for this number yet: text the number itself, not the inbox list.
+    const other = active ? (active.record.direction === 'outbound' ? active.record.to_number : active.record.from_number) : '';
+    if (ch === 'text' && other && /^\+\d{7,}$/.test(other)) openReach('text', { name: record?.name ?? '', phone: other });
+    else if (V.can.inbox) V.goInbox();
     setPanel('none');
   };
 
@@ -169,41 +212,57 @@ export function CallBar({ V }: { V: ClozrView }) {
             <span className="hidden xl:inline">Record</span>
           </Button>
         )}
-        {!V.isToday && (
-          <Button tone="ghost" onClick={V.openDialer} style={DARK_BTN}>
+        {V.can.dialer && (
+          <Button tone="ghost" onClick={V.goDialer} style={DARK_BTN} title="Back to the Dialer, with this call on its phone">
             <Icon name="phone" size={15} />
-            <span className="hidden xl:inline">Dialer</span>
+            <span className="hidden xl:inline">Back to Dialer</span>
           </Button>
         )}
-        <Button tone="ghost" onClick={toggleMute} style={btn(!!active.muted)}>
+        <Button tone="ghost" onClick={V.openDialer} style={DARK_BTN} title="Keep the call in the small pop-up dialer over this screen">
+          <Icon name="forward" size={15} />
+          <span className="hidden xl:inline">Pop out</span>
+        </Button>
+        <Button hotkey="m" tone="ghost" onClick={toggleMute} style={btn(!!active.muted)}>
           <Icon name={active.muted ? 'mic-off' : 'mic'} size={15} />
           <span className="hidden md:inline">{active.muted ? 'Unmute' : 'Mute'}</span>
+          <kbd className="dcn-k hidden xl:inline">M</kbd>
         </Button>
-        <Button tone="ghost" onClick={() => void toggleHold()} style={btn(onHold)}>
+        <Button hotkey="h" tone="ghost" onClick={() => void toggleHold()} style={btn(onHold)}>
           <Icon name="pause" size={15} />
           <span className="hidden md:inline">{onHold ? 'Resume' : 'Hold'}</span>
+          <kbd className="dcn-k hidden xl:inline">H</kbd>
         </Button>
-        <Button tone="ghost" onClick={() => toggle('keypad')} style={btn(panel === 'keypad')} aria-pressed={panel === 'keypad'}>
+        <Button hotkey="k" tone="ghost" onClick={() => toggle('keypad')} style={btn(panel === 'keypad')} aria-pressed={panel === 'keypad'}>
           <Icon name="grid" size={15} />
           <span className="hidden md:inline">Keypad</span>
+          <kbd className="dcn-k hidden xl:inline">K</kbd>
         </Button>
-        <Button tone="ghost" onClick={() => toggle('add')} style={btn(panel === 'add')} disabled={!inCall} title={!inCall ? 'Wait until the call is live' : undefined}>
+        <Button hotkey="a" tone="ghost" onClick={() => toggle('add')} style={btn(panel === 'add')} disabled={!inCall} title={!inCall ? 'Wait until the call is live' : undefined}>
           <Icon name="plus" size={15} />
           <span className="hidden md:inline">Add call</span>
+          <kbd className="dcn-k hidden xl:inline">A</kbd>
         </Button>
-        <Button tone="ghost" onClick={() => toggle('transfer')} style={btn(panel === 'transfer')} disabled={!inCall} title={!inCall ? 'Wait until the call is live' : undefined}>
+        <Button hotkey="t" tone="ghost" onClick={() => toggle('transfer')} style={btn(panel === 'transfer')} disabled={!inCall} title={!inCall ? 'Wait until the call is live' : undefined}>
           <Icon name="transfer" size={15} />
           <span className="hidden md:inline">Transfer</span>
+          <kbd className="dcn-k hidden xl:inline">T</kbd>
         </Button>
         <Button tone="ghost" onClick={() => toggle('message')} style={btn(panel === 'message')}>
           <Icon name="msg" size={15} />
           <span className="hidden md:inline">Text / Email</span>
         </Button>
-        <Button tone="red" onClick={hangup}>
+        <Button hotkey="e" tone="red" onClick={hangup}>
           <HangupIcon size={15} />
           <span className="hidden sm:inline">End</span>
+          <kbd className="dcn-k hidden xl:inline">E E</kbd>
         </Button>
       </div>
+
+      {refusal && (
+        <div role="status" data-testid="callbar-refusal" className="px-3 pb-2 md:px-5" style={{ font: '500 12px/1.4 var(--sans)', color: '#FF8A80' }}>
+          {refusal}
+        </div>
+      )}
 
       {warmPending && (
         <div className="flex items-center gap-2 px-3 pb-2 md:px-5">
@@ -289,9 +348,9 @@ export function CallBar({ V }: { V: ClozrView }) {
                 {busy ? '…' : panel === 'add' ? 'Add' : 'Transfer'}
               </Button>
             </div>
-            {team.length > 0 && (
+            {teammates.length > 0 && (
               <div className="flex flex-wrap gap-1.5">
-                {team.slice(0, 6).map((m) => (
+                {teammates.slice(0, 6).map((m) => (
                   <button
                     key={m.id}
                     type="button"

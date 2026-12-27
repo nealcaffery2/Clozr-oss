@@ -52,6 +52,7 @@ import {
   type BlockedDomainOpts, blockedSendingDomains, buyerInAudience, coldDeliverability, coldEnrollBlock, healthRates, importRefusal, isCatchAllStatus, isCompanyDomain, isRoleAddress, normalizeMailboxPassword, parseMailboxCsv,
   sendingDomainBlocked, stateOf, warmupGate, warmupGateOn, type AudienceBuyer, type AudienceSpec,
 } from '../_shared/cold-campaign.ts';
+import { LEGACY_COLD_DELIVERY } from '../_shared/legacy-sms.ts';
 import { instantlyClient } from '../_shared/instantly.ts';
 import { inboxkitClient, listInboxkitWorkspaces, pickInboxkitWorkspace } from '../_shared/inboxkit.ts';
 import { readWarmupReadings, syncWarmup, warmupKey, type WarmupReading } from '../_shared/cold-warmup.ts';
@@ -373,11 +374,16 @@ Deno.serve(async (req) => {
       }
       case 'save_campaign': {
         if (!isAdmin) return adminOnly();
-        return answered(json, await saveCampaign(admin, ws, who.user.id, b));
+        const r = await saveCampaign(admin, ws, who.user.id, b);
+        // Sequence unifier PR D: keep the canonical mirror plan in step (delivery stays on cold-campaign-tick).
+        if ('id' in r && r.id) await mirrorColdPlan(admin, ws, r.id, who.user.id);
+        return answered(json, r);
       }
       case 'launch': {
         if (!isAdmin) return adminOnly();
-        return answered(json, await launch(admin, ws, Number(b.id)));
+        const r = await launch(admin, ws, Number(b.id));
+        if (!('error' in r)) await mirrorColdPlan(admin, ws, Number(b.id), who.user.id);
+        return answered(json, r);
       }
       case 'pause_campaign':
       case 'resume_campaign': {
@@ -385,6 +391,7 @@ Deno.serve(async (req) => {
         const status = b.action === 'pause_campaign' ? 'paused' : 'active';
         const { error } = await admin.from('cold_campaigns').update({ status }).eq('workspace_id', ws).eq('id', Number(b.id)).in('status', b.action === 'pause_campaign' ? ['active'] : ['paused']);
         if (error) throw error;
+        await mirrorColdPlan(admin, ws, Number(b.id), who.user.id);
         return json({ ok: true, status });
       }
       case 'auto_enroll_campaign': {
@@ -583,6 +590,65 @@ async function saveCampaign(admin: SupabaseClient, ws: number, userId: string, b
   const { error } = await admin.from('cold_steps').insert(rows);
   if (error) throw error;
   return { ok: true, id: campaignId };
+}
+
+// Sequence unifier PR D. Mirror a cold-email campaign into the canonical model:
+// one N-step EMAIL "audience" sequence per cold campaign (contact_kind buyer),
+// faithful to the cold_steps. It does NOT send — cold-campaign-tick still
+// delivers from the mailbox pool with its own caps, window and warmup. The
+// settings.delivery='legacy_cold' marker (legacy-sms.ts) keeps plan-tick off
+// it, so a campaign never sends twice. No cold_enrollments are written here;
+// who is on the cadence stays on cold_enrollments, which the cold desk reads.
+// `active` tracks the campaign, so a draft or paused campaign's plan stays off
+// (respecting the paused cold state). Best effort: a failure never breaks the
+// campaign the admin just saved. Service role, so it writes action_plans and
+// action_plan_steps directly (plan_replace_steps), not the web lib.
+async function mirrorColdPlan(admin: SupabaseClient, ws: number, campaignId: number, by: string | null): Promise<void> {
+  try {
+    const { data: c } = await admin.from('cold_campaigns')
+      .select('id, name, status, window_start, window_end, window_days').eq('workspace_id', ws).eq('id', campaignId).maybeSingle();
+    if (!c) return;
+    const { data: steps } = await admin.from('cold_steps')
+      .select('position, delay_business_days, subject, body').eq('campaign_id', campaignId).eq('workspace_id', ws).order('position');
+    const { data: existing } = await admin.from('action_plans').select('id')
+      .eq('workspace_id', ws).eq('settings->>cold_campaign_id', String(campaignId)).maybeSingle();
+    const hhmm = (h: number) => `${String(Math.max(0, Math.min(23, Number(h) || 0))).padStart(2, '0')}:00`;
+    const days = Array.isArray(c.window_days) && c.window_days.length ? c.window_days.map(Number) : [1, 2, 3, 4, 5];
+    const settings = {
+      stop_on_reply: true, stop_on_call: false, stop_on_stage: false,
+      business_hours: { enabled: true, start: hhmm(c.window_start), end: hhmm(c.window_end), days },
+      tone: '', audience: 'buyer',
+      // PR D markers: delivery keeps plan-tick off this plan; cold_campaign_id
+      // links it back to the cold_campaigns row cold-campaign-tick delivers.
+      delivery: LEGACY_COLD_DELIVERY, cold_campaign_id: campaignId, auto_send: false,
+    };
+    const head = {
+      workspace_id: ws, name: c.name, description: null, trigger_type: 'audience',
+      trigger_value: null, trigger_event: 'Enroll an audience',
+      active: c.status === 'active', created_by: by, settings,
+    };
+    let planId = (existing as { id: number } | null)?.id ?? null;
+    if (planId) {
+      const { error } = await admin.from('action_plans').update({ ...head, updated_at: new Date().toISOString() }).eq('id', planId);
+      if (error) throw error;
+    } else {
+      const { data, error } = await admin.from('action_plans').insert(head).select('id').single();
+      if (error) throw error;
+      planId = data.id as number;
+    }
+    // One email step per cold_step; delay is each step's own wait (business days
+    // read as calendar days — a hint, the real cadence stays on cold_steps).
+    let cum = 0;
+    const planSteps = (steps ?? []).map((s: Any) => {
+      const mins = Math.max(0, Number(s.delay_business_days) || 0) * 1440;
+      cum += mins;
+      return { channel: 'email', delay_minutes: mins, delay_hours: Math.round(cum / 60), title: null, body: String(s.body ?? ''), subject: String(s.subject ?? ''), config: {} };
+    });
+    const { error } = await admin.rpc('plan_replace_steps', { p_plan: planId, p_steps: planSteps });
+    if (error) throw error;
+  } catch (e) {
+    console.error('mirrorColdPlan', campaignId, e instanceof Error ? e.message : e);
+  }
 }
 
 async function launch(admin: SupabaseClient, ws: number, id: number) {

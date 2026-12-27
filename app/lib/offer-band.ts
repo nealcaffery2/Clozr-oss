@@ -3,5 +3,6 @@
 // writes exactly what the card shows.
 
 export {
-  OFFER_BAND_GAP, type Band, type BandInput, bandOfRow, editOfferBand, offerBand, offerBandColumns,
+  OFFER_BAND_GAP, type Band, type BandInput, type HandBasis, type HandRelease, bandOfRow, editOfferBand,
+  handHoldColumns, handReleaseNote, heldOverMao, offerBand, offerBandColumns,
 } from '@/supabase/functions/_shared/offer-band';

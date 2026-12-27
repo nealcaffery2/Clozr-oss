@@ -2,7 +2,7 @@
  * POST /ingest — the one door into CLOZR.
  *
  * CLOZR ships as a static export, so it has no server of its own. This edge
- * function is the whole server surface: Deal Machine, Talkr, COMPR and buyr all
+ * function is the whole server surface: lead sources, Talkr and an underwriting app all
  * post the same envelope here and a thin adapter on their side maps their shape
  * into it. Adding a sixth source should be a day, not a project.
  *
@@ -31,10 +31,13 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { type SupabaseClient, createClient } from 'jsr:@supabase/supabase-js@2';
 import { ALLOW_HEADERS, HARDENING, clientIp, rateLimit, serverError, tooMany } from '../_shared/security.ts';
-import { type Flat, buyBoxFromFlat, fillOnly, flatToEnvelope, jotAnswersFromRaw, jotformToFlat } from '../_shared/flat.ts';
+import { type Flat, buyBoxCriteriaFromFlat, buyBoxFromFlat, fillOnly, flatToEnvelope, jotAnswersFromRaw, jotformToFlat, keyTakesSource, withKeyDefaults } from '../_shared/flat.ts';
 import { dealColumns, dealLinks, hasDealFacts, ilikeExact, nameIsAddress } from '../_shared/ingest-deal.ts';
-import { hasRoundRobin, roundRobinLead } from '../_shared/round-robin.ts';
-import { mergedIntoId, pickLiveSeller, type SellerMatchRow } from '../_shared/seller-match.ts';
+import { hasRoundRobin, queueLead, roundRobinLead } from '../_shared/round-robin.ts';
+import { resolveOrCreateSeller } from '../_shared/seller-resolve.ts';
+import { phoneKey, phoneKeyVariants } from '../_shared/voice-agent.ts';
+import { allowedAgents } from '../_shared/agent-call.ts';
+import { pullAgentCallSoon } from '../_shared/agent-call-pull.ts';
 
 const FLAT_SOURCES = new Set(['zapier', 'jotform']);
 
@@ -97,54 +100,45 @@ type Db = SupabaseClient;
 /** Supabase's edge runtime keeps the isolate alive for this promise after the response. */
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
-const SELLER_MATCH_COLS = 'id, phone, archived_at, tags, lead_stage, notes';
+/**
+ * A partner with no phone is still one contact across many deals: find them by
+ * email or as a company already in CLOZR (resolve_or_create_seller, 571, look
+ * only), before ingest_apply would make a new contact per property. A person's
+ * bare name never matches: "John Smith" is many people.
+ */
+async function findPartner(db: Db, ws: number, person: Record<string, unknown>): Promise<number | null> {
+  const text = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+  const { data } = await resolveOrCreateSeller(db, ws, {
+    email: text(person.email), company: text(person.company) || text(person.name), lookupOnly: true,
+  });
+  return data?.seller_id ?? null;
+}
 
-/** Follow merged-into pointers so the map holds every row resolveLiveSeller needs. */
-async function loadMergeChain(db: Db, ws: number, seeds: SellerMatchRow[]): Promise<Map<number, SellerMatchRow>> {
-  const byId = new Map<number, SellerMatchRow>();
-  const queue: number[] = [];
-  const push = (row: SellerMatchRow) => {
-    if (byId.has(row.id)) return;
-    byId.set(row.id, row);
-    const next = mergedIntoId(row);
-    if (next != null) queue.push(next);
-  };
-  for (const row of seeds) push(row);
-  let fetched = 0;
-  while (queue.length && fetched < 8) {
-    const id = queue.shift()!;
-    if (byId.has(id)) continue;
-    fetched++;
-    const { data } = await db.from('sellers').select(SELLER_MATCH_COLS).eq('workspace_id', ws).eq('id', id).maybeSingle();
-    if (data) push(data as SellerMatchRow);
-  }
-  return byId;
+/** The live seller a phone or email belongs to (571's matcher, look only). */
+async function sellerByContact(db: Db, ws: number, person: { phone?: string; email?: string } | undefined): Promise<number | null> {
+  if (!person?.phone && !person?.email) return null;
+  const { data } = await resolveOrCreateSeller(db, ws, { phone: person.phone, email: person.email, lookupOnly: true });
+  return data?.seller_id ?? null;
 }
 
 /**
- * A partner with no phone is still one contact across many deals: find them
- * by email, then by name, before ingest_apply would make a new contact per
- * property. An archived or merged seller is never the contact: a merged-into
- * pointer is followed to the live seller. Returns that contact, if any.
+ * instant_offer.log, after its entry is on the log: the key's tags, and the
+ * answers that belong in the seller's own columns (condition, timeline, what
+ * they owe). Only blanks are filled: a rep's edit is never overwritten by a form.
  */
-async function findPartner(db: Db, ws: number, person: Record<string, unknown>): Promise<{ id: number; phone: string | null } | null> {
-  const email = typeof person.email === 'string' ? person.email.trim() : '';
-  const name = typeof person.name === 'string' ? person.name.trim() : '';
-  for (const [col, v] of [['email', email], ['name', name]] as const) {
-    if (!v) continue;
-    const { data } = await db.from('sellers').select(SELLER_MATCH_COLS).eq('workspace_id', ws)
-      .ilike(col, ilikeExact(v))
-      .order('archived_at', { ascending: true, nullsFirst: true })
-      .order('id')
-      .limit(20);
-    const seeds = (data ?? []) as SellerMatchRow[];
-    if (!seeds.length) continue;
-    const byId = await loadMergeChain(db, ws, seeds);
-    const liveId = pickLiveSeller(seeds.map((r) => r.id), byId);
-    if (liveId == null) continue;
-    return { id: liveId, phone: byId.get(liveId)?.phone ?? null };
-  }
-  return null;
+async function applyOfferExtras(db: Db, ws: number, sellerId: number, env: { lead?: { tags?: string[] }; fill?: Record<string, unknown> }) {
+  const fill = env.fill ?? {};
+  const tags = env.lead?.tags ?? [];
+  if (!tags.length && !Object.keys(fill).length) return;
+  const { data: row } = await db.from('sellers').select(['tags', ...Object.keys(fill)].join(',')).eq('workspace_id', ws).eq('id', sellerId).maybeSingle();
+  if (!row) return;
+  const have = row as unknown as Record<string, unknown>;
+  const patch: Record<string, unknown> = fillOnly(have, fill);
+  const merged = [...new Set([...((have.tags as string[] | null) ?? []), ...tags])];
+  if (merged.length !== ((have.tags as string[] | null) ?? []).length) patch.tags = merged;
+  if (!Object.keys(patch).length) return;
+  const { error } = await db.from('sellers').update(patch).eq('workspace_id', ws).eq('id', sellerId);
+  if (error) console.error('ingest instant offer extras', { seller: sellerId, error: error.message });
 }
 
 /**
@@ -225,7 +219,7 @@ Deno.serve(async (req) => {
 
   // Service role: the senders are trusted machines and RLS has no session to
   // scope. The workspace comes from the key, never from the request body, so a
-  // stolen Deal Machine key still cannot write into another workspace.
+  // stolen lead-source key still cannot write into another workspace.
   const db = createClient(
     Deno.env.get('SUPABASE_URL')!,
     Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
@@ -278,32 +272,72 @@ Deno.serve(async (req) => {
         creates: createsOf(src.settings as { creates?: string } | null),
       });
     }
+    // The key's own tags and lead source (settings.tags / .lead_source), e.g. deal-submit on the /dealsubmit form.
+    flat = withKeyDefaults(flat, src.settings as { tags?: string; lead_source?: string } | null);
     // No external_id: a hash of the body, so a Zap that replays a step dedupes.
     const sourceId = flat.external_id ? String(flat.external_id) : `sha:${await sha256(JSON.stringify(flat))}`;
     const envelope = flatToEnvelope(src.name, flat, sourceId);
     if ('error' in envelope) return json({ ok: false, error: envelope.error }, 422);
 
+    // call.log: a voice agent's browser call. Nothing for SQL to write; the call is pulled and filed after the reply.
+    if (envelope.type === 'call.log') {
+      const agents = allowedAgents(src.settings);
+      if (!agents.length) return json({ ok: false, error: 'this key cannot file agent calls' }, 403);
+      const sellerId = await sellerByContact(db, src.workspace_id, envelope.person);
+      if (!sellerId) return json({ ok: true, matched: false, id: null }, 200);
+      EdgeRuntime.waitUntil(pullAgentCallSoon(db, { ws: src.workspace_id, sellerId, phone: envelope.person?.phone }, envelope.call!.conversation_id, agents));
+      return json({ ok: true, matched: true, id: sellerId, kind: 'seller', call: 'queued' }, 200);
+    }
+
     const { data, error } = await db.rpc('ingest_apply_flat', { p_workspace_id: src.workspace_id, p_envelope: envelope });
     if (error) return serverError(CORS, `ingest_apply_flat failed source=${src.name} source_id=${sourceId}`, error);
     void db.from('ingest_sources').update({ last_used_at: new Date().toISOString() }).eq('id', src.id);
+    // instant_offer.log: its tags and due-diligence answers, and the call it came from. Run on a
+    // redelivery too: both only fill what is missing.
+    if (envelope.type === 'instant_offer.log') {
+      const hit = data as { matched?: boolean; kind?: string; id?: number } | null;
+      if (hit?.matched && hit.kind === 'seller' && hit.id) {
+        await applyOfferExtras(db, src.workspace_id, hit.id, envelope);
+        const agents = allowedAgents(src.settings);
+        if (envelope.call && agents.length) {
+          EdgeRuntime.waitUntil(pullAgentCallSoon(db, { ws: src.workspace_id, sellerId: hit.id, phone: envelope.person?.phone }, envelope.call.conversation_id, agents));
+        }
+      }
+      return json(data, 200);
+    }
     // Settings → Round robin: a new seller lead goes to the next rep on this key's rotation.
     // An edited submission sent again patches its record ({updated: true}, migration 132): not a new lead, no new rep.
     const applied = data as { deduped?: boolean; updated?: boolean; kind?: string; id?: number } | null;
     // A buy-box form (the website's buyers list) also fills the buyer's criteria columns, never over what is there.
+    // Columns in Clozr's codes, plus the criteria parts no column carries (where they buy,
+    // strategies), then a match like a buyer added by hand (lib/crm-write createBuyer).
     if (applied?.kind === 'buyer' && applied.id) {
       const box = buyBoxFromFlat(flat);
-      if (Object.keys(box).length) {
-        const { data: row } = await db.from('buyers').select(Object.keys(box).join(',')).eq('id', applied.id).eq('workspace_id', src.workspace_id).maybeSingle();
-        const patch = row ? fillOnly(row as Record<string, unknown>, box) : {};
+      const extra = buyBoxCriteriaFromFlat(flat);
+      if (Object.keys(box).length || Object.keys(extra).length) {
+        const { data: row } = await db.from('buyers').select(['status', 'criteria', ...Object.keys(box)].join(',')).eq('id', applied.id).eq('workspace_id', src.workspace_id).maybeSingle();
+        const have = (row ?? null) as unknown as Record<string, unknown> | null;
+        const patch: Record<string, unknown> = have ? fillOnly(have, box) : {};
+        const criteria = (have?.criteria && typeof have.criteria === 'object' ? have.criteria : {}) as Record<string, unknown>;
+        const missing = fillOnly(criteria, extra);
+        // Locations travel with their prefs: an empty saved box carries `locations: {cities: [], …}`.
+        if (missing.location_prefs) missing.locations = extra.locations;
+        if (have && Object.keys(missing).length) patch.criteria = { ...criteria, ...missing };
         if (Object.keys(patch).length) {
           const { error: boxErr } = await db.from('buyers').update(patch).eq('id', applied.id).eq('workspace_id', src.workspace_id);
           if (boxErr) console.error('ingest buy box', { buyer: applied.id, error: boxErr.message });
+          // A prospect waits on a list: matching one puts it on a blast.
+          else if (!/prospect|inactive/i.test(String(have?.status ?? ''))) {
+            const { error: matchErr } = await db.rpc('match_buyer', { p_buyer_id: applied.id });
+            if (matchErr) console.error('ingest match buyer', { buyer: applied.id, error: matchErr.message });
+          }
         }
       }
     }
-    if (hasRoundRobin(src.settings) && applied && !applied.deduped && !applied.updated && applied.kind === 'seller') {
-      const rr = await roundRobinLead(db, src.id, applied.id);
-      if (rr?.assigned) return json({ ...applied, assigned_to: rr.user_id }, 200);
+    if (applied && !applied.deduped && !applied.updated && applied.kind === 'seller') {
+      const rr = hasRoundRobin(src.settings) ? await roundRobinLead(db, src.id, applied.id) : null;
+      const queued = await queueLead(db, src.workspace_id, src.settings, applied.id);
+      if (rr?.assigned || queued) return json({ ...applied, ...(rr?.assigned ? { assigned_to: rr.user_id } : {}), ...(queued ? { queued: true } : {}) }, 200);
     }
     return json(data, 200);
   }
@@ -323,7 +357,7 @@ Deno.serve(async (req) => {
 
   // The key decides who you are; claiming a different source in the body is a
   // mistake worth failing loudly rather than silently rewriting.
-  if (body.source !== src.name) {
+  if (!keyTakesSource(src.name, src.settings as { also_sources?: unknown } | null, String(body.source))) {
     return json({ error: `key is for source "${src.name}", body says "${body.source}"` }, 422);
   }
 
@@ -348,9 +382,8 @@ Deno.serve(async (req) => {
     if (nameIsAddress(person.name, line1)) person.name = nameIsAddress(person.company, line1) ? undefined : person.company;
     if (!person.phone) {
       const partner = await findPartner(db, ws, person);
-      if (partner?.phone) person.phone = partner.phone; // ingest_apply merges on the phone key
-      else if (partner) {
-        partnerId = partner.id;
+      if (partner != null) {
+        partnerId = partner;
         delete person.name; // ingest_apply then creates no contact; the partner is attached below
       }
     }
@@ -395,6 +428,16 @@ Deno.serve(async (req) => {
     const rr = await roundRobinLead(db, src.id, applied.seller_id);
     if (rr?.assigned) extra.assigned_to = rr.user_id;
   }
+  // The key's own tags (settings.tags, as on the flat path), so a source's
+  // leads can be filtered in People. New sellers only, merged into what they have.
+  const keyTags = String((src.settings as { tags?: string } | null)?.tags ?? '').split(',').map((t) => t.trim()).filter(Boolean);
+  if (keyTags.length && !applied.deduped && applied.seller_id) {
+    const { data: s } = await db.from('sellers').select('tags').eq('workspace_id', ws).eq('id', applied.seller_id).maybeSingle();
+    const tags = [...new Set([...(((s as { tags?: string[] | null } | null)?.tags) ?? []), ...keyTags])];
+    const { error: tagErr } = await db.from('sellers').update({ tags }).eq('workspace_id', ws).eq('id', applied.seller_id);
+    if (tagErr) console.error('ingest key tags', { seller: applied.seller_id, error: tagErr.message });
+  }
+  if (!applied.deduped && applied.seller_id && await queueLead(db, ws, src.settings, applied.seller_id)) extra.queued = true;
 
   touch();
   return json({ ...(data as Record<string, unknown>), ...extra }, 200);

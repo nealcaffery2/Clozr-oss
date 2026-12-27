@@ -89,7 +89,7 @@ function SellerBox({ V, ch, personId }: { V: ClozrView; ch: 'text' | 'email'; pe
   };
   return (
     <ReachFrame
-      V={V} isEmail={isEmail} name={who.name} stuck={V.screen === 'person' && V.P.id !== personId}
+      V={V} isEmail={isEmail} name={who.name} stuck={V.screen === 'person' && V.P.id !== personId} toPhone={phone}
       thread={(V.reachFeed || []).filter((m) => m.channel === (isEmail ? 'email' : 'text'))}
       emptyThread="Nothing on this record yet. A send lands here, on the timeline and in Inbox."
       to={<><b style={{ color: 'var(--ink, #18181b)' }}>{who.name}</b> · <b style={{ color: 'var(--ink, #18181b)' }}>{isEmail ? (email || 'no email yet') : (phone || 'no number yet')}</b></>}
@@ -131,8 +131,8 @@ function TargetBox({ V, reach }: { V: ClozrView; reach: NonNullable<ReachState> 
   };
   const merge = () => fieldsFor(recipient, rep, isEmail ? (recipient.phone ?? '') : (toE164(to) ?? to));
   const blocked = isEmail
-    ? (to.includes('@') ? null : t.editableTo ? 'Type the address to send to' : 'No email on file for ' + name)
-    : (toE164(to) ? null : t.editableTo ? 'Type a mobile number to text' : 'No mobile number on file for ' + name);
+    ? (to.includes('@') ? null : 'Type the address to send to')
+    : (toE164(to) ? null : 'Type a mobile number to text');
   const workspaceId = V.liveIds?.workspaceId ?? null;
   const filedOn = rec ? `${rec.kind === 'seller' ? 'Seller' : 'Buyer'} record: ${rec.name}` : buyerId ? 'Filed on this buyer' : sellerId ? 'Filed on this seller' : null;
 
@@ -172,17 +172,18 @@ function TargetBox({ V, reach }: { V: ClozrView; reach: NonNullable<ReachState> 
     done('Email sent to ' + name + (r.data.tracked ? ' · read receipt on' : ''));
   };
 
-  const toLine = t.editableTo ? (
-    <input value={to} onChange={(e) => setTo(e.target.value)} autoFocus aria-label={isEmail ? 'To address' : 'To number'}
+  // Always editable: the rep can clear the address on file and send to one of their choosing.
+  const toLine = (
+    <input value={to} onChange={(e) => setTo(e.target.value)} autoFocus={!!t.editableTo} aria-label={isEmail ? 'To address' : 'To number'}
       placeholder={isEmail ? 'name@example.com' : '(512) 555-0134'} inputMode={isEmail ? 'email' : 'tel'}
       style={{ border: 0, outline: 0, font: 'inherit', fontSize: V.isMobile ? '16px' : 'inherit', fontWeight: 600, color: 'var(--ink, #18181b)', flex: 1, minWidth: 0, background: 'transparent' }} />
-  ) : <b style={{ color: 'var(--ink, #18181b)' }}>{to || (isEmail ? 'no email on file' : 'no number on file')}</b>;
+  );
 
   return (
     <ReachFrame
       V={V} isEmail={isEmail} name={name}
       thread={[]} emptyThread={filedOn ? filedOn + '. The send lands on its timeline and in Inbox.' : 'Not in CLOZR yet. The send still lands in Inbox.'}
-      to={toLine} toFlex={!!t.editableTo}
+      to={toLine} toFlex toPhone={isEmail ? null : to}
       subject={subject} setSubject={setSubject} body={body} setBody={setBody}
       audience={t.audience ?? rec?.kind ?? 'any'} merge={merge}
       blocked={blocked} sending={sending}
@@ -197,10 +198,12 @@ type ThreadRow = { id: string; out?: boolean; time: string; body?: string; title
 const RING = '0 0 0 1px rgba(0,0,0,.08), 0 1px 2px -1px rgba(0,0,0,.08), 0 2px 4px 0 rgba(0,0,0,.04)';
 const MD = '0 0 0 1px rgba(0,0,0,.06), 0 1px 1px -.5px rgba(0,0,0,.06), 0 3px 3px -1.5px rgba(0,0,0,.06), 0 6px 6px -3px rgba(0,0,0,.06), 0 12px 12px -6px rgba(0,0,0,.06)';
 
-function ReachFrame({ V, isEmail, name, stuck, thread, emptyThread, to, toFlex, subject, setSubject, body, setBody, audience, merge, blocked, sending, onSend, onClose, bodyAutoFocus = true }: {
+function ReachFrame({ V, isEmail, name, stuck, thread, emptyThread, to, toPhone, toFlex, subject, setSubject, body, setBody, audience, merge, blocked, sending, onSend, onClose, bodyAutoFocus = true }: {
   V: ClozrView; isEmail: boolean; name: string; stuck?: boolean;
   thread: ThreadRow[]; emptyThread: string;
   to: React.ReactNode; toFlex?: boolean;
+  /** The number a text goes to, so the From box can name the line it was last texted on. */
+  toPhone?: string | null;
   subject: string; setSubject: (v: string) => void;
   body: string; setBody: (v: string) => void;
   audience: 'seller' | 'buyer' | 'any';
@@ -313,7 +316,7 @@ function ReachFrame({ V, isEmail, name, stuck, thread, emptyThread, to, toFlex, 
           <Icon name="template" size={14} /> Template
         </button>
         <EmojiButton onPick={(emoji) => setBody(insertAtCaret(textRef.current, body, emoji))} />
-        {!isEmail ? <SmsFromPicker compact /> : null}
+        {!isEmail ? <SmsFromPicker compact to={toPhone} /> : null}
         <span role="status" style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', flex: 1, minWidth: '120px' }}>
           {blocked ?? '⌘ Enter sends · stays docked while you browse'}
         </span>

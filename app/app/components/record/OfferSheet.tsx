@@ -36,17 +36,19 @@ export function OfferSheet({ V }: { V: ClozrView }) {
   // Live: what the workspace rule would offer now (Settings › Offers), when it has an answer.
   const ws = V.liveIds?.workspaceId ?? null;
   const sid = V.liveIds?.sellerId ?? null;
+  // The submission on screen: a seller with several (a partner) is priced off this house, not their newest.
+  const did = V.liveIds?.dealId ?? null;
   useEffect(() => {
     if (ws == null || sid == null) return;
     let gone = false;
-    void priceOffer(ws, sid).then((r) => {
+    void priceOffer(ws, sid, did).then((r) => {
       if (gone || !r.ok || r.data.amount == null) return;
       setAmount((cur) => (cur && parseMoney(cur) !== V.offerCard.mao ? cur : Math.round(r.data.amount!).toLocaleString('en-US')));
       setBasis('Workspace rule · ' + r.data.basis);
     });
     return () => { gone = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ws, sid]);
+  }, [ws, sid, did]);
 
   const n = parseMoney(amount);
   const why = !n ? (amount.trim() && parseDollars(amount).error) || 'Enter an amount to log the offer.' : '';

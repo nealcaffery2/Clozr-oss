@@ -27,10 +27,12 @@ import type { Json } from './database.types';
 type Note = { freq: number; at: number; dur: number; peak: number; type?: OscillatorType };
 
 import { notificationPermission, requestNotificationPermission, showDesktopNotification } from './desktop-notify';
+import { isSilent } from './silent-mode';
 
 export const RINGTONES = {
-  classic: { label: 'Classic', period: 5, notes: [
-    { freq: 440, at: 0, dur: 1.8, peak: 0.07 }, { freq: 480, at: 0, dur: 1.8, peak: 0.07 },
+  // North American ring: 440 + 480 Hz, 2 s on, 4 s off. Any other cadence reads as foreign.
+  classic: { label: 'Classic', period: 6, notes: [
+    { freq: 440, at: 0, dur: 2, peak: 0.07 }, { freq: 480, at: 0, dur: 2, peak: 0.07 },
   ] },
   trill: { label: 'Double trill', period: 3, notes: [
     { freq: 400, at: 0, dur: 0.4, peak: 0.07 }, { freq: 450, at: 0, dur: 0.4, peak: 0.07 },
@@ -72,6 +74,7 @@ export const NOTIFY_EVENTS = {
   appointment: { label: 'Appointment set', hint: 'A wrap-up books an appointment', tone: 'triad' },
   lead: { label: 'New lead', hint: 'A new seller lands in CLOZR (call within 60 seconds)', tone: 'triad' },
   contract: { label: 'Contract request', hint: 'Acquisitions asks the TC for a contract from a call', tone: 'request' },
+  offer: { label: 'Offer counter or accept', hint: 'A seller counters or accepts from the offer email', tone: 'request' },
 } satisfies Record<string, { label: string; hint: string; tone: ToneId }>;
 export type NotifyEvent = keyof typeof NOTIFY_EVENTS;
 
@@ -117,7 +120,14 @@ export type PhoneAudioPrefs = {
   /** `customUrl`: an uploaded MP3 (data URL) or HTTPS link that plays instead of the built-in tone. */
   events: Record<NotifyEvent, { on: boolean; tone: ToneId; customUrl?: string | null }>;
   inputDeviceId: string | null;
+  /** The call itself: where the caller is heard. */
   outputDeviceId: string | null;
+  /**
+   * Alerts (texts, missed calls, desktop notifications): null is the system
+   * default. Absent until picked, and then alerts follow outputDeviceId, as
+   * they did before they could differ (alertDeviceFor).
+   */
+  notifyDeviceId?: string | null;
   echoCancellation: boolean;
   noiseSuppression: boolean;
   autoGainControl: boolean;
@@ -182,8 +192,8 @@ export function setAudioUser(id: string | null): void {
 /** profiles.phone_audio: a PhoneAudioPrefs with anything missing. */
 export type CloudAudioPrefs = Partial<Omit<PhoneAudioPrefs, 'events'>> & { events?: Partial<PhoneAudioPrefs['events']> };
 
-/** Mic, speaker and ring device: facts about the desk, never in the row. */
-const DESK_KEYS = new Set<string>(['inputDeviceId', 'outputDeviceId', 'ringDeviceId']);
+/** Mic, speaker, ring and alert device: facts about the desk, never in the row. */
+const DESK_KEYS = new Set<string>(['inputDeviceId', 'outputDeviceId', 'ringDeviceId', 'notifyDeviceId']);
 
 /** What the row holds: everything but the desk's devices. A data: URL (a file this browser could keep nowhere else) stays out too. */
 export function cloudAudioPrefs(p: PhoneAudioPrefs): CloudAudioPrefs {
@@ -193,16 +203,28 @@ export function cloudAudioPrefs(p: PhoneAudioPrefs): CloudAudioPrefs {
   return out;
 }
 
-/** Sign-in: the account's choices win, except which mic, speaker and ring device, which stay this browser's. */
+/** Sign-in: the account's choices win, except which mic, speaker, ring and alert device, which stay this browser's. */
 export function mergeAudioPrefs(local: PhoneAudioPrefs, cloud: CloudAudioPrefs | null | undefined): PhoneAudioPrefs {
   if (!cloud) return local;
   const events = { ...local.events };
   for (const [k, e] of Object.entries(cloud.events ?? {})) events[k as NotifyEvent] = { ...local.events[k as NotifyEvent], ...e };
-  return {
+  const merged: PhoneAudioPrefs = {
     ...local, ...cloud, events,
     inputDeviceId: local.inputDeviceId, outputDeviceId: local.outputDeviceId, ringDeviceId: local.ringDeviceId,
   };
+  // Never picked here stays unpicked, so alerts keep following the call speaker.
+  if (local.notifyDeviceId === undefined) delete merged.notifyDeviceId;
+  else merged.notifyDeviceId = local.notifyDeviceId;
+  return merged;
 }
+
+/** Where alerts play: the alert device once picked (null = system default), else the call speaker. */
+export function alertDeviceFor(p: PhoneAudioPrefs): string | null {
+  return p.notifyDeviceId === undefined ? p.outputDeviceId : p.notifyDeviceId;
+}
+
+/** Sounds that belong to the call you are on, so they play where the call does (the headset). */
+const CALL_TONES = new Set<NotifyEvent>(['connected', 'ended']);
 
 async function pullCloudPrefs(id: string): Promise<void> {
   const db = supabase;
@@ -514,6 +536,7 @@ export function installAudioUnlock(): () => void {
   const unlock = () => {
     const c = audioContext(true);
     if (c?.state === 'suspended') void c.resume().catch(() => undefined);
+    if (incomingRingRequested && !ring) startRing();
     if (c?.state === 'running') remove();
   };
   const remove = () => {
@@ -784,8 +807,9 @@ export async function setEventSoundFromFile(event: NotifyEvent, file: File): Pro
 export function previewEvent(event: NotifyEvent, p: PhoneAudioPrefs = getAudioPrefs()): void {
   const e = p.events[event];
   if (!e) return;
-  if (e.customUrl) previewCustomUrl(e.customUrl, p.notifyVolume, p.outputDeviceId);
-  else previewTone(e.tone, p.notifyVolume, p.outputDeviceId);
+  const device = CALL_TONES.has(event) ? p.outputDeviceId : alertDeviceFor(p);
+  if (e.customUrl) previewCustomUrl(e.customUrl, p.notifyVolume, device);
+  else previewTone(e.tone, p.notifyVolume, device);
 }
 
 /** Use an uploaded audio file (up to 10 MB) as the ringtone or the dial-out wait music. */
@@ -835,20 +859,34 @@ export function isBellCategoryMuted(cat: string): boolean {
   return bellMuteChecker(cat);
 }
 
-export function playEvent(event: NotifyEvent, detail?: string, dedupeKey?: string): void {
+/**
+ * `inEar`: a tone for the call you are on (call waiting), so it plays on the
+ * call speaker rather than the alert device across the room.
+ */
+export function playEvent(event: NotifyEvent, detail?: string, dedupeKey?: string, opts?: { inEar?: boolean }): void {
   const p = getAudioPrefs();
   const e = p.events[event];
   if (!e?.on) return;
+  const callTone = CALL_TONES.has(event) || !!opts?.inEar;
+  // Silent mode: no alert sound and no desktop notification. A tone for the
+  // call already on the line still plays.
+  if (!callTone && isSilent()) return;
   if (dedupeKey) {
     const now = Date.now();
     const last = recentSounds.get(dedupeKey);
     if (last != null && now - last < SOUND_DEDUPE_MS) return;
     recentSounds.set(dedupeKey, now);
   }
-  if (e.customUrl) playAlertUrl(e.customUrl, p.notifyVolume, p.outputDeviceId, e.tone);
-  else previewTone(e.tone, p.notifyVolume, p.outputDeviceId);
+  const device = callTone ? p.outputDeviceId : alertDeviceFor(p);
+  if (e.customUrl) playAlertUrl(e.customUrl, p.notifyVolume, device, e.tone);
+  else previewTone(e.tone, p.notifyVolume, device);
   if (p.desktopNotifications) {
-    showDesktopNotification({ title: NOTIFY_EVENTS[event].label, body: detail, tag: `clozr:${event}` });
+    // The operating system's own notification sound always plays on the
+    // system default output. With alerts sent to a chosen speaker, the page
+    // plays the tone there and the notification stays quiet, rather than
+    // sounding a second time in the headset.
+    const routed = !!device && device !== 'default' && outputSelectionSupported() && userHasActed();
+    showDesktopNotification({ title: NOTIFY_EVENTS[event].label, body: detail, tag: `clozr:${event}`, silent: routed });
   }
 }
 
@@ -878,11 +916,13 @@ function playAlertUrl(url: string, volume: number, deviceId: string | null, fall
 type SynthRing = { kind: 'synth'; timer: ReturnType<typeof setInterval>; gain: GainNode };
 type FileRing = { kind: 'file'; el: HTMLAudioElement };
 let ring: SynthRing | FileRing | null = null;
+let incomingRingRequested = false;
 
 /**
  * `onUnplayable` runs when the source itself will not load: a link that is a
  * web page (YouTube), a host the page's CSP blocks, a 404. Without it that
- * ring was silent. An autoplay refusal is not that, and keeps the file.
+ * ring was silent. An autoplay refusal also uses the built-in fallback
+ * without treating the saved file as broken.
  */
 function startCustomLoop(url: string, volume: number, deviceId: string | null, onUnplayable?: () => void): boolean {
   const src = playable(url);
@@ -895,10 +935,11 @@ function startCustomLoop(url: string, volume: number, deviceId: string | null, o
       void (el as HTMLAudioElement & { setSinkId(id: string): Promise<void> }).setSinkId(deviceId).catch(() => undefined);
     }
     void el.play().catch((e: unknown) => {
-      if ((e as { name?: string })?.name === 'NotAllowedError') return;
       if (ring?.kind !== 'file' || ring.el !== el) return;
-      ring = null;
-      ringFellBack('the file would not play (a bad link, or a host this page cannot load)');
+      stopRingPlayback();
+      if ((e as { name?: string })?.name !== 'NotAllowedError') {
+        ringFellBack('the file would not play (a bad link, or a host this page cannot load)');
+      }
       onUnplayable?.();
     });
     ring = { kind: 'file', el };
@@ -979,7 +1020,7 @@ function beginRing(outgoing = false): void {
       const mine = ring;
       void loadUploadedSounds(p).then(() => {
         if (!mine || ring !== mine) return;
-        stopRing();
+        stopRingPlayback();
         if (!playFile(url)) {
           ringFellBack('the uploaded file is not on this browser (uploads stay in the browser they were added in)');
           fallBack();
@@ -988,14 +1029,18 @@ function beginRing(outgoing = false): void {
       return;
     }
   }
-  if (!startSynthLoop({ ...p, ringtone: src.ringtone })) ring = null;
+  // On `device`, like the two paths above: without it the built-in tone (what
+  // most reps have) played outbound ringback on the ringtone device, which
+  // unset is the system default, so the headset call rang on the laptop.
+  if (!startSynthLoop({ ...p, ringtone: src.ringtone, ringDeviceId: device })) ring = null;
 }
 
-/** Loop the user's ringtone until stopRing(). No-op when "ring on this device" is off. */
+/** Loop the user's ringtone until stopRing(). No-op when "ring on this device" is off, or in silent mode. */
 export function startRing(): void {
   if (ring) return;
   const p = getAudioPrefs();
-  if (!p.ringOnDevice) return;
+  if (!p.ringOnDevice || isSilent()) return;
+  incomingRingRequested = true;
   beginRing();
 }
 
@@ -1005,14 +1050,22 @@ export function startRing(): void {
  * Independent of ringOnDevice (desk can stay silent for inbound while still
  * hearing dial-out ringback).
  */
-export function startOutgoingRing(): void {
+export function startOutgoingRing(force = false): void {
   if (ring) return;
   const p = getAudioPrefs();
-  if (!p.outgoingRingback) return;
+  // `force`: a dial session's lines ring on Talkr's side, so with the rep's
+  // own ringback off there is no carrier ring to hear instead, only silence
+  // (Morgan, 2026-11-24: "no sound, just power dialing").
+  if (!force && !p.outgoingRingback) return;
   beginRing(true);
 }
 
 export function stopRing(): void {
+  incomingRingRequested = false;
+  stopRingPlayback();
+}
+
+function stopRingPlayback(): void {
   if (!ring) return;
   const current = ring;
   ring = null;

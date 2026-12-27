@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { buyerFind, cachedPersonKey, personFind, recentRecords, recordKey, recordRank, recordRanker, searchList, searchRecords } from '../lib/record-search';
 
 const prop = (addr: string, city: string, zip: string) => ({ addr, city, st: 'TX', zip, apn: '' });
-const kara = { id: 's1', name: 'Kara Mitchell', phone: '(210) 555-0136', email: 'kara@mail.com', source: 'PPC', tags: ['hot'], market: 'San Antonio', property: prop('44 Benton Ct', 'San Antonio', '78201'), lastCommTs: 50 };
+const kara = { id: 's1', name: 'Kara Mitchell', phone: '(210) 555-0136', email: 'kara@mail.com', source: 'PPC', tags: ['hot'], market: 'San Antonio', property: prop('44 Bennett Ct', 'San Antonio', '78201'), lastCommTs: 50 };
 const jose = { id: 's2', name: 'José O’Brien', phone: '', email: '', source: 'Mailer', tags: [], property: prop('9 Elm St', 'Austin', '73301'), lastCommTs: 90 };
 const karl = { id: 's3', name: 'Karl Bennett', phone: '512-555-9000', email: '', source: '', tags: [], property: prop('1 Main', 'Waco', '76701'), lastCommTs: null };
 const people = [kara, jose, karl];
@@ -14,7 +14,7 @@ const key = (p: typeof kara | typeof jose | typeof karl) => ({ name: p.name, fin
 
 // Fields: phone as typed and as digits, email, address, city, ZIP, tags.
 const f = personFind(kara);
-for (const part of ['(210) 555-0136', '2105550136', 'kara@mail.com', '44 Benton Ct', 'San Antonio', '78201', 'hot', 'PPC']) assert.ok(f.includes(part), part);
+for (const part of ['(210) 555-0136', '2105550136', 'kara@mail.com', '44 Bennett Ct', 'San Antonio', '78201', 'hot', 'PPC']) assert.ok(f.includes(part), part);
 assert.equal(cachedPersonKey(kara).find, f);
 assert.equal(cachedPersonKey(kara), cachedPersonKey(kara), 'built once per record');
 const bf = buyerFind(alamo, ['Bexar County, TX']);
@@ -24,8 +24,8 @@ assert.ok(!bf.includes('secret-blacklist'), 'a hidden tag is not searchable');
 // Partial, any order, phone digits however typed.
 const ids = (q: string) => searchRecords(people, q, key).map((p) => p.id);
 assert.deepEqual(ids('kar'), ['s1', 's3']);
-assert.deepEqual(ids('ben'), ['s1', 's3'], 'a word start in the name or the address ranks the same; list order breaks the tie');
-assert.deepEqual(ids('karl b'), ['s3']);
+assert.deepEqual(ids('bennett'), ['s1', 's3'], 'a word start in the name or the address ranks the same; list order breaks the tie');
+assert.deepEqual(ids('karl b'), ['s3', 's1'], 'the exact hit first, then Kara one letter off');
 assert.deepEqual(ids('antonio kara'), ['s1']);
 assert.deepEqual(ids('210-555'), ['s1']);
 assert.deepEqual(ids('5550136'), ['s1']);

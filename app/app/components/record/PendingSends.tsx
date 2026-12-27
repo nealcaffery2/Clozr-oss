@@ -6,7 +6,7 @@
 // Cancel drops it. A row the tick could not send says why, with Dismiss.
 
 import React from 'react';
-import { Clock, Mail, MessageSquare } from 'lucide-react';
+import { Clock, Mail, MessageSquare } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
 import { sendsLabel } from '@/lib/inbox-schedule';
 import { useScheduled } from '@/lib/use-scheduled';

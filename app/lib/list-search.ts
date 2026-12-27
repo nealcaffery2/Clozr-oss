@@ -9,6 +9,11 @@
 // - phones match on digits, so "(214) 555", "214-555" and "214555" all hit;
 // - names that equal or start with the query rank first.
 
+import { addrAlias } from './addr-alias';
+
+/** "street" also finds "st" (and back) as a whole word; the hay is space-padded. */
+const hasAlias = (hay: string, t: string) => { const a = addrAlias(t); return a !== null && hay.includes(' ' + a + ' '); };
+
 export type SearchKey = {
   /** Every searchable field, normalized, space-separated and padded with spaces. */
   hay: string;
@@ -72,7 +77,7 @@ export function parseSearch(q: string): SearchQuery | null {
  * (phone, email, address, tag…).
  */
 export function searchRank(key: SearchKey, q: SearchQuery): number {
-  const hit = q.terms.every((t) => key.hay.includes(t)) || (q.digits != null && key.hay.includes(q.digits));
+  const hit = q.terms.every((t) => key.hay.includes(t) || hasAlias(key.hay, t)) || (q.digits != null && key.hay.includes(q.digits));
   if (!hit) return -1;
   let best = 4;
   for (const n of key.names) {

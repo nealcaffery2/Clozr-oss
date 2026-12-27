@@ -104,9 +104,11 @@ export function RecordActionPlans({ V }: { V: ClozrView }) {
 /** @deprecated Prefer RecordActionPlans — kept as an alias for any lingering imports. */
 export const RecordTasks = RecordActionPlans;
 
-export function AiRecommended({ V }: { V: ClozrView }) {
+/** `chips`: also the other Likely next stages (desktop, where there is no Stage card). */
+export function AiRecommended({ V, chips }: { V: ClozrView; chips?: boolean }) {
   if (!V.showAi || !V.aiStage?.stage) return null;
   const pick = V.aiStage;
+  const others = chips ? pick.chips.filter((c) => c !== pick.stage) : [];
   return (
     // Light, like every card on the record: the dark card with a blue glow
     // and a pulsing dot was a second accent (DESIGN.md §1).
@@ -124,6 +126,11 @@ export function AiRecommended({ V }: { V: ClozrView }) {
         <button type="button" className="ds-btn ds-btn--ghost ds-btn--sm" onClick={V.callPerson}>
           Call now
         </button>
+        {others.map((c) => (
+          <button key={c} type="button" className="ds-btn ds-btn--ghost ds-btn--sm" onClick={() => pick.go(c)} title={`Move to ${c}`}>
+            {c}
+          </button>
+        ))}
       </div>
     </div>
   );

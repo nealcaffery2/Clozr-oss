@@ -1,14 +1,15 @@
 'use client';
 
-// The Buyers list's bulk bar: delete, send a deal, tag for Genius, enroll the
+// The Buyers list's bulk bar: delete, send a deal, tag for matching, enroll the
 // buyers that fit a deal in an action plan. Mirrors People's bar; the writes
 // live in lib/crm-write.ts. Nothing is sent or enrolled without a confirm.
 
 import React, { useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Sparkles } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
-import { archiveBuyers, backToNotContacted, buyerFitsForDeal, deleteBuyers, enrollBuyersInPlan, exportBuyersCsv, markDealSent, setBuyerStage, tagBuyers, untagBuyers } from '@/lib/crm-write';
+import { archiveBuyers, backToNotContacted, buyerFitsForDeal, deleteBuyers, enrollBuyersInPlan, markDealSent, setBuyerStage, tagBuyers, untagBuyers } from '@/lib/crm-write';
 import { buyerStagesFor } from '@/lib/stages';
+import { WHITE_FLAG_TAG } from '@/lib/buyer-overlap';
 import { useSession } from '@/lib/session';
 import { BulkCompose, type BulkPerson } from '@/app/components/bulk/BulkCompose';
 import { BulkSkipTrace } from '@/components/BulkSkipTrace';
@@ -19,7 +20,7 @@ import { PushToCampaign } from '@/app/components/campaigns/PushToCampaign';
 import { firstN, inListOrder } from '@/lib/bulk-assign';
 
 type Bulk = ClozrView['buyerBulk'];
-type Mode = null | 'market' | 'email' | 'sms' | 'smsCampaign' | 'rvm' | 'plan' | 'campaign' | 'enroll' | 'unenroll' | 'trace' | 'ai' | 'assign' | 'stage';
+type Mode = null | 'market' | 'email' | 'sms' | 'smsCampaign' | 'rvm' | 'plan' | 'campaign' | 'enroll' | 'unenroll' | 'trace' | 'ai' | 'assign' | 'stage' | 'export';
 
 const btn: React.CSSProperties = { flex: 'none', whiteSpace: 'nowrap', height: '28px', padding: '0 10px', borderRadius: '7px', border: '1px solid rgba(10, 133, 96,.25)', background: 'var(--surface, #fff)', fontSize: '12px', color: 'var(--ink, #18181b)', cursor: 'pointer', fontWeight: 500 };
 const field: React.CSSProperties = { height: '30px', borderRadius: '7px', border: '1px solid var(--divider, #e4e4e7)', padding: '0 8px', fontSize: '12.5px', background: 'var(--surface, #fff)' };
@@ -27,13 +28,15 @@ const label: React.CSSProperties = { fontSize: '11.5px', color: 'var(--meta, #71
 
 
 /** `compact`: one sideways-scrolling row, for a phone, where fourteen wrapped buttons took half the screen. */
-export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], onSelect, compr, onPaymentLink, onGoCampaigns }: {
+export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], onSelect, compr, onPaymentLink, onGoCampaigns, onExport, exportCounts }: {
+  /** Write the CSV: every field the table can show, or the columns on screen. Counts are [all, on screen]. */
+  onExport: (all: boolean) => void; exportCounts: [number, number];
   bulk: Bulk; selectedIds: string[]; onClear: () => void; compact?: boolean;
   /** Open the Campaigns screen, where a pushed selection lands in the builder (Text campaign). */
   onGoCampaigns?: () => void;
   /** Compr workspace: open the payment link dialog for the selection. */
   onPaymentLink?: () => void;
-  /** A Compr workspace sells software, not deals: the deal and Genius actions are left out. */
+  /** A Compr workspace sells software, not deals: the deal actions are left out. */
   compr?: boolean;
   /** The list as shown (sorted, filtered), for "Select [N]" and assigning in list order. */
   list?: { id: string; assigned?: string | null }[];
@@ -63,9 +66,9 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
     });
   };
   const genius = () => {
-    if (!bulk.canWrite) return toast(`Tagged ${n} for Genius (demo)`);
+    if (!bulk.canWrite) return toast(`Tagged ${n} as discovered (demo)`);
     setBusy(true);
-    void tagBuyers(selectedIds, 'genius').then((r) => (r.ok ? done(`${n} tagged for Genius`) : (setBusy(false), toast(r.message || 'That did not save.'))));
+    void tagBuyers(selectedIds, 'genius').then((r) => (r.ok ? done(`${n} tagged as discovered`) : (setBusy(false), toast(r.message || 'That did not save.'))));
   };
   const retag = (add: boolean) => {
     const tag = window.prompt(`Tag to ${add ? 'add to' : 'remove from'} ${n} buyer${n === 1 ? '' : 's'}:`);
@@ -73,6 +76,14 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
     if (!bulk.canWrite) return toast(`${add ? 'Tagged' : 'Removed'} (demo)`);
     setBusy(true);
     void (add ? tagBuyers : untagBuyers)(selectedIds, tag).then((r) => (r.ok ? done(`${add ? 'Tagged' : 'Removed'} "${tag.trim()}" · ${n}`) : (setBusy(false), toast(r.message || 'That did not save.'))));
+  };
+
+  const whiteFlag = (on: boolean) => {
+    if (!bulk.canWrite) return toast(`${on ? 'White flagged' : 'White flag removed'} (demo)`);
+    setBusy(true);
+    void (on ? tagBuyers : untagBuyers)(selectedIds, WHITE_FLAG_TAG).then((r) => (r.ok
+      ? done(on ? `${n} on the white flag list: anyone can call them` : `White flag removed · ${n}`)
+      : (setBusy(false), toast(r.message || 'That did not save.'))));
   };
 
   const stage = (to: string) => {
@@ -95,12 +106,6 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
     return [...inList, ...selectedIds.filter((id) => !seen.has(id))];
   })();
   const selectFirst = (k: number, unassignedOnly = false) => onSelect?.(firstN(list, k, unassignedOnly ? (b) => !b.assigned : undefined));
-  const exportCsv = () => {
-    if (!bulk.canWrite) return toast(`Exported ${n} (demo)`);
-    setBusy(true);
-    void exportBuyersCsv(selectedIds).then((r) => { setBusy(false); toast(r.ok ? `Exported ${n} buyer${n === 1 ? '' : 's'}` : r.message || 'Could not export.'); });
-  };
-
   return (
     <>
       <div style={{ display: 'flex', alignItems: 'center', flexWrap: compact ? 'nowrap' : 'wrap', overflowX: compact ? 'auto' : undefined, gap: '6px', padding: compact ? '8px 12px' : '8px 16px', background: 'var(--c-genius-soft, #f0faf5)', borderBottom: '1px solid rgba(10, 133, 96,.2)', animation: 'clozrFade .14s' }}>
@@ -122,6 +127,7 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
         {compr && onPaymentLink ? <button className="dc11" disabled={busy} onClick={onPaymentLink} title="Email or text each selected contact a Compr checkout link" style={btn}>Send payment link</button> : null}
         <button className="dc11" disabled={busy} onClick={() => setMode(mode === 'rvm' ? null : 'rvm')} aria-pressed={mode === 'rvm'} title="Ringless voicemail" style={btn}>Send RVM</button>
         <button className="dc11" disabled={busy} onClick={() => { onClear(); void bulk.addToCallQueue(selectedIds); }} style={btn}>Add to call queue</button>
+        <button className="dc11" disabled={busy} onClick={() => { onClear(); void bulk.powerDial(selectedIds); }} title="Start a power dialer session over these buyers now" style={btn}>Power dial</button>
         {compr ? <button className="dc11" disabled={busy} onClick={revert} title="Undo a touch: stops their plan and AI agent, takes them off the call queue, and puts them back on Not contacted" style={btn}>Back to Not contacted</button> : null}
         {/* Everything else under Actions ▾ (app/components/bulk/ActionsMenu). */}
         <ActionsMenu accent="#0A8560" actions={[
@@ -130,9 +136,12 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
             { key: 'plan', label: 'Enroll for a deal', group: 'Reach out', run: () => setMode('plan') },
           ]),
           { key: 'stage', label: 'Move to stage…', group: 'Organize', run: () => setMode('stage') },
+          // The list the team calls together (national partners, vendors): never held back from a rep's call queue.
+          { key: 'whiteflag', label: 'White flag: anyone can call', group: 'Organize', run: () => whiteFlag(true) },
+          { key: 'unwhiteflag', label: 'Remove white flag', group: 'Organize', run: () => whiteFlag(false) },
           { key: 'tag', label: 'Add tag', group: 'Organize', run: () => retag(true) },
           { key: 'untag', label: 'Remove tag', group: 'Organize', run: () => retag(false) },
-          ...(compr ? [] : [{ key: 'genius', label: 'Tag for Genius', group: 'Organize', run: genius }]),
+          ...(compr ? [] : [{ key: 'genius', label: 'Tag as discovered', group: 'Organize', run: genius }]),
           { key: 'enroll', label: 'Add to action plan', group: 'Organize', run: () => setMode('enroll') },
           { key: 'pause', label: 'Pause action plans', group: 'Organize', run: () => {
             if (!window.confirm(`Pause the action plan on ${n} buyer${n === 1 ? '' : 's'}?`)) return;
@@ -144,7 +153,7 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
             onClear();
           } },
           { key: 'trace', label: 'Skip trace', group: 'Data', note: 'find phones & emails', run: () => setMode('trace') },
-          { key: 'export', label: 'Export', group: 'Data', note: 'CSV', run: exportCsv },
+          { key: 'export', label: 'Export', group: 'Data', note: 'CSV', run: () => setMode('export') },
           { key: 'archive', label: 'Archive', group: 'Remove', note: 'restorable', run: archive },
           { key: 'delete', label: 'Delete', group: 'Remove', danger: true, run: del },
         ].map((a) => ({ ...a, disabled: busy }))} />
@@ -157,6 +166,14 @@ export function BuyerBulkBar({ bulk, selectedIds, onClear, compact, list = [], o
         <AssignPanel noun={{ one: 'buyer', many: 'buyers' }} team={bulk.team} selectedIds={ordered} listCount={list.length || n}
           canWrite={bulk.canWrite} onSelectFirst={(k) => selectFirst(k)} onClose={() => setMode(null)}
           onAssign={async (blocks) => { if (await bulk.assign(blocks)) { setMode(null); onClear(); } }} />
+      ) : null}
+      {mode === 'export' ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px 14px', background: 'var(--surface, #fff)', borderBottom: '1px solid var(--divider, #e4e4e7)' }}>
+          <span style={{ fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 600, alignSelf: 'center', marginRight: '4px' }}>Export</span>
+          <button type="button" className="dc2" onClick={() => { onExport(true); setMode(null); }} style={{ ...btn, background: 'var(--surface, #fff)' }}>All fields ({exportCounts[0]})</button>
+          <button type="button" className="dc2" onClick={() => { onExport(false); setMode(null); }} style={{ ...btn, background: 'var(--surface, #fff)' }}>Columns on screen ({exportCounts[1]})</button>
+          <button type="button" onClick={() => setMode(null)} style={{ height: '28px', padding: '0 8px', border: 0, background: 'none', fontSize: '12px', cursor: 'pointer', color: 'var(--meta, #71717a)' }}>Cancel</button>
+        </div>
       ) : null}
       {mode === 'stage' ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', padding: '8px 14px', background: 'var(--surface, #fff)', borderBottom: '1px solid var(--divider, #e4e4e7)' }}>

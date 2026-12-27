@@ -26,6 +26,9 @@ on:
     branches: [main]
     paths:
       - 'app/supabase/functions/**'
+      # Functions import shared code from app/lib; a lib-only change must
+      # redeploy them too, or they keep running the old copy.
+      - 'app/lib/**'
       - 'app/supabase/config.toml'
       - '.github/workflows/functions.yml'
   # Deploying by hand stays possible — for a rollback, or after adding the

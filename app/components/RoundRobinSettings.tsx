@@ -4,7 +4,7 @@
  * Settings → Workspace → Round robin (migration 121).
  *
  * Acquisitions rotations deal new inbound leads; each lead source (the
- * yourcompany.com form, a Jotform form, Zapier, Deal Machine) picks the
+ * yourcompany.com form, a Jotform form, Zapier) picks the
  * rotation its leads go to. Dispositions rotations deal deals of one type —
  * novations by default — to a dispo rep as soon as the deal type is set.
  *

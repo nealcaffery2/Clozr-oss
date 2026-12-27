@@ -7,17 +7,19 @@
 
 import { parseDue } from './crm-write';
 import { COMMAND_SCREENS, type ScreenDef } from './nav-model';
+import { addrAlias } from './addr-alias';
+import { nearWord } from './fuzzy';
 
 export type VerbId =
   | 'call' | 'text' | 'email' | 'note' | 'task' | 'appointment'
   | 'newLead' | 'newBuyer' | 'newProperty' | 'newDeal' | 'newVendor'
-  | 'assign' | 'underwrite' | 'offer' | 'stage' | 'go' | 'filter' | 'lane' | 'dealMachine';
+  | 'assign' | 'underwrite' | 'offer' | 'stage' | 'go' | 'filter' | 'lane';
 
 /**
  * Whose colour a row carries: the product that does the work (Talkr for a
  * call or a text, COMPR for an underwrite), else CLOZR's own.
  */
-export type Mark = 'talkr' | 'compr' | 'lane' | 'genius' | 'dealMachine' | 'clozr' | 'neutral';
+export type Mark = 'talkr' | 'compr' | 'lane' | 'clozr' | 'neutral';
 
 /**
  * What the words after the verb name.
@@ -52,7 +54,7 @@ export const VERBS: Verb[] = [
   { id: 'task', say: ['task', 'new task', 'add task', 'todo', 'remind'], label: 'Task', hint: "Type a date after the name: 'tomorrow 10am'", target: 'person', needs: null, mark: 'clozr' },
   { id: 'appointment', say: ['appointment', 'new appointment', 'appt'], label: 'Appointment', hint: 'Put it on the calendar', target: 'person', needs: null, mark: 'clozr' },
   { id: 'newLead', say: ['new lead', 'new seller', 'add lead', 'add seller'], label: 'New lead', hint: 'A seller and their property', target: 'name', needs: 'people', mark: 'clozr' },
-  { id: 'newBuyer', say: ['new buyer', 'add buyer'], label: 'New buyer', hint: 'Starts matching against dispo inventory', target: 'name', needs: 'buyers', mark: 'genius' },
+  { id: 'newBuyer', say: ['new buyer', 'add buyer'], label: 'New buyer', hint: 'Starts matching against dispo inventory', target: 'name', needs: 'buyers', mark: 'neutral' },
   { id: 'newProperty', say: ['new property', 'add property'], label: 'New property', hint: 'The property, its seller and a deal', target: 'name', needs: 'people', mark: 'clozr' },
   { id: 'newDeal', say: ['new deal', 'add deal'], label: 'New deal', hint: 'Moves a seller into the pipeline', target: 'person', needs: null, mark: 'clozr' },
   { id: 'newVendor', say: ['new vendor', 'add vendor'], label: 'New vendor', hint: 'Title, contractors, lenders', target: 'name', needs: null, mark: 'neutral' },
@@ -63,7 +65,6 @@ export const VERBS: Verb[] = [
   { id: 'go', say: ['go to', 'go', 'open'], label: 'Go to', hint: 'A screen or a record', target: 'screen', needs: null, mark: 'neutral' },
   { id: 'filter', say: ['filter'], label: 'Filter', hint: 'The People list, by what you type', target: 'text', needs: 'people', mark: 'neutral' },
   { id: 'lane', say: ['lane', 'ask lane'], label: 'Lane', hint: 'The TC assistant, on the file · L', target: 'person', needs: null, mark: 'lane' },
-  { id: 'dealMachine', say: ['deal machine'], label: 'Deal Machine', hint: 'The scraper: run, pause, its log and finds', target: 'none', needs: 'dealMachine', mark: 'dealMachine' },
 ];
 
 /** The verbs a role may use: a verb that leads to a screen the role cannot open is never offered. */
@@ -135,6 +136,8 @@ type Prepared = {
   digits: (string | null)[];
   /** Each word with only its letters and digits, for the word-start test. */
   alnum: string[];
+  /** Each word's other address spelling, matched only as a whole word. */
+  alias: (string | null)[];
 };
 function prepare(q: string): Prepared {
   const words = wordsOf(q);
@@ -143,10 +146,43 @@ function prepare(q: string): Prepared {
     words,
     digits: words.map((w) => (/\d/.test(w) && digitsOf(w).length >= 3 ? digitsOf(w) : null)),
     alnum: words.map((w) => w.replace(/[^a-z0-9]/g, '')),
+    alias: words.map((w) => addrAlias(w.replace(/[^a-z0-9]/g, ''))),
   };
 }
-const hitsAll = (p: Prepared, f: string) => p.words.length > 0 && p.words.every((w, i) => f.includes(w) || (p.digits[i] !== null && f.includes(p.digits[i]!)));
+/** `a` is a whole word of `hay`: no letter or digit on either side. */
+function wholeWord(hay: string, a: string): boolean {
+  for (let i = hay.indexOf(a); i !== -1; i = hay.indexOf(a, i + 1)) {
+    const end = i + a.length;
+    if ((i === 0 || !ALNUM.test(hay[i - 1]!)) && (end >= hay.length || !ALNUM.test(hay[end]!))) return true;
+  }
+  return false;
+}
+const hitsAll = (p: Prepared, f: string) => p.words.length > 0 && p.words.every((w, i) =>
+  f.includes(w) || (p.digits[i] !== null && f.includes(p.digits[i]!)) || (p.alias[i] !== null && wholeWord(f, p.alias[i]!)));
 const ALNUM = /[a-z0-9]/;
+/** One query word against a hay: 2 as typed (or its other address spelling, or its digits), 1 a typo away, 0 missing. */
+const wordScore = (p: Prepared, i: number, f: string): number =>
+  f.includes(p.words[i]!) || (p.digits[i] !== null && f.includes(p.digits[i]!)) || (p.alias[i] !== null && wholeWord(f, p.alias[i]!)) ? 2
+    : nearWord(p.alnum[i]!, f) ? 1 : 0;
+/** Every word as typed or a typo away. */
+const nearAll = (p: Prepared, f: string) => p.words.length > 0 && p.words.every((_, i) => wordScore(p, i, f) > 0);
+/** Words a near miss may leave out: none of one or two, one of three to five, two of six or more. */
+const missAllowed = (n: number) => (n >= 6 ? 2 : n >= 3 ? 1 : 0);
+/**
+ * A near miss, for the rows under the exact hits: typos count, a long query
+ * may leave a word out, and at least one word must be as typed. -1 for none,
+ * else higher is closer.
+ */
+function looseScore(p: Prepared, f: string): number {
+  let score = 0, misses = 0, exact = false;
+  for (let i = 0; i < p.words.length; i++) {
+    const s = wordScore(p, i, f);
+    if (s === 0 && ++misses > missAllowed(p.words.length)) return -1;
+    if (s === 2) exact = true;
+    score += s;
+  }
+  return exact || p.words.length === 1 ? score : -1;
+}
 /** `a` starts a word of `hay`: at the start, or after a character that is not a letter or digit. */
 function startsWord(hay: string, a: string): boolean {
   for (let i = hay.indexOf(a); i !== -1; i = hay.indexOf(a, i + 1)) {
@@ -171,7 +207,7 @@ function tierOf(p: Prepared, name: string, find: string, built?: string): number
     if (nn === p.nq) return 4;
     if (nn.startsWith(p.nq)) return 3;
   }
-  if (p.alnum.every((a) => a !== '' && startsWord(hay, a))) return 2;
+  if (p.alnum.every((a, i) => a !== '' && (startsWord(hay, a) || (p.alias[i] !== null && wholeWord(hay, p.alias[i]!))))) return 2;
   return 1;
 }
 
@@ -187,7 +223,22 @@ export function tierFor(q: string): (name: string, find: string, hay?: string) =
  * string carries the digits-only phone.
  */
 export function matches(q: string, find: string): boolean {
-  return hitsAll(prepare(q), fold(find.toLowerCase()));
+  const p = prepare(q), f = fold(find.toLowerCase());
+  return hitsAll(p, f) || nearAll(p, f);
+}
+
+/**
+ * `matches` for many texts against one query: the query is read once. Pass a
+ * text's `searchHay('', text)` built once as `hay` to skip lowercasing it per
+ * keystroke. A blank query matches everything.
+ */
+export function matcherFor(q: string): (text: string, hay?: string) => boolean {
+  const p = prepare(q);
+  return (text, hay) => {
+    if (!p.nq) return true;
+    const f = hay ?? fold(text.toLowerCase());
+    return hitsAll(p, f) || nearAll(p, f);
+  };
 }
 
 /**
@@ -199,21 +250,35 @@ export function matchTier(q: string, name: string, find: string): number {
   return tierOf(prepare(q), name, find);
 }
 
+/** Fewer exact hits than this and the near misses (typos, a word left out) are listed under them. */
+const NEAR_BELOW = 8;
+
 /**
  * The records that match, best first: exact name, then starts-with, then a
  * word start, then anywhere. Ties go to the more recently opened record, then
- * to the list's own order.
+ * to the list's own order. When few match exactly, the near misses follow,
+ * closest first, so a typo or one wrong word still finds the record.
  */
 export function rankRecords<T>(items: T[], q: string, key: (t: T) => { name: string; find: string; hay?: string; recent?: number }): T[] {
   const p = prepare(q);
   if (!p.nq) return [];
   const hits: { item: T; i: number; tier: number; recent: number }[] = [];
+  const rest: { item: T; i: number; hay: string; recent: number }[] = [];
   items.forEach((item, i) => {
     const k = key(item);
-    const tier = tierOf(p, k.name, k.find, k.hay);
+    const hay = k.hay ?? searchHay(k.name, k.find);
+    const tier = tierOf(p, k.name, k.find, hay);
     if (tier > 0) hits.push({ item, i, tier, recent: k.recent ?? Infinity });
+    else rest.push({ item, i, hay, recent: k.recent ?? Infinity });
   });
-  return hits.sort((a, b) => b.tier - a.tier || a.recent - b.recent || a.i - b.i).map((x) => x.item);
+  const out = hits.sort((a, b) => b.tier - a.tier || a.recent - b.recent || a.i - b.i).map((x) => x.item);
+  if (out.length >= NEAR_BELOW) return out;
+  const near: { item: T; i: number; score: number; recent: number }[] = [];
+  for (const r of rest) {
+    const score = looseScore(p, r.hay);
+    if (score >= 0) near.push({ item: r.item, i: r.i, score, recent: r.recent });
+  }
+  return out.concat(near.sort((a, b) => b.score - a.score || a.recent - b.recent || a.i - b.i).map((x) => x.item));
 }
 
 /** "person:p1" → { kind: 'person', id: 'p1' }. */

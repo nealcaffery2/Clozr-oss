@@ -290,7 +290,7 @@ export function CallInsight({ communicationId, workspaceId, sellerId, me, canWri
           {coaching === 'error' && coachErr ? <span style={{ fontSize: '12px', color: 'var(--tx-red, #b91c1c)' }}>{coachErr}</span> : null}
         </div>
       ) : null}
-      {media.transcript && sellerId !== null ? (
+      {media.transcript && sellerId !== null && sug.items?.length ? (
         <div>
           <div style={eyebrow}>Suggestions</div>
           <SuggestionList workspaceId={workspaceId} sellerId={sellerId} me={me} canWrite={canWrite} state={sug} onToast={onToast} onChanged={onChanged}

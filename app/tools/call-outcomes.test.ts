@@ -2,8 +2,8 @@
 // and the plan the picker previews. Run: npx tsx tools/call-outcomes.test.ts
 import assert from 'node:assert/strict';
 import {
-  DEMO_STAGES, OFFER_OUTCOMES, OUTCOMES, chipsFor, demoStage, dueAtIn, endsNumberWalk, fmtWhen, liveStage, matchTalkrDisposition, outcomeToast,
-  planOutcome, stageBarIndex, type OutcomeKey, type PlanCtx, type TalkrDisposition,
+  DEMO_STAGES, OFFER_OUTCOMES, OUTCOMES, autoOutcome, chipsFor, demoStage, dueAtIn, endsNumberWalk, fmtWhen, liveStage, matchTalkrDisposition, outcomeToast,
+  planOutcome, rotationLine, stageBarIndex, type OutcomeKey, type PlanCtx, type TalkrDisposition,
 } from '../lib/call-outcomes';
 import { SELLER_STAGES, SELLER_STAGE_LABELS, sellerStageGroup } from '../lib/stages';
 import { D } from '../lib/clozr-types';
@@ -18,6 +18,18 @@ const test = (name: string, fn: () => void) => {
     throw e;
   }
 };
+
+// ---- the outcome nobody picks ------------------------------------------------
+test('autoOutcome: no answer when nobody came on, else the summary verdict, else follow up', () => {
+  assert.equal(autoOutcome({ neverLive: true, noAnswer: false, ai: 'appointment' }), 'noanswer');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: true }), 'noanswer');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false, ai: 'voicemail' }), 'vm');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false, ai: 'appointment' }), 'appt');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false, ai: 'do_not_call' }), 'dnc');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false, ai: 'offer' }), 'offer');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false, ai: 'junk' }), 'followup');
+  assert.equal(autoOutcome({ neverLive: false, noAnswer: false }), 'followup');
+});
 
 // ---- the outcome set --------------------------------------------------------
 test('eight outcomes on keys 1-8', () => {
@@ -77,7 +89,7 @@ test('named moves', () => {
   assert.equal(liveStage('notint', 'Lead', 'declined'), 'Nurture - Long Term (3+ Months)', 'Offer declined needs an offer out');
   assert.equal(liveStage('notint', 'Offer Made', 'declined'), 'Offer Made - Follow Up', 'declined stays worked, not dead');
   assert.equal(liveStage('notint', 'Under Contract - Seller'), 'Under Contract - Seller');
-  assert.equal(liveStage('wrong', 'Lead'), 'Dead - Wrong Info');
+  assert.equal(liveStage('wrong', 'Lead'), 'Flying Dutchman');
   assert.equal(liveStage('wrong', 'Lead', 'refund'), 'Refund - Wrong Info');
   assert.equal(liveStage('dnc', 'Offer Made'), 'Dead');
   assert.equal(liveStage('dnc', 'Under Contract - Seller'), 'Under Contract - Seller');
@@ -285,8 +297,11 @@ test('wrong number on their own phone with other numbers left keeps the lead', (
   assert.ok(plan.lines.includes('Marks their main number wrong. John keeps 2 other numbers'), plan.lines.join(' | '));
   // None left: the whole record, as before.
   const last = planOutcome('wrong', base({ vocab: 'live', person: { ...john, stage: 'Lead' }, moreNumbers: 0 }));
-  assert.equal(last.wrongPrimary, false);
+  // Migration 476: the number is marked too, and the record parks at Flying Dutchman.
+  assert.equal(last.wrongPrimary, true);
+  assert.equal(last.stage?.to, 'Flying Dutchman');
   assert.ok(last.tags.includes('Wrong number'));
+  assert.ok(last.lines.includes('Marks their main number wrong'), last.lines.join(' | '));
 });
 test('after a call on another number the text is off unless the rep turns it on', () => {
   const other = { id: 41, label: '(210) 555-0101' };
@@ -356,6 +371,33 @@ test('offer accepted late in the day: the contract task is tomorrow morning, not
 test('not interested, offer declined: a 30-day check-back, not a dead end', () => {
   const plan = planOutcome('notint', base({ vocab: 'live', person: { ...john, stage: 'Offer Made' }, claim: false, chip: 'declined' }));
   assert.ok(plan.task?.create?.title.includes('on the offer'));
+});
+
+const rot = (passes: number, lastPassAt: string | null = null) => ({ passes, lastPassAt, maxPasses: 3, gapHours: 20 });
+const at = new Date('2026-09-23T15:05:00Z');
+test('rotation preview', () => {
+  assert.equal(rotationLine('noanswer', rot(0), false, at), 'Pass 1 of 3. Stays on the list.');
+  assert.equal(rotationLine('noanswer', rot(1, '2026-09-22T10:00:00Z'), false, at), 'Pass 2 of 3. Stays on the list.');
+  assert.equal(rotationLine('vm', rot(1, '2026-09-23T12:00:00Z'), false, at), 'Pass 1 of 3. Stays on the list.');
+  assert.equal(rotationLine('noanswer', rot(2, '2026-09-22T10:00:00Z'), false, at), '3rd pass. Moves to Exhausted and starts the drip.');
+  assert.equal(rotationLine('followup', rot(1), false, at), 'Off the call list.');
+  assert.equal(rotationLine('notint', rot(0), false, at), 'Off the call list.');
+  assert.equal(rotationLine('dnc', rot(2), false, at), 'Off the call list.');
+  assert.equal(rotationLine('wrong', rot(0), false, at), 'Pass 1 of 3. Stays on the list.');
+  assert.equal(rotationLine('wrong', rot(0), true, at), 'Off the call list.');
+  assert.equal(rotationLine('noanswer', null, false, at), null);
+});
+test('the picker shows the rotation line on a live plan', () => {
+  const line = (key: OutcomeKey, passes: number, more = 0) => planOutcome(key, base({
+    vocab: 'live', person: { ...john, stage: 'Lead' }, dispositions: orgList, moreNumbers: more,
+    rotation: rot(passes, passes ? '2026-09-22T10:00:00Z' : null),
+  })).lines.at(-1);
+  assert.equal(line('noanswer', 1), 'Pass 2 of 3. Stays on the list.');
+  assert.equal(line('vm', 2), '3rd pass. Moves to Exhausted and starts the drip.');
+  assert.equal(line('followup', 1), 'Off the call list.');
+  assert.equal(line('wrong', 0, 2), 'Pass 1 of 3. Stays on the list.');
+  assert.equal(planOutcome('wrong', base({ vocab: 'live', person: { ...john, stage: 'Lead' }, dispositions: orgList, rotation: rot(0) })).lastNumber, true);
+  assert.equal(planOutcome('wrong', base({ vocab: 'live', person: { ...john, stage: 'Lead' }, dispositions: orgList, moreNumbers: 2, rotation: rot(0) })).lastNumber, false);
 });
 
 console.log(`call-outcomes: ${passed} checks passed`);

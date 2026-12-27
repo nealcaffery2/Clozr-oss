@@ -14,6 +14,7 @@ import { baseSubject } from '@/lib/email-thread';
 import { htmlToPlain } from '@/lib/email-html';
 import { boundedSet } from '@/lib/bounded-cache';
 import { onWorkspaceReset } from '@/lib/active-workspace';
+import { sharedRead } from '@/lib/shared-read';
 
 export type EmailRow = {
   id: number; seller_id: number | null; buyer_id: number | null; direction: string | null; occurred_at: string;
@@ -112,7 +113,12 @@ export type EmailScope = { kind: 'all' } | { kind: 'mailbox'; userId: string } |
  * and dropped from the select when this project does not have them yet; a
  * mailbox scope needs migration 82 outright and says so.
  */
-export async function loadEmailRows(workspaceId: number, scope: EmailScope, limit = 500, page: EmailPage = {}): Promise<{ rows: EmailRow[]; error: string | null; more: boolean }> {
+export function loadEmailRows(workspaceId: number, scope: EmailScope, limit = 500, page: EmailPage = {}): Promise<{ rows: EmailRow[]; error: string | null; more: boolean }> {
+  // The Inbox and the side menu's badge both ask for the newest page at the same moment: one read (lib/shared-read).
+  return sharedRead('email-rows:' + JSON.stringify([workspaceId, scope, limit, page]), () => readEmailRows(workspaceId, scope, limit, page));
+}
+
+async function readEmailRows(workspaceId: number, scope: EmailScope, limit: number, page: EmailPage): Promise<{ rows: EmailRow[]; error: string | null; more: boolean }> {
   if (!supabase) return { rows: [], error: null, more: false };
   const sb = supabase;
   const box = scope.kind === 'all' ? undefined : scope.userId;
@@ -407,24 +413,59 @@ export function useGmailPoll(workspaceId: number | null, enabled: boolean): void
   }, [workspaceId, enabled]);
 }
 
-/** Voicemail, as the dialer has always counted it: inbound, recorded, nobody picked up. */
-export const isVoicemail = (h: HistoryItemDto) => h.kind === 'call' && h.direction === 'inbound' && h.has_recording && !h.user_name;
+export { isMissed, isVoicemail, openMisses } from '@/lib/missed-calls';
+
+// One copy of the 200-call history for the whole tab: the nav badge, the
+// Inbox and the corner cards read the same list, so they agree, and one
+// refresh (an event, a tab coming back) moves all three with one request.
+type CallsSnap = { calls: HistoryItemDto[]; error: string | null; loaded: boolean };
+const EMPTY_CALLS: CallsSnap = { calls: [], error: null, loaded: false };
+let callsSnap: CallsSnap = EMPTY_CALLS;
+const callsSubs = new Set<() => void>();
+let callsInflight: Promise<void> | null = null;
+let callsAgain = false;
+// Bumped on a workspace switch: a read that was on its way for the last workspace is dropped.
+let callsGen = 0;
+const callsChanged = () => { for (const f of [...callsSubs]) f(); };
+onWorkspaceReset(() => { callsGen++; callsSnap = EMPTY_CALLS; callsChanged(); });
+
+function readCalls(): Promise<void> {
+  // A refresh asked for while one is on its way runs once more after it, so a call that just landed is never missed.
+  if (callsInflight) { callsAgain = true; return callsInflight; }
+  const gen = callsGen;
+  callsInflight = api.history({ type: 'calls', limit: 200 })
+    // Not the calls another workspace on this Talkr org owns (lib/talkr-elsewhere).
+    .then((r) => withoutElsewhereHistory(r.items.filter((i) => i.kind === 'call')))
+    .then((items) => { if (gen === callsGen) callsSnap = { calls: items, error: null, loaded: true }; },
+      (e: unknown) => { if (gen === callsGen) callsSnap = { ...callsSnap, error: e instanceof Error ? e.message : 'Could not load calls', loaded: true }; })
+    .finally(() => {
+      callsInflight = null;
+      callsChanged();
+      if (callsAgain) { callsAgain = false; void readCalls(); }
+    });
+  return callsInflight;
+}
 
 export function useCalls(authed: boolean) {
-  const [calls, setCalls] = useState<HistoryItemDto[]>([]);
-  const [loading, setLoading] = useState(authed);
-  const [error, setError] = useState<string | null>(null);
-  const fetchCalls = useCallback(() => {
+  const [snap, setSnap] = useState(callsSnap);
+  const [loading, setLoading] = useState(authed && !callsSnap.loaded);
+  useEffect(() => {
+    const f = () => setSnap(callsSnap);
+    callsSubs.add(f);
+    f();
+    return () => { callsSubs.delete(f); };
+  }, []);
+  useEffect(() => {
     if (!authed) return;
-    api.history({ type: 'calls', limit: 200 })
-      // Not the calls another workspace on this Talkr org owns (lib/talkr-elsewhere).
-      .then((r) => withoutElsewhereHistory(r.items.filter((i) => i.kind === 'call')))
-      .then((items) => { setCalls(items); setError(null); })
-      .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load calls'))
-      .finally(() => setLoading(false));
+    void readCalls().finally(() => setLoading(false));
   }, [authed]);
-  useEffect(() => { fetchCalls(); }, [fetchCalls]);
-  const reload = useCallback(() => { setLoading(true); fetchCalls(); }, [fetchCalls]);
+  const refresh = useCallback(() => { if (authed) void readCalls(); }, [authed]);
+  const reload = useCallback(() => {
+    if (!authed) return;
+    setLoading(true);
+    void readCalls().finally(() => setLoading(false));
+  }, [authed]);
   // A background read (the All tab's 20-second refresh): no loading state, the list stays put.
-  return { calls, loading, error, reload, refresh: fetchCalls };
+  return { calls: authed ? snap.calls : NO_CALLS, loading, error: authed ? snap.error : null, reload, refresh };
 }
+const NO_CALLS: HistoryItemDto[] = [];

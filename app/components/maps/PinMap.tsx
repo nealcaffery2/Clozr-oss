@@ -1,4 +1,4 @@
-// The Genius Mode map, with no map library.
+// The pin map every map screen shares, with no map library.
 //
 // Raster tiles are plain <img> tags, which the CSP already allows (img-src
 // https:), so there is no script to load and nothing new in the bundle. With
@@ -21,16 +21,28 @@
 //    it, clustered or not; selected pins wear a purple ring. A pin with a
 //    weight (a realtor market: 8,210 agents in Phoenix) is a bubble showing the
 //    count, and clusters add weights rather than pins.
+//  - With onDraw (Property Search), two more tools draw a search area: a free
+//    shape, reported as lat/lng corners, and a circle dragged out from its
+//    centre, reported in miles. `area` paints the shape searched. With
+//    `imagery`, a toggle swaps the basemap for Esri's satellite imagery. A pin
+//    with a `label` (a price) is a pill once the map is close enough to read it.
 'use client';
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { insidePolygon } from '@/lib/geo-centroids';
+import { Circle, Crosshair, Globe, House, Maximize2, Minimize2, Minus, PenLine, Plus, X, type AppIcon } from '@/lib/icons';
 
 /** One pin. `group` ties several pins to one buyer: hovering the buyer lights all of them, a click reports the group. */
-export type MapPin = { id: string; group?: string; lat: number; lng: number; color: string; ring?: boolean; title?: string; weight?: number };
+export type MapPin = { id: string; group?: string; lat: number; lng: number; color: string; ring?: boolean; title?: string; weight?: number; label?: string;
+  /** A rank to print in the pin (a list order); `filled` paints it solid, for buyers already saved. */
+  num?: number; filled?: boolean };
+
+/** A search area drawn on the map: a shape's corners as [lat, lng], or a circle in miles. */
+export type Drawn = { kind: 'polygon'; points: [number, number][] } | { kind: 'circle'; lat: number; lng: number; radiusMi: number };
 
 const MAPBOX = (process.env.NEXT_PUBLIC_MAPBOX_TOKEN ?? '').trim();
 const osmTile = (z: number, x: number, y: number) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+const satTile = (z: number, x: number, y: number) => `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
 const tileUrl = (z: number, x: number, y: number) => MAPBOX
   ? `https://api.mapbox.com/styles/v1/mapbox/light-v11/tiles/256/${z}/${x}/${y}?access_token=${encodeURIComponent(MAPBOX)}`
   : osmTile(z, x, y);
@@ -76,12 +88,20 @@ type Props = {
   /** Rendered over the map's top-left corner (a selection bar). */
   topLeft?: React.ReactNode;
   label?: string;
+  /** Turns on the draw tools (shape and circle); called with the area drawn. */
+  onDraw?: (d: Drawn) => void;
+  /** The shape searched, as [lat, lng] corners, painted under the pins. */
+  area?: [number, number][] | null;
+  /** Offer the satellite basemap. */
+  imagery?: boolean;
+  /** The selection and subject colour: Clozr green by default; a product screen passes its own. */
+  accent?: string;
 };
 
 const TILE = 256;
 const MINZ = 3; const MAXZ = 18;
 const ZOOM_MS = 220;
-const PURPLE = '#0A8560';
+const GM_ACCENT = '#0A8560';
 
 const worldPx = (lat: number, lng: number, z: number) => {
   const s = TILE * 2 ** z;
@@ -150,7 +170,7 @@ function donut(pins: MapPin[]): string {
 // its own small sheet, scoped by the gm- prefix.
 const CSS = `
 .gm-root{position:relative;overflow:hidden;background:#f1f1f3;touch-action:none;user-select:none;outline:none;isolation:isolate}
-.gm-root:focus-visible{box-shadow:inset 0 0 0 2px ${PURPLE}}
+.gm-root:focus-visible{box-shadow:inset 0 0 0 2px var(--gm-accent)}
 .gm-root.gm-full{position:fixed!important;inset:0;z-index:80;height:auto!important}
 .gm-tiles{position:absolute;inset:0;${MAPBOX ? '' : 'filter:grayscale(1) contrast(.86) brightness(1.07);'}}
 .gm-tile{position:absolute;width:256px;height:256px;pointer-events:none;animation:gm-fade 180ms ease-out both}
@@ -161,10 +181,24 @@ const CSS = `
 .gm-pin.gm-on{transform:scale(1.45);box-shadow:0 0 0 1px rgba(0,0,0,.08),0 2px 4px rgba(0,0,0,.2),0 6px 16px rgba(0,0,0,.18)}
 .gm-pin.gm-smart{box-shadow:0 0 0 1.5px #f59e0b,0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.10)}
 .gm-pin.gm-smart.gm-on{box-shadow:0 0 0 1.5px #f59e0b,0 2px 4px rgba(0,0,0,.2),0 6px 16px rgba(0,0,0,.18)}
-.gm-pin.gm-sel,.gm-pin.gm-sel.gm-smart{box-shadow:0 0 0 2.5px ${PURPLE},0 1px 2px rgba(0,0,0,.18),0 2px 8px rgba(10,133,96,.35)}
-.gm-cluster.gm-sel{box-shadow:0 0 0 2.5px ${PURPLE},0 1px 2px rgba(0,0,0,.14),0 4px 12px rgba(10,133,96,.28)}
-.gm-lasso .gm-pin,.gm-lasso .gm-cluster{pointer-events:none}
-.gm-btn.gm-btn-on{background:${PURPLE};color:var(--on-dark, #fff)}
+.gm-pin.gm-sel,.gm-pin.gm-sel.gm-smart{box-shadow:0 0 0 2.5px var(--gm-accent),0 1px 2px rgba(0,0,0,.18),0 2px 8px color-mix(in srgb, var(--gm-accent) 35%, transparent)}
+.gm-num{position:absolute;display:grid;place-items:center;width:24px;height:24px;padding:0;border-radius:50%;border:2px solid;background:var(--surface, #fff);cursor:pointer;min-height:0;min-width:0;
+  font:700 11.5px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums;box-shadow:0 1px 2px rgba(0,0,0,.18),0 2px 6px rgba(0,0,0,.12);transition:transform 150ms cubic-bezier(.23,1,.32,1),box-shadow 150ms ease}
+.gm-num.gm-filled{color:#fff!important;border-color:var(--surface, #fff)!important}
+.gm-num.gm-on{transform:scale(1.25);z-index:6}
+.gm-num.gm-sel{box-shadow:0 0 0 2.5px var(--gm-accent),0 2px 8px color-mix(in srgb, var(--gm-accent) 35%, transparent)}
+.gm-num:focus-visible{outline:2px solid var(--gm-accent);outline-offset:2px}
+.gm-cluster.gm-sel{box-shadow:0 0 0 2.5px var(--gm-accent),0 1px 2px rgba(0,0,0,.14),0 4px 12px color-mix(in srgb, var(--gm-accent) 28%, transparent)}
+.gm-lasso .gm-pin,.gm-lasso .gm-cluster,.gm-lasso .gm-price{pointer-events:none}
+.gm-sat .gm-tiles{filter:none}
+.gm-price{position:absolute;transform:translate(-50%,-50%);padding:3px 7px;border:0;border-radius:999px;cursor:pointer;min-height:0;min-width:0;white-space:nowrap;
+  background:var(--surface, #fff);color:var(--ink, #18181b);font:650 11.5px/1.2 system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  box-shadow:0 0 0 1px rgba(0,0,0,.10),0 1px 2px rgba(0,0,0,.16),0 3px 8px rgba(0,0,0,.10);transition:transform 150ms cubic-bezier(.23,1,.32,1)}
+.gm-price.gm-on{background:var(--ink, #18181b);color:var(--surface, #fff);transform:translate(-50%,-50%) scale(1.08)}
+.gm-price.gm-sel{background:var(--gm-accent);color:#fff}
+.gm-price:focus-visible{outline:2px solid var(--gm-accent);outline-offset:2px}
+@media (pointer:coarse){.gm-price{padding:7px 10px}}
+.gm-btn.gm-btn-on{background:var(--gm-accent);color:var(--on-dark, #fff)}
 .gm-cluster{position:absolute;display:grid;place-items:center;border-radius:50%;padding:0;border:0;cursor:pointer;min-height:0;min-width:0;
   box-shadow:0 1px 2px rgba(0,0,0,.14),0 4px 12px rgba(0,0,0,.10);transition:transform 150ms cubic-bezier(.23,1,.32,1)}
 .gm-cluster>span{display:grid;place-items:center;border-radius:50%;background:var(--surface, #fff);color:var(--ink, #18181b);font:700 11.5px/1 system-ui,sans-serif;font-variant-numeric:tabular-nums}
@@ -173,7 +207,7 @@ const CSS = `
 .gm-group{display:flex;flex-direction:column;background:var(--surface, #fff);border-radius:10px;overflow:hidden;
   box-shadow:0 0 0 1px rgba(0,0,0,.07),0 1px 2px rgba(0,0,0,.06),0 4px 12px rgba(0,0,0,.07)}
 .gm-group>.gm-btn+.gm-btn{border-top:1px solid var(--divider-2, #f0f0f1)}
-.gm-pin:focus-visible,.gm-cluster:focus-visible,.gm-btn:focus-visible{outline:2px solid ${PURPLE};outline-offset:2px}
+.gm-pin:focus-visible,.gm-cluster:focus-visible,.gm-btn:focus-visible{outline:2px solid var(--gm-accent);outline-offset:2px}
 /* A 12px dot is too small for a finger: the tap target reaches 10px past it. */
 @media (pointer:coarse){.gm-pin::before{content:'';position:absolute;inset:-10px;border-radius:50%}.gm-btn{width:40px;height:40px}}
 @media (hover:hover) and (pointer:fine){
@@ -190,21 +224,14 @@ const CSS = `
   background:var(--ink, #18181b);color:var(--surface, #fff);font:500 11.5px/1.35 system-ui,sans-serif;padding:5px 8px;border-radius:7px;box-shadow:0 4px 12px rgba(0,0,0,.18);transform:translate(-50%,calc(-100% - 10px))}
 .gm-hint{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:8;pointer-events:none;background:rgba(24,24,27,.86);color:#fff;
   font:500 12.5px/1 system-ui,sans-serif;padding:10px 14px;border-radius:10px;animation:gm-fade 120ms ease-out both}
-@media (prefers-reduced-motion:reduce){.gm-tile,.gm-card,.gm-hint{animation:none}.gm-pin,.gm-cluster,.gm-btn{transition:none}}
+@media (prefers-reduced-motion:reduce){.gm-tile,.gm-card,.gm-hint{animation:none}.gm-pin,.gm-cluster,.gm-btn,.gm-price{transition:none}}
 `;
 
-const Icon = ({ d, size = 16 }: { d: string; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
-);
-const I = {
-  plus: 'M12 5v14M5 12h14',
-  minus: 'M5 12h14',
-  target: 'M12 2v3M12 19v3M2 12h3M19 12h3M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z',
-  expand: 'M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7',
-  shrink: 'M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7',
-};
+const Icon = ({ d: Glyph, size = 16 }: { d: AppIcon; size?: number }) => <Glyph size={size} aria-hidden="true" />;
+const I = { plus: Plus, minus: Minus, target: Crosshair, expand: Maximize2, shrink: Minimize2 };
 
-export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHover, popup, popupId, onClosePopup, subject = true, zoom: startZoom, children, bounds, selected, onLasso, noun = 'purchases', countBy = 'pin', topLeft, label }: Props) {
+export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHover, popup, popupId, onClosePopup, subject = true, zoom: startZoom, children, bounds, selected, onLasso, noun = 'purchases', countBy = 'pin', topLeft, label, onDraw, area, imagery, accent }: Props) {
+  const PURPLE = accent ?? GM_ACCENT;
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 600, h: 400, measured: false });
   const [view, setView] = useState<{ lat: number; lng: number; z: number } | null>(null);
@@ -219,7 +246,11 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
   const [full, setFull] = useState(false);
   const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The lasso: on while the tool is picked; the shape is screen pixels while a finger or the mouse is down.
-  const [lassoOn, setLassoOn] = useState(false);
+  const [lassoTool, setLassoOn] = useState(false);
+  // The draw tools share the lasso's pointer path: a shape is the same freehand line, a circle is its first and last point.
+  const [drawTool, setDrawTool] = useState<'shape' | 'circle' | null>(null);
+  const lassoOn = lassoTool || !!drawTool;
+  const [sat, setSat] = useState(false);
   const [shape, setShape] = useState<{ x: number; y: number }[] | null>(null);
   const shapeRef = useRef<{ x: number; y: number }[] | null>(null);
 
@@ -257,10 +288,10 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
     const y0 = Math.max(0, Math.floor(oy / TILE)); const y1 = Math.min(n - 1, Math.floor((oy + size.h) / TILE));
     for (let tx = x0; tx <= x1; tx++) for (let ty = y0; ty <= y1; ty++) {
       const wx = ((tx % n) + n) % n;
-      out.push({ key: `${v.z}/${tx}/${ty}`, x: tx * TILE - ox, y: ty * TILE - oy, src: tileUrl(v.z, wx, ty), onError: tileFallback(v.z, wx, ty) });
+      out.push({ key: `${v.z}/${tx}/${ty}`, x: tx * TILE - ox, y: ty * TILE - oy, src: sat ? satTile(v.z, wx, ty) : tileUrl(v.z, wx, ty), onError: tileFallback(v.z, wx, ty) });
     }
     return out;
-  }, [v.z, ox, oy, size.w, size.h]);
+  }, [v.z, ox, oy, size.w, size.h, sat]);
 
   // Clusters: only pins that would actually collide (within 22px of a
   // cluster's centre) fold together, and only below zoom 16. A grid would put a
@@ -342,7 +373,7 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
     else if (e.key === 'ArrowDown') pan(0, step);
     else if (e.key === '+' || e.key === '=') zoomBy(1);
     else if (e.key === '-' || e.key === '_') zoomBy(-1);
-    else if (e.key === 'Escape') { if (popupId) onClosePopup?.(); else if (lassoOn) setLassoOn(false); else if (full) setFull(false); }
+    else if (e.key === 'Escape') { if (popupId) onClosePopup?.(); else if (lassoOn) { setLassoOn(false); setDrawTool(null); } else if (full) setFull(false); }
     else return;
     e.preventDefault();
   };
@@ -407,6 +438,20 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
     const sh = shapeRef.current;
     if (sh) {
       shapeRef.current = null; setShape(null);
+      if (drawTool) {
+        const ll = (q: { x: number; y: number }) => toLatLng(ox + q.x, oy + q.y, v.z);
+        if (drawTool === 'circle') {
+          const a = sh[0]; const b = sh[sh.length - 1]; const c0 = ll(a);
+          const mi = (Math.hypot(b.x - a.x, b.y - a.y) * metersPerPx(c0.lat, v.z)) / 1609.34;
+          if (mi >= 0.1) { onDraw?.({ kind: 'circle', lat: c0.lat, lng: c0.lng, radiusMi: Math.min(100, Math.round(mi * 100) / 100) }); setDrawTool(null); }
+        } else if (sh.length >= 3) {
+          // A freehand line is hundreds of points; sixty corners keep the shape and the request small.
+          const step = Math.max(1, Math.ceil(sh.length / 60));
+          onDraw?.({ kind: 'polygon', points: sh.filter((_, i) => i % step === 0).map((q) => { const pt = ll(q); return [pt.lat, pt.lng] as [number, number]; }) });
+          setDrawTool(null);
+        }
+        return;
+      }
       if (sh.length < 3 || !onLasso) return;
       // Every pin, clustered or not, so a lasso round a "42" bubble takes all 42.
       const hit = new Set<string>();
@@ -441,10 +486,10 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
     : { position: 'absolute', inset: 0 };
 
   return (
-    <div ref={box} className={`gm-root${full ? ' gm-full' : ''}${lassoOn ? ' gm-lasso' : ''}`} tabIndex={0}
+    <div ref={box} className={`gm-root${full ? ' gm-full' : ''}${lassoOn ? ' gm-lasso' : ''}${sat ? ' gm-sat' : ''}`} tabIndex={0}
       onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} onKeyDown={onKey}
       onDoubleClick={(e) => { if (!lassoOn && !(e.target as HTMLElement).closest('[data-pin],[data-ui]')) { const r = box.current!.getBoundingClientRect(); zoomBy(1, { x: e.clientX - r.left, y: e.clientY - r.top }); } }}
-      style={{ height, cursor: lassoOn ? 'crosshair' : grabbing ? 'grabbing' : 'grab' }}
+      style={{ height, cursor: lassoOn ? 'crosshair' : grabbing ? 'grabbing' : 'grab', ['--gm-accent' as string]: PURPLE }}
       role="application" aria-label={`${label ?? 'Map of investor purchases'}. Arrow keys pan, plus and minus zoom.`}>
       <style>{CSS}</style>
 
@@ -467,6 +512,12 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
           </>
         ) : null}
 
+        {area && area.length > 2 ? (
+          <svg aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', overflow: 'visible', pointerEvents: 'none' }}>
+            <polygon points={area.map(([la, ln]) => { const q = at(la, ln); return `${q.x},${q.y}`; }).join(' ')} fill={`${PURPLE}14`} stroke={PURPLE} strokeWidth="1.5" strokeLinejoin="round" />
+          </svg>
+        ) : null}
+
         {groups.clusters.map((g) => {
           const p = at(g.lat, g.lng); const n = g.n;
           const d = bubble(n);
@@ -485,6 +536,13 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
           const p = at(pin.lat, pin.lng); const on = g === activeId; const d = 12;
           if (p.x < -20 || p.y < -20 || p.x > size.w + 20 || p.y > size.h + 20) return null;
           const sel = !!selected?.has(g);
+          if (pin.label && v.z >= 14) {
+            return (
+              <button key={pin.id} type="button" data-pin className={`gm-price${on ? ' gm-on' : ''}${sel ? ' gm-sel' : ''}`} aria-label={pin.title ?? pin.label}
+                onClick={() => onPin?.(g)} onMouseEnter={() => onHover?.(g)} onMouseLeave={() => onHover?.(null)} onFocus={() => onHover?.(g)} onBlur={() => onHover?.(null)}
+                style={{ left: p.x, top: p.y, zIndex: on ? 4 : 3 }}>{pin.label}</button>
+            );
+          }
           if ((pin.weight ?? 1) > 1) {
             const n = pin.weight ?? 1; const b = bubble(n);
             return (
@@ -494,6 +552,16 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
                 style={{ left: p.x - b / 2, top: p.y - b / 2, width: b, height: b, background: pin.color, zIndex: on ? 4 : 3 }}>
                 <span style={{ width: b - 8, height: b - 8 }}>{compact(n)}</span>
               </button>
+            );
+          }
+          if (pin.num != null) {
+            return (
+              <button key={pin.id} type="button" data-pin className={`gm-num${on ? ' gm-on' : ''}${pin.filled ? ' gm-filled' : ''}${sel ? ' gm-sel' : ''}`} aria-label={pin.title ?? `Buyer ${pin.num}`}
+                onClick={() => onPin?.(g)}
+                onMouseEnter={() => { onHover?.(g); if (pin.title) setTip({ x: p.x, y: p.y - 10, text: pin.title }); }}
+                onMouseLeave={() => { onHover?.(null); setTip(null); }}
+                onFocus={() => onHover?.(g)} onBlur={() => onHover?.(null)}
+                style={{ left: p.x - 12, top: p.y - 12, borderColor: pin.color, color: pin.color, background: pin.filled ? pin.color : undefined, zIndex: on ? 6 : 3 }}>{pin.num}</button>
             );
           }
           return (
@@ -511,7 +579,7 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
             <div style={{ position: 'absolute', left: -22, top: -22, width: 44, height: 44, borderRadius: '50%', background: `${PURPLE}1f`, boxShadow: `0 0 0 1px ${PURPLE}26` }} />
             <div style={{ position: 'absolute', left: -15, top: -15, width: 30, height: 30, borderRadius: '10px', background: PURPLE, display: 'grid', placeItems: 'center',
               boxShadow: '0 0 0 2.5px var(--surface, #fff), 0 2px 4px rgba(0,0,0,.18), 0 8px 18px rgba(8,105,76,.35)' }}>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10.5 12 3l9 7.5" /><path d="M5 9v11h14V9" /><path d="M10 20v-6h4v6" /></svg>
+              <House aria-hidden size={15} color="#fff" />
             </div>
           </div>
         ) : null}
@@ -519,7 +587,9 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
 
       {shape && shape.length > 1 ? (
         <svg aria-hidden="true" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', zIndex: 8, pointerEvents: 'none' }}>
-          <polygon points={shape.map((q) => `${q.x},${q.y}`).join(' ')} fill={`${PURPLE}1a`} stroke={PURPLE} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />
+          {drawTool === 'circle' ? (
+            <circle cx={shape[0].x} cy={shape[0].y} r={Math.hypot(shape[shape.length - 1].x - shape[0].x, shape[shape.length - 1].y - shape[0].y)} fill={`${PURPLE}1a`} stroke={PURPLE} strokeWidth="2" strokeDasharray="6 4" />
+          ) : <polygon points={shape.map((q) => `${q.x},${q.y}`).join(' ')} fill={`${PURPLE}1a`} stroke={PURPLE} strokeWidth="2" strokeDasharray="6 4" strokeLinejoin="round" />}
         </svg>
       ) : null}
 
@@ -535,7 +605,7 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
           <span aria-hidden="true" style={{ position: 'absolute', left: Math.min(Math.max(12, popAt.x - Math.min(Math.max(8, popAt.x - 132), size.w - 272)), 252) - 6, [above ? 'bottom' : 'top']: -6,
             width: 12, height: 12, background: 'var(--surface, #fff)', transform: 'rotate(45deg)', boxShadow: above ? '2px 2px 0 0 rgba(0,0,0,.04)' : '-1px -1px 0 0 rgba(0,0,0,.06)' }} />
           <button type="button" className="gm-btn" onClick={onClosePopup} aria-label="Close" style={{ position: 'absolute', right: 4, top: 4, width: 24, height: 24, borderRadius: 6, color: 'var(--meta, #71717a)' }}>
-            <Icon d="M6 6l12 12M18 6 6 18" size={13} />
+            <Icon d={X} size={13} />
           </button>
           <div style={{ position: 'relative' }}>{popup(pop.group ?? pop.id)}</div>
         </div>
@@ -556,8 +626,8 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
         </div>
         {onLasso ? (
           <div className="gm-group">
-            <button type="button" className={`gm-btn${lassoOn ? ' gm-btn-on' : ''}`} onClick={() => { setLassoOn((x) => !x); onClosePopup?.(); }} aria-pressed={lassoOn}
-              aria-label={lassoOn ? 'Stop drawing (Esc)' : 'Lasso: draw round the pins to select them'} title={lassoOn ? 'Stop drawing (Esc)' : 'Lasso: draw round pins to select them'}>
+            <button type="button" className={`gm-btn${lassoTool ? ' gm-btn-on' : ''}`} onClick={() => { setDrawTool(null); setLassoOn((x) => !x); onClosePopup?.(); }} aria-pressed={lassoTool}
+              aria-label={lassoTool ? 'Stop drawing (Esc)' : 'Lasso: draw round the pins to select them'} title={lassoTool ? 'Stop drawing (Esc)' : 'Lasso: draw round pins to select them'}>
               {/* A dashed loop with a cursor: draw a shape to select. */}
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M4.5 14.5C3.6 13.4 3 12.2 3 11c0-3.9 4-7 9-7s9 3.1 9 7c0 1-.3 2-.8 2.9" strokeDasharray="2.6 3" />
@@ -566,14 +636,29 @@ export function PinMap({ center, radiusMi, pins, activeId, height, onPin, onHove
             </button>
           </div>
         ) : null}
+        {onDraw ? (
+          <div className="gm-group">
+            {([['shape', 'Draw a shape to search inside it', PenLine], ['circle', 'Draw a circle: drag out from its centre', Circle]] as const).map(([tool, text, Glyph]) => (
+              <button key={tool} type="button" className={`gm-btn${drawTool === tool ? ' gm-btn-on' : ''}`} aria-pressed={drawTool === tool}
+                onClick={() => { setLassoOn(false); setDrawTool((t) => (t === tool ? null : tool)); onClosePopup?.(); }}
+                aria-label={drawTool === tool ? 'Stop drawing (Esc)' : text} title={drawTool === tool ? 'Stop drawing (Esc)' : text}><Icon d={Glyph} /></button>
+            ))}
+          </div>
+        ) : null}
+        {imagery ? (
+          <div className="gm-group">
+            <button type="button" className={`gm-btn${sat ? ' gm-btn-on' : ''}`} aria-pressed={sat} onClick={() => setSat((x) => !x)}
+              aria-label={sat ? 'Show the street map' : 'Show satellite imagery'} title={sat ? 'Street map' : 'Satellite'}><Icon d={Globe} /></button>
+          </div>
+        ) : null}
       </div>
 
       {children ? <div data-ui style={{ position: 'absolute', left: 12, bottom: 12, zIndex: 6 }}>{children}</div> : null}
       {topLeft ? <div data-ui style={{ position: 'absolute', left: 12, top: 12, right: 64, zIndex: 6, pointerEvents: 'none' }}><div style={{ pointerEvents: 'auto', display: 'inline-flex', maxWidth: '100%' }}>{topLeft}</div></div> : null}
-      {lassoOn && !shape ? <div className="gm-hint" style={{ top: 58, transform: 'translateX(-50%)', whiteSpace: 'nowrap' }}>Draw round the pins to select them</div> : null}
+      {lassoOn && !shape ? <div className="gm-hint" style={{ top: 58, transform: 'translateX(-50%)', whiteSpace: 'nowrap' }}>{drawTool === 'circle' ? 'Drag out from the centre of the area' : drawTool ? 'Draw round the area to search' : 'Draw round the pins to select them'}</div> : null}
 
       <div style={{ position: 'absolute', right: 0, bottom: 0, fontSize: '10.5px', color: '#52525b', background: 'rgba(255,255,255,.75)', padding: '2px 6px', borderTopLeftRadius: 6, zIndex: 6 }}>
-        {MAPBOX ? <>© <a href="https://www.mapbox.com/about/maps/" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>Mapbox</a> · </> : null}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>OpenStreetMap</a>
+        {sat ? 'Imagery © Esri' : null}{!sat && MAPBOX ? <>© <a href="https://www.mapbox.com/about/maps/" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>Mapbox</a> · </> : null}{sat ? null : <>© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>OpenStreetMap</a></>}
       </div>
     </div>
   );

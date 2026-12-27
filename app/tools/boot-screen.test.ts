@@ -21,6 +21,9 @@ eq('hash without a screen', bootScreen('#id=s4', 'acquisitions'), 'today');
 
 // The address's screen, when the role may see it.
 eq('record', bootScreen('#screen=person&id=s42&from=people', 'acquisitions'), 'person');
+eq('readable submission preloads its record', bootScreen('/app/people/offerpad/4106-sample-ridge-ct', 'owner'), 'person');
+eq('readable deal preloads its sheet', bootScreen('/app/deals/4106-sample-ridge-ct-sugar-land', 'owner'), 'dealSheet');
+eq('readable buyer preloads its record', bootScreen('/app/buyers/dereck-kelley', 'owner'), 'buyer');
 eq('home named by a Today role', bootScreen('#screen=home', 'acquisitions'), 'home');
 eq('screen before the role is known', bootScreen('#screen=dispo', null), 'dispo');
 eq('screen the role cannot see', bootScreen('#screen=dispo', 'acquisitions'), 'today');

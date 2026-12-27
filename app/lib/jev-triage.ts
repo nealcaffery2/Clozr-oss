@@ -64,7 +64,7 @@ export type LeadTriageInput = {
 
 /**
  * What Jev actually sees. Street, name, phone and email stay out: triage does
- * not need PII, and a Deal Machine scrape often has none of those yet.
+ * not need PII, and a bare web lead often has none of those yet.
  */
 export type LeadTriageState = {
   lead: {
@@ -415,7 +415,7 @@ export type PlaygroundFixture = {
 
 const fromPerson = (p: Person): LeadTriageInput => p;
 
-/** Sample + thin-ingest fixtures. The thin one is what Deal Machine often sends. */
+/** Sample + thin-ingest fixtures. The thin one is what a bare form often sends. */
 export function playgroundFixtures(): PlaygroundFixture[] {
   const people = CLOZR_DATA.people;
   const pick = (id: string) => people.find((p) => p.id === id)!;
@@ -432,7 +432,7 @@ export function playgroundFixtures(): PlaygroundFixture[] {
     { id: 'p11', label: `${teresa.name} · exploring`, why: 'Six-month timeline, exploring options — expect nurture or soft pursue.', input: fromPerson(teresa) },
     {
       id: 'thin',
-      label: 'Thin Deal Machine scrape',
+      label: 'Thin web lead',
       why: 'Address + beds only, no phone, no motivation — the ingest envelope after a scrape, before skip-trace.',
       input: {
         name: 'No name',

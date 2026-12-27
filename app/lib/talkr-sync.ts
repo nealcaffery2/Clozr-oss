@@ -24,6 +24,7 @@
 // with ghosts.
 
 import { type ConversationDto, type HistoryItemDto, talkr, toE164 } from './talkr';
+import { recordBody } from './mms';
 import { supabase } from './supabase';
 import { talkrMirrorAllowed } from './talkr-mirror';
 import { awayFor } from './talkr-elsewhere';
@@ -78,7 +79,7 @@ function whoFor(e164: string | null, sellers: SellerIndex, buyers?: SellerIndex)
 }
 
 export function messageRows(conv: ConversationDto, who: Who, workspaceId: number, messages: {
-  id: string; direction: 'outbound' | 'inbound'; status: string; body: string;
+  id: string; direction: 'outbound' | 'inbound'; status: string; body: string; media_urls?: string[];
   created_at: string; sent_at: string | null; created_by?: string | null;
 }[], reps?: Map<string, string>): Row[] {
   return messages.map((m) => {
@@ -93,7 +94,8 @@ export function messageRows(conv: ConversationDto, who: Who, workspaceId: number
       occurred_at: m.sent_at ?? m.created_at,
       from_phone: inbound ? conv.their_number : conv.our_number,
       to_phone: inbound ? conv.our_number : conv.their_number,
-      body: m.body,
+      // Photos ride in the body as Attachment lines (lib/mms recordBody), as a sent text's do.
+      body: recordBody(m.body, m.media_urls ?? []),
       summary: null,
       duration_s: null,
       status: m.status || (inbound ? 'received' : 'sent'),

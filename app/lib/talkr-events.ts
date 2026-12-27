@@ -14,9 +14,13 @@ import { useEffect, useRef } from 'react';
 
 export type TalkrEvent = { type: string; data: Record<string, unknown> | null };
 
-/** The events the stream carries that the CRM acts on. */
+/**
+ * The events the stream carries that the CRM acts on. `call.answered` names
+ * the leg that picked up (`leg`: customer or agent) and comes before the
+ * `call.updated` for the same answer; a Talkr that predates it never sends it.
+ */
 export const TALKR_EVENT_TYPES = [
-  'message.received', 'message.updated', 'conversation.updated', 'call.updated', 'voicemail.left', 'session.updated',
+  'message.received', 'message.updated', 'conversation.updated', 'call.updated', 'call.answered', 'voicemail.left', 'session.updated',
 ] as const;
 
 const listeners = new Set<(e: TalkrEvent) => void>();

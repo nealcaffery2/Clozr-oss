@@ -21,9 +21,9 @@ export const DEFAULT_FLOW_SETTINGS: FlowSettings = { recording: true, announce: 
 const WEEKDAY: Array<[string, string]> = [['09:00', '17:00']];
 export const DEFAULT_SIMPLE_HOURS: SimpleHours = { timezone: 'America/Chicago', schedule: { mon: WEEKDAY, tue: WEEKDAY, wed: WEEKDAY, thu: WEEKDAY, fri: WEEKDAY }, holidays: [] };
 
-/** A starting flow: ring these targets for 20 seconds, then this person's voicemail. */
+/** A starting flow: ring these targets for 30 seconds, then this person's voicemail. */
 export function starterFlow(targets: FlowTarget[], voicemailUserId: string | null): SimpleFlow {
-  return { hours: null, ring: { strategy: 'all', targets: targets.length ? targets : [{ kind: 'everyone' }], timeout_seconds: 20 }, forward: null, voicemail_user_id: voicemailUserId };
+  return { hours: null, ring: { strategy: 'all', targets: targets.length ? targets : [{ kind: 'everyone' }], timeout_seconds: 30 }, forward: null, voicemail_user_id: voicemailUserId };
 }
 
 type Node<T extends FlowNode['type']> = Extract<FlowNode, { type: T }>;

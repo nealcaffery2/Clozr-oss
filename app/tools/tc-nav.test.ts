@@ -21,7 +21,7 @@ assert.equal(stepTc(cols, 'c', 'stage', 1), null);
 // "Transaction coordination (N)" counts and opens the files still being worked, soonest close first.
 const deals: Record<string, { stage: string; archived?: boolean }> = {
   d1: { stage: 'Closed' }, d2: { stage: 'In Escrow' }, d3: { stage: 'Under Contract Seller' },
-  d4: { stage: 'In Escrow', archived: true }, d5: { stage: 'Terminated' }, d6: { stage: 'Buyer Under Contract' },
+  d4: { stage: 'In Escrow', archived: true }, d5: { stage: 'Terminated' }, d6: { stage: 'Buyer Under Contract' }, d7: { stage: 'Prospect' },
 };
 const files = [
   { dealId: 'd1', closingIso: '2026-01-05' },
@@ -31,9 +31,10 @@ const files = [
   { dealId: 'd4', closingIso: '2026-10-01' },
   { dealId: 'd5', closingIso: '2026-09-01' },
   { dealId: 'd9', closingIso: '2026-11-01' },
+  { dealId: 'd7', closingIso: '2026-09-15' },
 ];
 assert.deepEqual(openTcFiles(files, (id) => deals[id]).map((t) => t.dealId), ['d3', 'd2', 'd9', 'd6'],
-  'closed, terminated and archived drop out; an unreadable deal stays; no close date goes last');
+  'closed, terminated, archived and back-at-Prospect drop out; an unreadable deal stays; no close date goes last');
 assert.deepEqual(openTcFiles([], () => undefined), []);
 
 console.log('tc-nav ok');

@@ -1,8 +1,9 @@
+import { isComprPhotoUrl } from '../supabase/functions/_shared/compr-url';
+
 /** A photo row: COMPR's own set (a pointer at their store) or a link we saved. */
 export type PhotoRef = { url?: string | null; source?: string | null; cover?: boolean | null; position?: number | null };
 
-const COMPR_PHOTO = /thecompr\.com\/api\/photo/i;
-const isCompr = (r: PhotoRef) => r.source === 'compr' || COMPR_PHOTO.test(r.url ?? '');
+const isCompr = (r: PhotoRef) => r.source === 'compr' || isComprPhotoUrl(r.url ?? '');
 
 /**
  * Stable identity for a photo URL. COMPR proxy links rotate `token=` but are
@@ -11,11 +12,11 @@ const isCompr = (r: PhotoRef) => r.source === 'compr' || COMPR_PHOTO.test(r.url 
  */
 /** A URL the gallery can draw. A Drive folder, Dropbox album or listing page is a link, not a tile. */
 // A Supabase storage URL is an upload; only photo rows (image/* on upload) reach the gallery.
-const GALLERY_IMAGE = /\.(jpe?g|png|gif|webp|avif|heic|heif|bmp|tiff?)(\?|$)|\/storage\/v1\/object\/(sign|public|authenticated)\/|thecompr\.com\/api\/photo|googleusercontent\.com\/d\/|maps\.googleapis\.com\/maps\/api\/streetview|streetviewpixels/i;
+const GALLERY_IMAGE = /\.(jpe?g|png|gif|webp|avif|heic|heif|bmp|tiff?)(\?|$)|\/storage\/v1\/object\/(sign|public|authenticated)\/|googleusercontent\.com\/d\/|maps\.googleapis\.com\/maps\/api\/streetview|streetviewpixels/i;
 
 export function isGalleryImage(url: string | null | undefined): boolean {
   const u = (url ?? '').trim();
-  return !!u && u !== '—' && GALLERY_IMAGE.test(u);
+  return !!u && u !== '—' && (isComprPhotoUrl(u) || GALLERY_IMAGE.test(u));
 }
 
 const HTTP_URL = /https?:\/\/[^\s,<>"']+/g;
@@ -45,7 +46,7 @@ export function photoKey(url: string | null | undefined): string {
   if (!u) return '';
   try {
     const parsed = new URL(u);
-    if (/thecompr\.com$/i.test(parsed.hostname) && parsed.pathname.includes('/api/photo')) {
+    if (isComprPhotoUrl(u)) {
       const lead = parsed.searchParams.get('lead_id') ?? '';
       const pos = parsed.searchParams.get('pos') ?? '';
       if (lead) return `compr:${lead}:${pos}`;

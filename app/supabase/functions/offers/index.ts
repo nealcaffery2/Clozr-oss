@@ -44,7 +44,10 @@ Deno.serve(async (req) => {
   try {
     if (b.action === 'price') {
       const { settings } = await loadCompany(admin, ws);
-      const { data: deal } = await admin.from('deals').select('arv, rehab, mao, offer_amount').eq('seller_id', sellerId).eq('workspace_id', ws).order('created_at', { ascending: false }).limit(1).maybeSingle();
+      // The submission on screen when it is this seller's: a partner has several, and their newest is another house.
+      const q = admin.from('deals').select('arv, rehab, mao, offer_amount').eq('seller_id', sellerId).eq('workspace_id', ws);
+      const dealId = Number(b.deal_id);
+      const { data: deal } = await (Number.isFinite(dealId) && dealId > 0 ? q.eq('id', dealId) : q.order('created_at', { ascending: false }).limit(1)).maybeSingle();
       return json({ ...priceOffer(deal, (settings.offers ?? {}) as Any), deal });
     }
     if (b.action !== 'generate') return json({ error: 'unknown action' }, 400);

@@ -7,7 +7,7 @@ const eslintConfig = defineConfig([
   ...nextTs,
     // Supabase edge functions run on Deno with their own globals and jsr:
   // imports; they are deployed from here but are not part of this program.
-  globalIgnores(['.next/**', 'out/**', 'build/**', 'next-env.d.ts', 'supabase/functions/**']),
+  globalIgnores(['.next/**', '**/.wrangler/**', 'out/**', 'build/**', 'next-env.d.ts', 'supabase/functions/**']),
   {
     rules: {
       // next/link is unusable in this build. vinext ships its own Link, and in

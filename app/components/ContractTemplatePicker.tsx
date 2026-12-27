@@ -3,9 +3,10 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { type ContractKind, type DocFolder, type LibraryTemplate, type Template, KIND_LABELS, importPandaTemplate, listDocTemplates, listTemplates, templateFolders } from '@/lib/contracts';
+import { type ContractKind, type DocFolder, type LibraryTemplate, KIND_LABELS, listDocTemplates, templateFolders } from '@/lib/contracts';
 import { isPdfTemplate } from '@/lib/pdf-docs';
 import { CenteredDialog } from '@/components/ContractsHub';
+import { ChevronRight } from '@/lib/icons';
 
 const MUTED = 'var(--meta, #71717a)';
 const LINE = 'var(--divider, #e4e4e7)';
@@ -13,38 +14,15 @@ const LINE = 'var(--divider, #e4e4e7)';
 export function ContractTemplatePicker({ workspaceId, who, onPick, onOther, onClose }: {
   workspaceId: number; who: string;
   onPick: (templateId: number) => void;
-  /** Upload a PDF or the PandaDoc packet: the full form without a template picked. */
+  /** Upload a one-off PDF: the full form without a template picked. */
   onOther: () => void;
   onClose: () => void;
 }) {
   const [list, setList] = useState<LibraryTemplate[] | null>(null);
   const [folders, setFolders] = useState<DocFolder[]>([]);
   const [q, setQ] = useState('');
-  // Your own documents first: PDF templates (uploaded or copied from PandaDoc),
-  // then the PandaDoc templates not copied yet. CLOZR's built-in text
-  // templates are a click away.
-  const [panda, setPanda] = useState<Template[] | null>(null);
-  const [pandaError, setPandaError] = useState<string | null>(null);
+  // CLOZR's built-in text templates are a click away; your own PDF templates show first.
   const [builtIn, setBuiltIn] = useState(false);
-  const [importing, setImporting] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    void listTemplates(workspaceId).then((r) => {
-      if (!live) return;
-      if (r.ok) setPanda(r.data.templates); else { setPanda([]); setPandaError(/not connected/i.test(r.message) ? null : r.message); }
-    });
-    return () => { live = false; };
-  }, [workspaceId]);
-  const copied = new Set((list ?? []).filter((t) => isPdfTemplate(t)).map((t) => t.name.trim().toLowerCase()));
-  const pandaShown = (panda ?? []).filter((t) => !copied.has(t.name.trim().toLowerCase()) && (!q.trim() || t.name.toLowerCase().includes(q.trim().toLowerCase())));
-  // A PandaDoc template is copied into CLOZR once (its PDF and signer roles), then opened like any CLOZR template.
-  const importOne = async (t: Template) => {
-    setImporting(t.id); setPandaError(null);
-    const r = await importPandaTemplate(workspaceId, t.id);
-    setImporting(null);
-    if (!r.ok) { setPandaError(r.message); return; }
-    onPick(r.data.template.id);
-  };
 
   useEffect(() => {
     let live = true;
@@ -74,27 +52,8 @@ export function ContractTemplatePicker({ workspaceId, who, onPick, onOther, onCl
       <div style={{ display: 'grid', gap: '12px' }}>
         <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" aria-label="Search templates"
           style={{ height: '36px', padding: '0 12px', border: `1px solid ${LINE}`, borderRadius: '9px', fontSize: '13px', background: 'var(--surface, #fff)', width: '100%' }} />
-        {panda === null || pandaShown.length || pandaError ? (
-          <div>
-            <div style={{ fontSize: '11px', color: MUTED, fontWeight: 600, padding: '0 2px 6px' }}>From PandaDoc · copied into CLOZR on first use</div>
-            {panda === null ? <div style={{ fontSize: '12.5px', color: MUTED }}>Loading your PandaDoc templates…</div> : null}
-            {pandaError ? <div role="alert" style={{ fontSize: '12.5px', color: 'var(--tx-red, #b91c1c)' }}>{pandaError}</div> : null}
-            <div style={{ display: 'grid', gap: '6px' }}>
-              {pandaShown.map((t) => (
-                <button key={t.id} type="button" className="dc2" disabled={!!importing} onClick={() => void importOne(t)}
-                  style={{ display: 'flex', alignItems: 'center', gap: '10px', width: '100%', textAlign: 'left', padding: '11px 12px', border: `1px solid ${LINE}`, borderRadius: '10px', background: 'var(--surface, #fff)', cursor: 'pointer', color: 'var(--ink, #18181b)' }}>
-                  <span style={{ flex: 1, minWidth: 0 }}>
-                    <span style={{ display: 'block', fontSize: '13.5px', fontWeight: 650, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{t.name}</span>
-                    <span style={{ display: 'block', fontSize: '11.5px', color: MUTED }}>{importing === t.id ? 'Copying it into CLOZR…' : 'Copy into CLOZR and use it'}</span>
-                  </span>
-                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--tx-mint, #0a8560)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}><path d="m9 18 6-6-6-6" /></svg>
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
         {list === null ? <div style={{ fontSize: '12.5px', color: MUTED }}>Loading templates…</div> : null}
-        {list !== null && !groups.length && !pandaShown.length ? <div style={{ fontSize: '12.5px', color: MUTED }}>{q ? 'No template matches that.' : 'No templates of your own yet. Upload one under Contracts → Templates.'}</div> : null}
+        {list !== null && !groups.length ? <div style={{ fontSize: '12.5px', color: MUTED }}>{q ? 'No template matches that.' : 'No templates of your own yet. Upload one under Contracts → Templates.'}</div> : null}
         {groups.map((g) => (
           <div key={g.id ?? 'none'}>
             <div style={{ fontSize: '11px', color: MUTED, fontWeight: 600, padding: '0 2px 6px' }}>{g.name}</div>
@@ -108,7 +67,7 @@ export function ContractTemplatePicker({ workspaceId, who, onPick, onOther, onCl
                       {KIND_LABELS[t.kind as ContractKind] ?? t.kind}{t.signers?.length ? ` · ${t.signers.length} signer${t.signers.length === 1 ? '' : 's'}` : ''}
                     </span>
                   </span>
-                  <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--tx-mint, #0a8560)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}><path d="m9 18 6-6-6-6" /></svg>
+                  <ChevronRight aria-hidden size={14} color="var(--tx-mint, #0a8560)" style={{ flex: 'none' }} />
                 </button>
               ))}
             </div>

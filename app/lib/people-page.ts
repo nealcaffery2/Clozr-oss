@@ -19,7 +19,8 @@ import { parseSearch } from './list-search';
 import { picksOf } from './multi-filter';
 import { SMART_LIST_QUIET_MIN, isDeadLeadStage, isDeadGroup } from './reactivation';
 import { SECRET_BLACKLIST_TAG } from './secret-list';
-import { SELLER_STAGES, sellerStageGroup } from './stages';
+import { FLYING_DUTCHMAN, SELLER_STAGES, sellerStageGroup } from './stages';
+import { touchRange } from './touches';
 import { supabase } from './supabase';
 import { boundedSet } from './bounded-cache';
 import { onWorkspaceReset } from './active-workspace';
@@ -32,14 +33,20 @@ export type PeoplePageFilters = {
   ids?: number[]; not_ids?: number[];
   phone?: 'has' | 'none'; email?: 'has' | 'none';
   touch?: 'none' | 'any'; touch_within_min?: number; touch_older_min?: number; touch_quiet_min?: number;
+  /** Migration 477: calls + texts + emails + voicemail drops sent, at least / at most. */
+  touches_min?: number; touches_max?: number;
+  /** Migration 479: active, out, or exhausted. */
+  dial_state?: 'active' | 'out' | 'exhausted';
   created_from?: string; created_to?: string;
   due_before?: string; closing?: boolean; compr?: 'run' | 'not'; dm?: boolean;
   terms?: string[]; digits?: string;
   /** The Property header's filter: each word starts a word of the house's address. */
   addr_terms?: string[];
   archived?: boolean; stage_order?: string[]; ids_only?: boolean;
+  /** Also typos and a left-out word (migration 468); asked for when few match exactly (wantsNear). */
+  near?: boolean;
 };
-export type PeoplePageSort = 'touch' | 'created' | 'name' | 'stage' | 'score';
+export type PeoplePageSort = 'touch' | 'created' | 'name' | 'stage' | 'score' | 'touches';
 export type PeoplePageDir = 'asc' | 'desc';
 export type PeoplePageSpec = { filters: PeoplePageFilters; sort: PeoplePageSort; dir: PeoplePageDir };
 
@@ -47,6 +54,7 @@ export type PeoplePageSpec = { filters: PeoplePageFilters; sort: PeoplePageSort;
 const SORTS: Record<string, [PeoplePageSort, PeoplePageDir]> = {
   Recent: ['touch', 'desc'], 'Date added': ['created', 'desc'], 'Oldest added': ['created', 'asc'],
   'Lead score': ['score', 'desc'], Name: ['name', 'asc'], Stage: ['stage', 'asc'], Oldest: ['touch', 'asc'],
+  'Most touches': ['touches', 'desc'], 'Fewest touches': ['touches', 'asc'],
 };
 /** Filter keys the server has no equivalent for; any of these set means the in-memory path. */
 const CLIENT_ONLY = ['heat', 'closeCalls', 'declined', 'submitter', 'history', 'attackGap', 'uwTriage', 'offer', 'arv', 'state', 'market', 'top', 'subs', 'props', 'stack'] as const;
@@ -79,7 +87,6 @@ function listFilters(list: string, me: string | null, now: Date): PeoplePageFilt
     case 'Sellers': return {};
     case 'My Leads': return me ? { owners: [me] } : null;
     case 'New Leads': return { stages: stagesWhere((l) => sellerStageGroup(l) === 'lead') };
-    case 'DM Prospects': return { dm: true };
     case 'Follow Up Today': return { due_before: startOfTomorrow(now) };
     case 'No Contact': return { touch: 'none' };
     case 'Offers Out': return { stages: stagesWhere((l) => sellerStageGroup(l) === 'offer') };
@@ -89,6 +96,7 @@ function listFilters(list: string, me: string | null, now: Date): PeoplePageFilt
     case 'Reactivation': return { touch_quiet_min: SMART_LIST_QUIET_MIN, not_stages: stagesWhere((l) => isDeadGroup(sellerStageGroup(l)) || sellerStageGroup(l) === 'closed') };
     case 'Unassigned': return { unassigned: true };
     case 'Recently Active': return { touch_within_min: 200 };
+    case FLYING_DUTCHMAN: return { stages: [FLYING_DUTCHMAN] };
     // Hot Leads (Talkr's temperature), submission and UW triage lists (deal
     // rows), View imported and the vendor lists stay in memory.
     default: return null;
@@ -154,6 +162,14 @@ export function serverFilters(input: ServerFilterInput): PeoplePageSpec | null {
   if (phones.length === 1) f.phone = phones[0] === 'Has phone' ? 'has' : 'none';
   const emails = picksOf(pf.email);
   if (emails.length === 1) f.email = emails[0] === 'Has email' ? 'has' : 'none';
+  const touches = touchRange(pf.touches);
+  if (touches) {
+    f.touches_min = touches.min;
+    if (touches.max != null) f.touches_max = touches.max;
+  }
+  if (pf.dial === 'On the list') f.dial_state = 'active';
+  else if (pf.dial === 'Off the list') f.dial_state = 'out';
+  else if (pf.dial === 'Exhausted') f.dial_state = 'exhausted';
   const comprs = picksOf(pf.compr);
   if (comprs.length === 1) {
     if (comprs[0] === 'Run') f.compr = 'run';
@@ -215,6 +231,19 @@ const LAST_KEY = 'clozr.peoplePage';
 
 type RpcResult = { total?: number; rows?: PagedSellerRow[]; ids?: number[] };
 
+/** Fewer exact hits than this on a search's first page and the near misses are read and listed under them (lib/command.ts NEAR_BELOW). */
+const NEAR_BELOW = 8;
+/** A search's first page found few: read the near misses too. */
+export function wantsNear(filters: PeoplePageFilters, page: number, r: RpcResult): boolean {
+  return !!filters.terms?.length && !filters.near && !filters.ids_only && page === 0 && (r.total ?? 0) < NEAR_BELOW;
+}
+/** The exact rows first, then the near misses not already there, up to a page. */
+export function mergeNear(exact: RpcResult, near: RpcResult, pageSize: number): RpcResult {
+  const have = new Set((exact.rows ?? []).map((r) => r.id));
+  const rows = [...(exact.rows ?? []), ...(near.rows ?? []).filter((r) => !have.has(r.id))].slice(0, pageSize);
+  return { total: rows.length, rows };
+}
+
 /** usePeoplePage's key back into its arguments. */
 function argsOf(k: string) {
   const [ws, f, so, di, pg, ps] = JSON.parse(k) as [number, PeoplePageFilters, PeoplePageSort, PeoplePageDir, number, number];
@@ -258,6 +287,13 @@ export function peoplePagesStale() {
   for (const fn of listeners) fn({ ids: [], stale: true });
 }
 
+/**
+ * No page loaded: the same empty list every render. A fresh [] each time read as "the rows
+ * changed", so on every screen but the paged People list each render of the app re-filtered
+ * every lead and rebuilt the whole view (100 to 230 ms a click, a clock tick, a thread opened).
+ */
+const NO_ROWS: Person[] = [];
+
 export function usePeoplePage({ workspaceId, filters, sort = 'touch', dir = 'desc', page, pageSize = 50 }: PeoplePageArgs): PeoplePage {
   // The key carries every argument, so the effects below read it back instead
   // of holding refs that render would have to write.
@@ -282,12 +318,20 @@ export function usePeoplePage({ workspaceId, filters, sort = 'touch', dir = 'des
     const c = cache.get(key);
     if (c && Date.now() - c.at < CACHE_MS && n === 0) return;
     const ac = new AbortController();
-    void readPage(argsOf(key), ac.signal).then((r) => {
-      if (ac.signal.aborted) return;
+    const land = (r: RpcResult) => {
       const next = { rows: (r.rows ?? []).map(mapPagedSeller), total: r.total ?? 0, at: Date.now() };
       boundedSet(cache, key, next, CACHE_MAX);
       writeLast(key, next);
       setGot({ key, n, data: next, error: null });
+    };
+    const a = argsOf(key);
+    void readPage(a, ac.signal).then(async (r) => {
+      if (ac.signal.aborted) return;
+      land(r);
+      // Few exact hits: the near misses (typos, a left-out word) follow under them a moment later.
+      if (!wantsNear(a.filters, a.page, r)) return;
+      const near = await readPage({ ...a, filters: { ...a.filters, near: true } }, ac.signal).catch(() => null);
+      if (near && !ac.signal.aborted) land(mergeNear(r, near, a.pageSize));
     }).catch((e: unknown) => {
       if (ac.signal.aborted) return;
       setGot((prev) => ({ key, n, data: prev.data, error: e instanceof Error ? e.message : 'The read failed' }));
@@ -320,7 +364,8 @@ export function usePeoplePage({ workspaceId, filters, sort = 'touch', dir = 'des
       if (patch) apply((rs) => rs.map((r) => (r.id === patch.id ? { ...r, ...patch } as Person : r)));
       if (onPage.length) {
         const a = argsOf(key);
-        void readPage({ ...a, filters: { ...a.filters, ids: onPage }, page: 0, pageSize: onPage.length }).then((r) => {
+        // near: a near-miss row on the page still matches (near finds every exact hit too).
+        void readPage({ ...a, filters: { ...a.filters, ids: onPage, ...(a.filters.terms?.length ? { near: true } : {}) }, page: 0, pageSize: onPage.length }).then((r) => {
           const fetched = new Map((r.rows ?? []).map(mapPagedSeller).map((p) => [p.id, p] as const));
           // A row that no longer matches the filters leaves the page; the total follows.
           apply((rs) => rs.flatMap((row) => (onPage.includes(Number(row.id.slice(1))) ? (fetched.has(row.id) ? [fetched.get(row.id)!] : []) : [row])));
@@ -342,5 +387,5 @@ export function usePeoplePage({ workspaceId, filters, sort = 'touch', dir = 'des
     return (r.ids ?? []).map((id) => 's' + id);
   };
 
-  return { rows: rows ?? [], total: data?.total ?? 0, loading, error: settled ? got.error : null, refetch, matchingIds };
+  return { rows: rows ?? NO_ROWS, total: data?.total ?? 0, loading, error: settled ? got.error : null, refetch, matchingIds };
 }

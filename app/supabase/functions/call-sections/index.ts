@@ -17,7 +17,7 @@
  * browser falls back to keyword sections and plain text search without it.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { corsFor, fence, jsonWith, rateLimit, serverError, tooMany, UNTRUSTED_RULE } from '../_shared/security.ts';
 import {

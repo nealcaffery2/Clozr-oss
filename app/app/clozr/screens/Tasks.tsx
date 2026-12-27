@@ -13,8 +13,9 @@ import { READ_ONLY_TITLE, useCanWrite } from '@/lib/read-only-context';
 import { ScreenHeader } from '@/components/ds/Screen';
 import { Button } from '@/components/ds/Button';
 import { SectionLabel } from '@/components/ds/Text';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/lib/icons';
 import { textTone } from '@/lib/text-tone';
+import { Zap } from '@/lib/icons';
 
 // A ticked task fades and slides out before it leaves the list (useClozr taskLeaving).
 const LEAVE_CSS = `
@@ -87,9 +88,7 @@ export function Tasks({ V }: { V: ClozrView }) {
         {V.can.automations ? (
         <div style={{margin: "14px 8px 0", paddingTop: "12px", borderTop: "1px solid var(--divider-2, #f0f0f1)"}}>
           <button className="dc2" onClick={V.goAutomations} style={{display: "flex", alignItems: "center", gap: "7px", width: "100%", height: "30px", padding: "0 8px", border: "0", borderRadius: "7px", cursor: "pointer", fontSize: "13px", textAlign: "left", background: "none", color: "var(--ink-2, #27272a)", fontWeight: "500"}}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" />
-            </svg>
+            <Zap aria-hidden size={13} />
             Automations
           </button>
         </div>
@@ -299,7 +298,7 @@ const TaskItem = React.memo(function TaskItem({ t, phone, act }: { t: TaskRow; p
             {t.title}
           </div>
           {(t.hasNote) ? (
-            <div style={{fontSize: "12.5px", color: "var(--meta, #71717a)", marginTop: "2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>
+            <div style={{fontSize: "12.5px", color: "var(--meta, #71717a)", marginTop: "2px", overflowWrap: "break-word"}}>
               {t.note}
             </div>
           ) : null}
@@ -347,7 +346,7 @@ const TaskItem = React.memo(function TaskItem({ t, phone, act }: { t: TaskRow; p
       <td role="cell" onClick={open} style={{padding: "7px 12px", borderBottom: "1px solid var(--divider-2, #f0f0f1)", fontWeight: "600", cursor: "pointer", color: look.textColor, textDecoration: look.deco, maxWidth: "380px"}}>
         {t.title}
         {(t.hasNote) ? (
-          <div style={{fontWeight: "400", fontSize: "12px", color: "var(--meta, #71717a)", textDecoration: "none", marginTop: "2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>
+          <div style={{fontWeight: "400", fontSize: "12px", color: "var(--meta, #71717a)", textDecoration: "none", marginTop: "2px", overflowWrap: "break-word"}}>
             {t.note}
           </div>
         ) : null}
@@ -406,7 +405,7 @@ function SizerRow({ rows }: { rows: TaskRow[] }) {
         {titles.map(([k, t]) => (
           <div key={k}>
             {t.title}
-            {t.hasNote ? <div style={{fontWeight: "400", fontSize: "12px", marginTop: "2px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{t.note}</div> : null}
+            {t.hasNote ? <div style={{fontWeight: "400", fontSize: "12px", marginTop: "2px", overflowWrap: "break-word"}}>{t.note}</div> : null}
           </div>
         ))}
       </td>

@@ -4,12 +4,15 @@
 // The path data lives in lib/stage-mark.ts.
 
 import { STAGE_GLYPHS, markGlyph } from '@/lib/stage-mark';
+import { FLYING_DUTCHMAN, FLYING_DUTCHMAN_COLOR } from '@/lib/stages';
 
 export function Mark({ label, size = 13 }: { label: string; size?: number }) {
   const name = markGlyph(label);
   const viewBox = name === 'tire' ? '0 0 24 24' : '0 0 256 256';
+  // Flying Dutchman (migration 476) keeps its own colour wherever its mark sits, so the bucket reads apart.
+  const color = label.trim() === FLYING_DUTCHMAN ? FLYING_DUTCHMAN_COLOR : undefined;
   return (
-    <svg width={size} height={size} viewBox={viewBox} aria-hidden focusable="false" style={{ flex: 'none', display: 'block' }}>
+    <svg width={size} height={size} viewBox={viewBox} aria-hidden focusable="false" style={{ flex: 'none', display: 'block', ...(color ? { color } : {}) }}>
       <path fill="currentColor" d={STAGE_GLYPHS[name]} />
     </svg>
   );

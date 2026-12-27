@@ -26,10 +26,10 @@ eq(ins.caret, 5 + `@[Ann Lee](${u1}) `.length);
 eq(mentionIds(ins.text), [u1], 'an inserted token parses back');
 
 // The note box shows "@Name" and stores tokens: longest name wins, emails are left alone, and it round-trips.
-const roster = [{ id: 'w1', name: 'Casey Melton' }, { id: 'w2', name: 'Casey' }, { id: 't1', name: 'Sam Carter' }];
-const shown = '@Casey Melton send the amendment, cc @Sam Carter and @Casey. a@b.com';
+const roster = [{ id: 'w1', name: 'Casey Park' }, { id: 'w2', name: 'Casey' }, { id: 't1', name: 'Sam Carter' }];
+const shown = '@Casey Park send the amendment, cc @Sam Carter and @Casey. a@b.com';
 const stored = mentionTokens(shown, roster);
-eq(stored, '@[Casey Melton](w1) send the amendment, cc @[Sam Carter](t1) and @[Casey](w2). a@b.com');
+eq(stored, '@[Casey Park](w1) send the amendment, cc @[Sam Carter](t1) and @[Casey](w2). a@b.com');
 eq(mentionPlain(stored), shown);
 eq(mentionTokens(mentionPlain(stored), roster), stored);
 eq(mentionTokens('no one here', roster), 'no one here');

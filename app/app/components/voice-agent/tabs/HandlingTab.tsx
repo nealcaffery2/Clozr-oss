@@ -5,7 +5,7 @@
 'use client';
 
 import React from 'react';
-import { CALL_MAX_SECONDS, CALL_MIN_SECONDS, LIMITS, formatLimit, type TurnEagerness } from '@/lib/voice-agent';
+import { CALL_MAX_SECONDS, CALL_MIN_SECONDS, LIMITS, formatLimit, type TurnEagerness, type VoicemailAction } from '@/lib/voice-agent';
 import { callHoursOutsideQuiet, fieldId, hoursSummary } from '@/lib/voice-agent-console';
 import { AreaField, Banner, Field, HoursEditor, RangeField, Scale, Section, Segmented, SettingRow, Switch, TextField, grid, MUTED } from '../kit';
 import type { TabCtx } from '../types';
@@ -55,8 +55,9 @@ export function HandlingTab({ form, canEdit, agentKey, workspaceId, published, e
         </SettingRow>
         {vm.detect ? (
           <div className="va-in" style={{ display: 'grid', gap: 12, paddingTop: 4 }}>
-            <Segmented<'leave_message' | 'hang_up'> id={fieldId('call_handling.voicemail.action')} label="On voicemail" value={vm.action} disabled={off} onChange={(v) => set(['call_handling', 'voicemail', 'action'], v)}
-              options={[{ id: 'leave_message', label: 'Leave a message' }, { id: 'hang_up', label: 'Hang up' }]} />
+            <Segmented<VoicemailAction> id={fieldId('call_handling.voicemail.action')} label="On voicemail" value={vm.action} disabled={off} onChange={(v) => set(['call_handling', 'voicemail', 'action'], v)}
+              options={[{ id: 'leave_message', label: 'Leave a set message' }, { id: 'ai_message', label: 'Agent leaves its own' }, { id: 'hang_up', label: 'Hang up' }]} />
+            {vm.action === 'ai_message' ? <p style={{ margin: 0, fontSize: 12, color: MUTED, lineHeight: 1.5 }}>The agent leaves a short message in its own words: who it is, the street it is calling about and how to reach us. It never mentions a price.</p> : null}
             {vm.action === 'leave_message' ? (
               <Field label="The message" htmlFor={fieldId('call_handling.voicemail.message_template')} error={errors['call_handling.voicemail.message_template']}
                 hint="Keep it short. Use {{agent_name}}, {{company}} and {{property_address}}; leave out prices and details of their situation.">
@@ -66,6 +67,11 @@ export function HandlingTab({ form, canEdit, agentKey, workspaceId, published, e
             ) : null}
           </div>
         ) : null}
+      </Section>
+
+      <Section id="va-screening" title="Call screening" description="When a phone asks the caller to say their name and why they are calling before it rings through.">
+        <Segmented<'announce' | 'hang_up'> id={fieldId('call_handling.call_screening')} label="On call screening" value={ch.call_screening} disabled={off} onChange={(v) => set(['call_handling', 'call_screening'], v)}
+          options={[{ id: 'announce', label: 'Say who is calling and wait' }, { id: 'hang_up', label: 'Hang up' }]} />
       </Section>
 
       <Section id="va-hours" title="Call hours" description="When the agent places calls. Answering inbound calls is never held back."

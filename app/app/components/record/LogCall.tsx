@@ -13,7 +13,7 @@
  */
 
 import React, { useEffect, useState } from 'react';
-import { Phone } from 'lucide-react';
+import { Phone } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
 import { OutcomePicker } from '@/app/components/talkr/OutcomePicker';
 import { loadBuyerPhoneRows } from '@/lib/buyer-contacts';

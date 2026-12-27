@@ -1,10 +1,11 @@
 // Today: the one list an acquisitions rep calls, and the call loop around it.
 //
 // Desk: the list on the left, the seller in view in the middle (why now,
-// what we know, the notes), and the outcome rail on the right — pick what
-// happened, press Enter, and the stage, the next step and the text are done.
+// what we know, the notes), and the outcome rail on the right. A call logs
+// itself when it ends (components/talkr/AutoWrapUp); the rail picks an
+// outcome only for Log without calling.
 // Phone: the list, with Call / Text / Log outcome for the picked row; a call
-// hands off to the full-screen phone, whose wrap-up is the same picker.
+// hands off to the full-screen phone.
 //
 // Above the call loop on the desk, and under the list on the phone, sits the
 // rep's own work: My tasks (due today or late) and My deals (still moving).
@@ -25,6 +26,7 @@ import { useSoftphone } from '@/app/components/talkr/softphoneAdapter';
 import { ColdHealthCard } from '@/app/components/deliverability/ColdHealthCard';
 import { callWindow, tzTime, zoneForNumber } from '@/lib/talkr-web/time';
 import { ClozrForToday } from '@/app/components/today/ClozrForToday';
+import { ChevronRight, ClipboardCheck, Clock, ListVideo, MessageSquare, Phone } from '@/lib/icons';
 
 type Today = ClozrView['today'];
 type Row = Today['rows'][number];
@@ -71,19 +73,6 @@ const CSS = `
 }
 `;
 
-function Icon({ d, size = 16, color = 'currentColor' }: { d: string; size?: number; color?: string }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0 }}>
-      <path d={d} />
-    </svg>
-  );
-}
-const PHONE = 'M3.5 2.5h2.2l1.1 3-1.5 1a8 8 0 0 0 4.2 4.2l1-1.5 3 1.1v2.2a1.5 1.5 0 0 1-1.6 1.5A11.5 11.5 0 0 1 2 4.1a1.5 1.5 0 0 1 1.5-1.6z';
-const POWER = 'M2.5 4h8M2.5 8h5M2.5 12h5M10.5 9.5v4l3.5-2z';
-const CLOCK = 'M8 2.5a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11zM8 5v3l2 1.5';
-const TEXT = 'M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z';
-const LOG = 'M4.5 2.5h7a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 12V4a1.5 1.5 0 0 1 1.5-1.5zM5.5 8.2 7.2 10l3.3-3.5';
-const CHEVRON = 'M6 3.5 10.5 8 6 12.5';
 const CHECK = 'M4.5 8.2 6.9 10.5 11.5 5.5';
 const RED = 'var(--tx-red, #b91c1c)';
 
@@ -120,7 +109,7 @@ function StageBar({ lead }: { lead: Lead }) {
 function WhyNow({ why }: { why: string }) {
   return (
     <div data-testid="today-why" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '12px 14px', background: 'var(--caution-soft, #fef3c7)', borderRadius: 10 }}>
-      <span style={{ marginTop: 2 }}><Icon d={CLOCK} color={AMBER} /></span>
+      <span style={{ marginTop: 2 }}><Clock size={16} color={AMBER} aria-hidden /></span>
       <span style={{ fontSize: 13, fontWeight: 600, color: AMBER, whiteSpace: 'nowrap', lineHeight: 1.45 }}>Why now</span>
       <span style={{ fontSize: 13, fontWeight: 500, color: INK2, lineHeight: 1.45 }}>{why}</span>
     </div>
@@ -460,7 +449,7 @@ function TodayDesk({ V }: { V: ClozrView }) {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: 16, alignItems: 'start' }}>
                 <Known lead={lead} />
                 <div style={{ background: 'var(--surface, #ffffff)', borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 10, border: `1px solid ${LINE}` }}>
-                  <label htmlFor="today-notes" style={{ fontSize: 12, fontWeight: 600, color: MUTED }}>Notes, saved with the outcome</label>
+                  <label htmlFor="today-notes" style={{ fontSize: 12, fontWeight: 600, color: MUTED }}>Call notes</label>
                   <textarea
                     id="today-notes"
                     ref={notesRef}
@@ -472,7 +461,7 @@ function TodayDesk({ V }: { V: ClozrView }) {
                     style={{ height: 132, resize: 'none', boxSizing: 'border-box', padding: '10px 12px', border: `1px solid ${CONTROL}`, borderRadius: 6, fontSize: 13, fontWeight: 400, lineHeight: 1.55, color: INK, background: 'var(--surface, #ffffff)' }}
                   />
                   <p style={{ margin: 0, fontSize: 12, fontWeight: 500, lineHeight: 1.4, color: MUTED }}>
-                    They land on the record&rsquo;s timeline when you save the outcome. <kbd style={kbd}>N</kbd> jumps here during wrap-up, <kbd style={kbd}>Esc</kbd> goes back.
+                    They land on the record&rsquo;s timeline when the call ends.
                   </p>
                 </div>
               </div>
@@ -500,10 +489,6 @@ function TodayDesk({ V }: { V: ClozrView }) {
   );
 }
 
-const kbd: React.CSSProperties = {
-  fontSize: 11, fontWeight: 600, lineHeight: 1.4, fontFamily: 'inherit', color: MUTED, background: 'var(--surface-2, #f4f4f5)',
-  border: `1px solid ${LINE}`, borderRadius: 4, padding: '1px 5px',
-};
 
 /** A logged row is not shut: picking it logs a different outcome over a wrong one. */
 const CHANGE_OUTCOME = 'Logged. Click to change the outcome';
@@ -572,16 +557,16 @@ function CallStrip({ V, lead }: { V: ClozrView; lead: Lead }) {
         <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: 8 }}>
           {wrap && (
             <button type="button" className="today-dark-secondary today-press" onClick={T.callAgain} style={darkSecondary}>
-              <Icon d={PHONE} />Call again
+              <Phone size={16} aria-hidden />Call again
             </button>
           )}
           {idle && (
             <>
               <button type="button" data-testid="today-power" className="today-dark-secondary today-press" onClick={T.powerDial} disabled={!T.powerCount} style={darkSecondary}>
-                <Icon d={POWER} />Power dial, {T.powerCount}
+                <ListVideo size={16} aria-hidden />Power dial, {T.powerCount}
               </button>
               <button type="button" data-testid="today-call" className="today-primary today-press" onClick={lead.call} disabled={!lead.e164} style={{ ...primary, opacity: lead.e164 ? 1 : 0.5 }}>
-                <Icon d={PHONE} />Call {lead.first}
+                <Phone size={16} aria-hidden />Call {lead.first}
               </button>
             </>
           )}
@@ -625,12 +610,34 @@ function Rail({ V, facts, onFocusNotes }: { V: ClozrView; facts?: Partial<Record
     return (
       <p style={{ margin: 0, padding: 20, fontSize: 13, fontWeight: 500, lineHeight: 1.5, color: MUTED }}>
         {V.callState !== 'idle'
-          ? 'This call is not with a seller, so it is wrapped up in the dialer instead of here.'
+          ? 'This call is not with a seller. It is logged on its own when it ends.'
           : 'Pick someone on the list to log how the call went.'}
       </p>
     );
   }
-  const onCall = target.mode === 'call';
+  // A call logs itself when it ends (components/talkr/AutoWrapUp): nothing to pick.
+  if (target.mode === 'call') {
+    return (
+      <p data-testid="today-auto" style={{ margin: 0, padding: 20, fontSize: 13, fontWeight: 500, lineHeight: 1.5, color: MUTED }}>
+        {V.isWrap
+          ? `Logging how the call with ${target.first} went…`
+          : `When the call ends, Clozr logs how it went (no answer, voicemail, appointment and the rest), moves the stage and sets the next task. Nothing to pick.`}
+      </p>
+    );
+  }
+  // Between calls: nothing to pick. Calling logs itself; Log without calling is for a call made elsewhere.
+  if (target.mode === 'idle') {
+    return (
+      <div style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <p style={{ margin: 0, fontSize: 13, fontWeight: 500, lineHeight: 1.5, color: MUTED }}>
+          Call {target.first}. When the call ends, Clozr logs how it went, moves the stage and sets the next task.
+        </p>
+        <button type="button" data-testid="today-log" className="today-link" onClick={T.logWithoutCall} style={{ alignSelf: 'flex-start', border: 0, background: 'none', padding: 0, color: MUTED, fontSize: 13, fontWeight: 500, cursor: 'pointer', minHeight: 32, textDecoration: 'underline', textUnderlineOffset: 3 }}>
+          Log a call made outside Clozr
+        </button>
+      </div>
+    );
+  }
   return (
     <OutcomePicker
       key={target.key}
@@ -647,20 +654,6 @@ function Rail({ V, facts, onFocusNotes }: { V: ClozrView; facts?: Partial<Record
       offer={T.offerOutcomes}
       plans={V.outcomeDrips}
     >
-      {target.mode === 'idle' && (
-        <div style={{ padding: '12px 20px 0' }}>
-          <button type="button" data-testid="today-log" className="today-link" onClick={T.logWithoutCall} style={{ border: 0, background: 'none', padding: 0, color: MUTED, fontSize: 13, fontWeight: 500, cursor: 'pointer', minHeight: 32, textDecoration: 'underline', textUnderlineOffset: 3 }}>
-            Log without calling
-          </button>
-        </div>
-      )}
-      {onCall && V.isWrap && (
-        <div style={{ padding: '12px 20px 0' }}>
-          <button type="button" data-testid="today-skip" className="today-link" onClick={V.dismissWrap} style={{ border: 0, background: 'none', padding: 0, color: MUTED, fontSize: 13, fontWeight: 500, cursor: 'pointer', minHeight: 32 }}>
-            Close without an outcome
-          </button>
-        </div>
-      )}
     </OutcomePicker>
   );
 }
@@ -711,7 +704,7 @@ function TodayPhone({ V }: { V: ClozrView }) {
           disabled={!T.left || V.callState !== 'idle'}
           style={{ marginLeft: 'auto', flexShrink: 0, height: 44, boxSizing: 'border-box', padding: '0 14px', display: 'flex', alignItems: 'center', gap: 8, borderRadius: 6, border: `1px solid ${CONTROL}`, background: 'var(--surface, #ffffff)', color: INK, fontSize: 13, fontWeight: 500, cursor: 'pointer', opacity: !T.left ? 0.5 : 1 }}
         >
-          <Icon d={POWER} />Power dial
+          <ListVideo size={16} aria-hidden />Power dial
         </button>
       </header>
 
@@ -775,19 +768,19 @@ function TodayPhone({ V }: { V: ClozrView }) {
             <div style={{ minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
               <button type="button" onClick={lead.open} aria-label={`Open record for ${lead.name}`} className="today-link" style={{ minHeight: 44, minWidth: 0, display: 'flex', alignItems: 'center', gap: 4, border: 0, background: 'none', padding: 0, color: INK, fontSize: 15, fontWeight: 700, lineHeight: 1.3, cursor: 'pointer' }}>
                 <span data-testid="today-bar-name" style={{ minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{lead.name}</span>
-                <Icon d={CHEVRON} color={MUTED} />
+                <ChevronRight size={16} color={MUTED} aria-hidden />
               </button>
               <span data-testid="today-bar-phone" style={{ flexShrink: 0, fontSize: 13, fontWeight: 500, lineHeight: 1.4, color: LINK_BLUE }}>{lead.e164 ? lead.phone : 'No number'}</span>
             </div>
             <div style={{ display: 'flex', gap: 8 }}>
               <button type="button" data-testid="today-call" className="today-primary today-press" onClick={lead.call} disabled={!lead.e164 || V.callState !== 'idle'} style={{ ...primary, flexGrow: 1, minWidth: 0, height: 44, justifyContent: 'center', opacity: lead.e164 ? 1 : 0.5 }}>
-                <Icon d={PHONE} />Call
+                <Phone size={16} aria-hidden />Call
               </button>
               <button type="button" data-testid="today-text" className="today-secondary today-press" onClick={lead.text} style={{ flexShrink: 0, height: 44, boxSizing: 'border-box', padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 6, border: `1px solid ${CONTROL}`, background: 'var(--surface, #ffffff)', color: INK, fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap' }}>
-                <Icon d={TEXT} />Text
+                <MessageSquare size={16} aria-hidden />Text
               </button>
               <button type="button" data-testid="today-log" className="today-secondary today-press" onClick={T.logWithoutCall} disabled={V.callState !== 'idle'} style={{ flexShrink: 0, height: 44, boxSizing: 'border-box', padding: '0 12px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 6, border: `1px solid ${CONTROL}`, background: 'var(--surface, #ffffff)', color: INK, fontSize: 13, fontWeight: 500, whiteSpace: 'nowrap', opacity: V.callState !== 'idle' ? 0.5 : 1 }}>
-                <Icon d={LOG} />Log outcome
+                <ClipboardCheck size={16} aria-hidden />Log outcome
               </button>
             </div>
           </section>

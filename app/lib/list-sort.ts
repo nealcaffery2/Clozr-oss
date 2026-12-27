@@ -64,6 +64,7 @@ export function peopleColumnSort(current: string, column: string): string | null
     case 'stage': return 'Stage';
     case 'score': return 'Lead score';
     case 'lastComm': return current === 'Recent' ? 'Oldest' : 'Recent';
+    case 'touches': return current === 'Most touches' ? 'Fewest touches' : 'Most touches';
     // Highest first: the question is "who sent us the most", not the fewest.
     case 'arv': return 'ARV (high to low)';
     case 'offer': return 'Offer (high to low)';
@@ -85,6 +86,8 @@ export function peopleSortColumn(sort: string): { key: string; dir: SortDir } | 
     case 'Lead score': return { key: 'score', dir: 'desc' };
     case 'Recent': return { key: 'lastComm', dir: 'desc' };
     case 'Oldest': return { key: 'lastComm', dir: 'asc' };
+    case 'Most touches': return { key: 'touches', dir: 'desc' };
+    case 'Fewest touches': return { key: 'touches', dir: 'asc' };
     case 'ARV (high to low)': return { key: 'arv', dir: 'desc' };
     case 'Offer (high to low)': return { key: 'offer', dir: 'desc' };
     case 'Market (A to Z)': return { key: 'market', dir: 'asc' };

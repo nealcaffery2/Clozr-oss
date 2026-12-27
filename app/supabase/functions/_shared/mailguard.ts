@@ -29,8 +29,9 @@
  * not check" is not "clear". Transactional mail still goes, as with the claim.
  *
  * scanBounces() runs inside the Gmail sync: mailer-daemon notices become a
- * bounced send, a bounced communication, a suppression, and — past the
- * OutboundOS thresholds — a paused mailbox. Resend bounces arrive on
+ * bounced send, a bounced communication and a suppression. A team member's
+ * Gmail is never auto-paused: the suppression stops the bad address, and
+ * pausing a rep's own inbox stops their 1:1 mail. Resend bounces arrive on
  * /deliverability/resend instead.
  */
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
@@ -163,7 +164,7 @@ type Verdict = { email: string; status: string; safe: boolean; provider: string 
  * be decided (DNS timeout, Reoon down or no key) is left out and the address
  * stays unverified.
  */
-export async function verifyAtSend(admin: SupabaseClient, workspaceId: number, emails: string[]): Promise<Map<string, boolean>> {
+export async function verifyAtSend(admin: SupabaseClient, workspaceId: number, emails: string[]): Promise<Map<string, { safe: boolean; status: string }>> {
   const results: Verdict[] = [];
   const domains = new Map<string, Promise<'ok' | 'no_mail' | null>>();
   const toReoon: string[] = [];
@@ -189,7 +190,7 @@ export async function verifyAtSend(admin: SupabaseClient, workspaceId: number, e
   if (error) console.error('mailguard: email_verifications write', error.message);
   const stored = await writeVerification(admin, workspaceId, results.filter((r) => r.provider === VERIFY_PROVIDER) as VerifyResult[]);
   if (!stored.ok) console.error('mailguard: contact verification write', stored.error);
-  return new Map(results.map((r) => [r.email, r.safe]));
+  return new Map(results.map((r) => [r.email, { safe: r.safe, status: r.status }]));
 }
 
 /**
@@ -198,7 +199,10 @@ export async function verifyAtSend(admin: SupabaseClient, workspaceId: number, e
  * the send and tries again (guardSend turns that into a check_failed refusal).
  */
 export async function verificationBlock(admin: SupabaseClient, workspaceId: number, recipients: string[], kind: SendKind, opts: GuardOptions = {}): Promise<Extract<Guard, { ok: false }> | null> {
-  if (kind === 'transactional' || opts.allowUnverified || (kind !== 'bulk' && kind !== 'one_to_one')) return null;
+  // Only bulk and cold mail is gated. A rep's own 1:1 email always goes: Sam
+  // 2026-11-17 was blocked from emailing a partner on a Google Workspace domain
+  // the verifier called invalid. Suppressions (bounced, unsubscribed) still apply.
+  if (kind !== 'bulk' || opts.allowUnverified) return null;
   const to = [...new Set(recipients.map((r) => r.trim().toLowerCase()).filter((e) => e.includes('@')))];
   if (!to.length) return null;
   let requireVerified = opts.requireVerified === true;
@@ -209,7 +213,7 @@ export async function verificationBlock(admin: SupabaseClient, workspaceId: numb
   }
   const flags = await verificationFlags(admin, workspaceId, to);
   const fresh = await verifyAtSend(admin, workspaceId, to.filter((e) => emailSafety(flags.get(e) ?? []) === 'unverified'));
-  for (const [email, safe] of fresh) flags.set(email, [safe]);
+  for (const [email, v] of fresh) flags.set(email, [v.safe]);
   const unsafe: string[] = [];
   const unverified: string[] = [];
   for (const email of to) {
@@ -230,8 +234,8 @@ export async function guardSend(admin: SupabaseClient, account: { id: number; wo
   const ws = account.workspace_id;
   const to = recipients.map((r) => r.trim().toLowerCase());
   const { data: sup, error: supErr } = await admin.from('email_suppressions').select('email, reason').eq('workspace_id', ws).in('email', to);
-  // Like the claim below: a one-off transactional email (a signing link, a test to yourself) is owed and still goes.
-  if (supErr && kind !== 'transactional') return checkFailed('the suppression list', supErr.message);
+  // Like the claim below: only bulk fails closed. A rep's own 1:1 email or a transactional one still goes.
+  if (supErr && kind === 'bulk') return checkFailed('the suppression list', supErr.message);
   const blocked = ((sup ?? []) as Any[]).filter((s) => kind !== 'transactional' || s.reason === 'hard_bounce');
   if (blocked.length) {
     const why: Record<string, string> = { hard_bounce: 'bounced', unsubscribe: 'unsubscribed', complaint: 'reported spam', manual: 'is on the do-not-email list' };
@@ -261,10 +265,10 @@ export async function guardSend(admin: SupabaseClient, account: { id: number; wo
     p_day_start: l.dayStart.toISOString(), p_daily: l.daily, p_hourly: l.hourly, p_gap_seconds: l.gap,
   });
   if (error) {
-    // Fail closed for anything that is not a one-off transactional email:
+    // Fail closed for bulk only; a rep's 1:1 email and a transactional one still go:
     // without the count there is no cap.
     console.error('email_send_claim failed', error.message);
-    if (kind === 'transactional') return { ok: true, ids: [] };
+    if (kind !== 'bulk') return { ok: true, ids: [] };
     return { ok: false, code: 'daily_cap', next_at: null, message: 'Could not check this mailbox’s sending limits, so nothing was sent. Try again in a moment.' };
   }
   const c = data as { ok: boolean; today: number; last_hour: number; hour_oldest: string | null; last_sent_at: string | null; ids: number[] };
@@ -441,8 +445,8 @@ export async function guardSendResend(admin: SupabaseClient, sender: SenderRow, 
   const ws = sender.workspace_id;
   const to = recipients.map((r) => r.trim().toLowerCase());
   const { data: sup, error: supErr } = await admin.from('email_suppressions').select('email, reason').eq('workspace_id', ws).in('email', to);
-  // Like the claim below: a one-off transactional email (a signing link, a test to yourself) is owed and still goes.
-  if (supErr && kind !== 'transactional') return checkFailed('the suppression list', supErr.message);
+  // Like the claim below: only bulk fails closed. A rep's own 1:1 email or a transactional one still goes.
+  if (supErr && kind === 'bulk') return checkFailed('the suppression list', supErr.message);
   const blocked = ((sup ?? []) as Any[]).filter((s) => kind !== 'transactional' || s.reason === 'hard_bounce');
   if (blocked.length) {
     const why: Record<string, string> = { hard_bounce: 'bounced', unsubscribe: 'unsubscribed', complaint: 'reported spam', manual: 'is on the do-not-email list' };
@@ -470,7 +474,7 @@ export async function guardSendResend(admin: SupabaseClient, sender: SenderRow, 
   });
   if (error) {
     console.error('email_send_claim failed', error.message);
-    if (kind === 'transactional') return { ok: true, ids: [] };
+    if (kind !== 'bulk') return { ok: true, ids: [] };
     return { ok: false, code: 'daily_cap', next_at: null, message: 'Could not check this sender’s sending limits, so nothing was sent. Try again in a moment.' };
   }
   const c = data as { ok: boolean; today: number; last_hour: number; hour_oldest: string | null; last_sent_at: string | null; ids: number[] };
@@ -485,33 +489,6 @@ export async function release(admin: SupabaseClient, ids: number[]): Promise<voi
 
 export async function markSendProvider(admin: SupabaseClient, ids: number[], providerId: string): Promise<void> {
   if (ids.length) await admin.from('email_send_log').update({ provider_id: providerId }).in('id', ids);
-}
-
-/** Pause a mailbox when it crosses a threshold. Returns the reason, or null. */
-export async function checkAutoPause(admin: SupabaseClient, account: { id: number; workspace_id: number }): Promise<string | null> {
-  const since = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
-  const [{ data: recent }, { data: last50 }, { count: unsub30d }] = await Promise.all([
-    everyRow<Any>(() => admin.from('email_send_log').select('kind, sent_at, bounced_at').eq('account_id', account.id).gte('sent_at', since(30)).order('id')).then((rows) => ({ data: rows })).catch(() => ({ data: [] as Any[] })),
-    admin.from('email_send_log').select('bounce_status').eq('account_id', account.id).order('sent_at', { ascending: false }).limit(50),
-    admin.from('email_suppressions').select('id', { count: 'exact', head: true }).eq('account_id', account.id).eq('reason', 'unsubscribe').gte('created_at', since(30)),
-  ]);
-  const rows = (recent ?? []) as Any[];
-  const week = rows.filter((r) => r.sent_at >= since(7));
-  const reason = autoPauseReason({
-    sent7d: week.length,
-    bounced7d: week.filter((r) => r.bounced_at).length,
-    hardInLast50: ((last50 ?? []) as Any[]).filter((r) => r.bounce_status === 'hard').length,
-    bulk30d: rows.filter((r) => r.kind === 'bulk').length,
-    unsub30d: unsub30d ?? 0,
-  });
-  if (!reason) return null;
-  const { data: cur } = await admin.from('mailbox_settings').select('paused').eq('account_id', account.id).maybeSingle();
-  if (cur?.paused) return reason;
-  await admin.from('mailbox_settings').update({ paused: true, paused_auto: true, paused_reason: `Auto-paused: ${reason}.`, paused_at: new Date().toISOString() }).eq('account_id', account.id);
-  console.warn('mailbox auto-paused', { account: account.id, reason });
-  const { data: acct } = await admin.from('google_accounts').select('email').eq('id', account.id).maybeSingle();
-  await alertPause(admin, account.workspace_id, 'gmail_mailbox', account.id, String((acct as Any)?.email || 'A Gmail mailbox'), reason);
-  return reason;
 }
 
 /** Pause a Resend sender when it crosses the same bounce / complaint thresholds. */
@@ -548,7 +525,7 @@ export async function checkAutoPauseSender(admin: SupabaseClient, sender: { id: 
  * Idempotent: a send already marked bounced is not marked again, and the
  * suppression is an upsert.
  */
-export async function scanBounces(admin: SupabaseClient, account: { id: number; workspace_id: number; email: string; last_gmail_sync_at: string | null }, accessToken: string): Promise<{ bounces: number; paused: string | null }> {
+export async function scanBounces(admin: SupabaseClient, account: { id: number; workspace_id: number; email: string; last_gmail_sync_at: string | null }, accessToken: string): Promise<{ bounces: number }> {
   const GMAIL = 'https://gmail.googleapis.com/gmail/v1/users/me';
   const get = async (url: string) => {
     const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
@@ -577,7 +554,7 @@ export async function scanBounces(admin: SupabaseClient, account: { id: number; 
     if (comm) await admin.from('communications').update({ status: 'bounced' }).eq('id', comm.id);
     bounces++;
   }
-  return { bounces, paused: bounces ? await checkAutoPause(admin, account) : null };
+  return { bounces };
 }
 
 function textOf(payload: Any): string {

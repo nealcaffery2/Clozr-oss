@@ -10,6 +10,7 @@ import React from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { LaneHeard } from '@/components/LaneHeard';
 import { Mark } from '@/components/ds/mark';
+import { Check } from '@/lib/icons';
 
 export function TcFile({ V, readOnly }: { V: ClozrView; readOnly: boolean }) {
   return (
@@ -316,9 +317,7 @@ export function TcFile({ V, readOnly }: { V: ClozrView; readOnly: boolean }) {
           <React.Fragment key={t__i}>
           <button className={readOnly ? undefined : "dc4"} onClick={readOnly ? undefined : t.toggle} disabled={readOnly} style={{display: "grid", gridTemplateColumns: "18px minmax(0,1fr) auto auto", gap: "10px", alignItems: "start", width: "100%", textAlign: "left", padding: "9px 16px", border: "0", borderBottom: "1px solid var(--divider-2, #f0f0f1)", background: "none", cursor: readOnly ? "default" : "pointer", color: "inherit"}}>
             <span style={{width: "18px", height: "18px", borderRadius: "5px", display: "grid", placeItems: "center", background: t.box, border: `1.5px solid ${t.boxBorder}`, marginTop: "1px"}}>
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--on-dark, #fff)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
+              <Check aria-hidden size={11} color="var(--on-dark, #fff)" />
             </span>
             <span style={{minWidth: "0"}}>
               <span style={{display: "block", fontSize: "12.5px", fontWeight: "500", color: t.textColor, textDecoration: t.deco, lineHeight: "1.45"}}>
@@ -362,9 +361,7 @@ export function TcFile({ V, readOnly }: { V: ClozrView; readOnly: boolean }) {
         <React.Fragment key={h__i}>
         <button className={readOnly ? undefined : "dc4"} onClick={readOnly ? undefined : h.toggle} disabled={readOnly} style={{display: "grid", gridTemplateColumns: "18px minmax(0,1fr) auto", gap: "10px", alignItems: "center", width: "100%", textAlign: "left", padding: "8px 16px", border: "0", borderBottom: "1px solid var(--divider-2, #f0f0f1)", background: "none", cursor: "pointer"}}>
           <span style={{width: "18px", height: "18px", borderRadius: "5px", display: "grid", placeItems: "center", background: h.box, border: `1.5px solid ${h.boxBorder}`}}>
-            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--on-dark, #fff)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-              <polyline points="20 6 9 17 4 12" />
-            </svg>
+            <Check aria-hidden size={11} color="var(--on-dark, #fff)" />
           </span>
           <span style={{fontSize: "12.5px", fontWeight: "500", color: h.textColor, lineHeight: "1.45"}}>
             {h.k}

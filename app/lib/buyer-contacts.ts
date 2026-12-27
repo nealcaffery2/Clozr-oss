@@ -58,9 +58,6 @@ export function phoneProblem(primary: string | null | undefined, existing: reado
   return null;
 }
 
-/** buyer_phones.phone_key: the E.164 number, as every other writer stores it. */
-export const phoneKeyOf = (e164: string) => e164;
-
 // ---- reads and writes -------------------------------------------------------
 
 export async function loadBuyerPhoneRows(workspaceId: number, buyerId: number): Promise<BuyerPhoneRow[]> {
@@ -78,7 +75,7 @@ export async function addBuyerPhone(workspaceId: number, buyerId: number, primar
   const phone = toE164(typed.trim())!;
   const [position] = nextPositions(have, 1);
   const { error } = await supabase.from('buyer_phones').insert({
-    workspace_id: workspaceId, buyer_id: buyerId, phone, phone_key: phoneKeyOf(phone), position, kind: 'mobile', source: 'manual', is_dnc: false,
+    workspace_id: workspaceId, buyer_id: buyerId, phone, position, kind: 'mobile', source: 'manual', is_dnc: false,
   });
   return error ? { ok: false, message: error.message } : { ok: true, added: true };
 }
@@ -142,7 +139,7 @@ export async function promoteBuyerPhone(workspaceId: number, buyerId: number, ro
   if (error) return { ok: false, message: /phone_uniq|duplicate/i.test(error.message) ? 'Another buyer already has that number as their main phone.' : error.message };
   const old = toE164(oldPrimary);
   const { error: e2 } = old
-    ? await supabase.from('buyer_phones').update({ phone: old, phone_key: phoneKeyOf(old), kind: 'mobile', is_dnc: false }).eq('id', row.id).eq('workspace_id', workspaceId)
+    ? await supabase.from('buyer_phones').update({ phone: old, kind: 'mobile', is_dnc: false }).eq('id', row.id).eq('workspace_id', workspaceId)
     : await supabase.from('buyer_phones').delete().eq('id', row.id).eq('workspace_id', workspaceId);
   return e2 ? { ok: false, message: e2.message } : { ok: true };
 }

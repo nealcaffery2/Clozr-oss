@@ -2,7 +2,7 @@
 // under the primary, and why a typed number or address is refused.
 // Run: npx tsx tools/buyer-contacts.test.ts
 import assert from 'node:assert/strict';
-import { emailKey, emailProblem, otherEmails, phoneKeyOf, phoneProblem } from '../lib/buyer-contacts';
+import { emailKey, emailProblem, otherEmails, phoneProblem } from '../lib/buyer-contacts';
 
 let n = 0;
 const t = (name: string, fn: () => void) => { fn(); n++; console.log('ok', name); };
@@ -40,10 +40,6 @@ t('phoneProblem names the reason, or null', () => {
   assert.equal(phoneProblem('(210) 555-0100', have, '210.555.0100'), 'That is already their main number.');
   assert.equal(phoneProblem('(210) 555-0100', have, '1 210 555 0101'), 'That number is already on file.');
   assert.equal(phoneProblem('(210) 555-0100', have, '(210) 555-0102'), null);
-});
-
-t('phone_key is the E.164 number, as the other writers store it', () => {
-  assert.equal(phoneKeyOf('+12105550100'), '+12105550100');
 });
 
 console.log(`\nall ${n} buyer-contacts checks passed`);

@@ -4,6 +4,7 @@ import { docVars } from '../supabase/functions/_shared/doc-vars';
 import {
   bindToSigners, bindValue, clampRect, displaySize, displayValue, effectiveReadOnly, fieldAllowedFor, missingRequired, newField, normalizeField, planFlatten,
   recipientColor, signingDay, toPdfPoint, validateValue, type PageBox, parseDay, detectDocFont, DEFAULT_FONT_PT, isMultiline, wrapLines,
+  formatDay, pageRange,
 } from '../supabase/functions/_shared/pdf-fields';
 
 const near = (a: number, b: number, msg?: string) => assert.ok(Math.abs(a - b) < 1e-6, `${msg ?? ''} ${a} ≈ ${b}`);
@@ -229,3 +230,34 @@ console.log('pdf-fields: font sizing ok');
   assert.equal(short.length, 1);
 }
 console.log('pdf-fields: paragraph boxes ok');
+
+// ------------------------------------------------------------ PDFgear parity: marks, date formats, page ranges
+{
+  const kept = normalizeField({ role: 'me', type: 'checkbox', page: 1, x: 0, y: 0, w: 0.02, h: 0.02, validation: { mark: 'x', dateFormat: 'nope' } });
+  assert.ok(kept.ok && kept.field.validation?.mark === 'x' && kept.field.validation?.dateFormat == null);
+  const plain = normalizeField({ role: 'me', type: 'checkbox', page: 1, x: 0, y: 0, w: 0.02, h: 0.02, validation: { mark: 'check' } });
+  assert.ok(plain.ok && plain.field.validation == null, 'the default mark stores nothing');
+  const df = normalizeField({ role: 'me', type: 'date', page: 1, x: 0, y: 0, w: 0.2, h: 0.02, validation: { dateFormat: 'MMMM D, YYYY' } });
+  assert.ok(df.ok && df.field.validation?.dateFormat === 'MMMM D, YYYY');
+  assert.equal(formatDay('2026-03-07', 'M/D/YYYY'), '3/7/2026');
+  assert.equal(formatDay('2026-03-07', 'DD/MM/YYYY'), '07/03/2026');
+  assert.equal(formatDay('2026-03-07', 'MMM D, YYYY'), 'Mar 7, 2026');
+  assert.equal(formatDay('2026-03-07', 'MMMM D, YYYY'), 'March 7, 2026');
+  assert.equal(formatDay('2026-03-07', null), '03/07/2026');
+  assert.equal(formatDay('soon', 'YYYY-MM-DD'), 'soon');
+  assert.equal(displayValue({ type: 'date_signed', validation: { dateFormat: 'YYYY-MM-DD' } }, '2026-12-11'), '2026-12-11');
+  assert.deepEqual(pageRange('all', 3), [1, 2, 3]);
+  assert.deepEqual(pageRange(' 2 - 4, 7, 9 ', 8), [2, 3, 4, 7]);
+  assert.deepEqual(pageRange('5-3', 9), [3, 4, 5]);
+  assert.equal(pageRange('odd', 4), null);
+  assert.equal(pageRange('12', 4), null);
+  const pg: PageBox = { x0: 0, y0: 0, width: 612, height: 792, rotation: 0 };
+  const m = () => 10;
+  const box = { type: 'checkbox' as const, page: 1, x: 0.1, y: 0.1, w: 0.02, h: 0.02, value: 'true' };
+  const xs = planFlatten([{ ...box, validation: { mark: 'x' } }], [pg], m);
+  assert.equal(xs.length, 2); assert.ok(xs.every((o) => o.op === 'line'));
+  const dot = planFlatten([{ ...box, validation: { mark: 'dot' } }], [pg], m);
+  assert.equal(dot.length, 1); assert.equal(dot[0].op, 'dot');
+  assert.equal(planFlatten([{ ...box, value: '' , validation: { mark: 'dot' } }], [pg], m).length, 0);
+}
+

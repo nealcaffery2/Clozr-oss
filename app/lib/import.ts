@@ -9,7 +9,7 @@
 //                  matching for anything else.
 //   importRows   — write the mapped rows through the same find-or-create the
 //                  ingest door uses, so an imported address and the same
-//                  address arriving later from Deal Machine land on one record.
+//                  address arriving later from a web form land on one record.
 //
 // The person doing the import always sees and can correct the mapping before
 // anything is written. The matcher is there to make that a glance, not a

@@ -14,10 +14,8 @@
 --      office_address   the office line itself when the note had one.
 --      is_main_poc      the one to call first for that company in that state.
 --                       Backfilled where a company has exactly one contact in
---                       a state (nothing to choose) and for the two title reps
---                       Lane already routes to (Evan Lipp, Title Source, TX;
---                       Patrick Whaley, Title Partners). Anything else is
---                       left for the team to star.
+--                       a state (nothing to choose). Anything else is left for
+--                       the team to star.
 --
 -- 2. Deal files learn what they are and where they came from. `category` has
 --    existed since the listing work; it now also holds a transaction document
@@ -82,14 +80,6 @@ update public.vendors v set is_main_poc = true
            and lower(trim(x.business_name)) = lower(trim(v.business_name))
            and coalesce(x.state, '') = coalesce(v.state, '') and x.status <> 'archived') = 1;
 
--- The title reps the playbook routes to.
-update public.vendors v set is_main_poc = (lower(v.contact_name) like 'evan lipp%')
- where v.service_type = 'Title Company' and lower(trim(v.business_name)) = 'title source' and v.state = 'TX';
-update public.vendors v set is_main_poc = true
- where v.service_type = 'Title Company' and lower(v.contact_name) like 'patrick whaley%'
-   and not exists (select 1 from public.vendors x where x.id <> v.id and x.is_main_poc and x.workspace_id = v.workspace_id
-                   and x.service_type = v.service_type and lower(trim(x.business_name)) = lower(trim(v.business_name))
-                   and coalesce(x.state, '') = coalesce(v.state, ''));
 
 -- Starring a new main contact un-stars the old one in the same group.
 create or replace function public.vendor_set_main_poc(p_vendor bigint, p_on boolean default true)

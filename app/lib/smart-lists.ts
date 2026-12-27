@@ -32,12 +32,34 @@ export type SmartList<F extends object = Record<string, string>> = {
   base?: string;
   /** People: the collection heading the rail files it under. Empty means ungrouped. */
   group?: string;
+  /** The rail mark's colour, one of SMART_LIST_COLORS; none draws it in ink. */
+  color?: string;
 };
+
+/**
+ * The swatches a saved list can wear on the rail. Fixed, so a row's config
+ * can never carry arbitrary CSS, and each one holds 3:1 on white as an icon.
+ */
+export const SMART_LIST_COLORS: { key: string; label: string; hex: string }[] = [
+  { key: 'green', label: 'Green', hex: '#0A8560' },
+  { key: 'blue', label: 'Blue', hex: '#2563eb' },
+  { key: 'teal', label: 'Teal', hex: '#0d9488' },
+  { key: 'orange', label: 'Orange', hex: '#ea580c' },
+  { key: 'red', label: 'Red', hex: '#dc2626' },
+  { key: 'pink', label: 'Pink', hex: '#db2777' },
+  { key: 'violet', label: 'Violet', hex: '#7c3aed' },
+  { key: 'slate', label: 'Slate', hex: '#52525b' },
+];
+
+/** A colour key's hex, or null for none or a key this build does not know. */
+export function smartListColorHex(key: string | null | undefined): string | null {
+  return (key && SMART_LIST_COLORS.find((c) => c.key === key)?.hex) || null;
+}
 
 /** The screens that keep smart lists: People, and Buyers (the rail's own lists). */
 export type SmartListScreen = 'people' | 'buyers';
 
-type SmartListConfig = { kind: typeof SMART_LIST_KIND; filters: Record<string, string>; cols: string[]; access: string[]; base?: string; group?: string };
+type SmartListConfig = { kind: typeof SMART_LIST_KIND; filters: Record<string, string>; cols: string[]; access: string[]; base?: string; group?: string; color?: string };
 
 /** A `saved_views.config` that holds a smart list rather than a view. */
 export function isSmartListConfig(c: unknown): c is SmartListConfig {
@@ -66,13 +88,15 @@ export function smartListFromRow<F extends object = Record<string, string>>(
   const out: SmartList<F> = { id: String(r.id), name: r.name, filters: filters as F, cols: strings(c.cols), access: strings(c.access), mine: !r.user_id || r.user_id === me };
   if (typeof c.base === 'string' && c.base) out.base = c.base;
   if (typeof c.group === 'string' && c.group) out.group = c.group;
+  if (typeof c.color === 'string' && smartListColorHex(c.color)) out.color = c.color;
   return out;
 }
 
-export function smartListConfig(l: { filters: object; cols: string[]; access?: string[]; base?: string; group?: string }): SmartListConfig {
+export function smartListConfig(l: { filters: object; cols: string[]; access?: string[]; base?: string; group?: string; color?: string }): SmartListConfig {
   const c: SmartListConfig = { kind: SMART_LIST_KIND, filters: { ...(l.filters as Record<string, string>) }, cols: [...l.cols], access: [...(l.access ?? [])] };
   if (l.base) c.base = l.base;
   if (l.group) c.group = l.group;
+  if (l.color && smartListColorHex(l.color)) c.color = l.color;
   return c;
 }
 

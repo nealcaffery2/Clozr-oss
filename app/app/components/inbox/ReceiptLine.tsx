@@ -9,6 +9,7 @@
 
 import React from 'react';
 import { type EmailReceiptView, emailReceiptView, type Receipt, useEmailReceipts, useLinkViews } from './receipts';
+import { Check, CheckCheck, MousePointerClick } from '@/lib/icons';
 
 // Longhands, not the `font` shorthand: beside a shorthand that holds var(),
 // a font longhand (tabular-nums, the weight) blanks its size and family.
@@ -18,13 +19,9 @@ const line = (done: boolean, weight = 500): React.CSSProperties => ({
   color: done ? 'var(--tx-mint, #0a8560)' : 'var(--meta, #71717a)',
 });
 
-/** Lucide "check-check" (seen) and "check" (sent, not seen yet). */
+/** Double check (seen) and single check (sent, not seen yet). */
 export function SeenMark({ seen, size = 13 }: { seen: boolean; size?: number }) {
-  return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      {seen ? <><path d="M18 6 7 17l-5-5" /><path d="m22 10-7.5 7.5L13 16" /></> : <path d="M20 6 9 17l-5-5" />}
-    </svg>
-  );
+  return seen ? <CheckCheck aria-hidden size={size} /> : <Check aria-hidden size={size} />;
 }
 
 /** Under an outbound text: when the link in it was first opened. */
@@ -43,10 +40,7 @@ export function LinkReceipt({ text, workspaceId }: { text: string; workspaceId: 
 /** Lucide "mouse-pointer-click": a link in the email was followed. */
 export function ClickMark({ size = 13 }: { size?: number }) {
   return (
-    <svg aria-hidden width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M14 4.1 12 6" /><path d="m5.1 8-2.9-.8" /><path d="m6 12-1.9 2" /><path d="M7.2 2.2 8 5.1" />
-      <path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z" />
-    </svg>
+    <MousePointerClick aria-hidden size={size} />
   );
 }
 

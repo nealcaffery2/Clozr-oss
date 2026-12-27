@@ -43,9 +43,13 @@ import { openReach } from '@/app/components/record/reach';
 import { PeopleColumns } from '@/app/components/people/PeopleColumns';
 import { picksOf, togglePick } from '@/lib/multi-filter';
 import { DATE_RANGES } from '@/lib/date-window';
-import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpRight, Bookmark, ChevronLeft, ChevronRight, Download, Filter, Mail, Megaphone, MessageSquare, Pencil, Phone, PhoneOutgoing, Pin, Plus, Search, Sparkles, Tag, Trash2, Upload, UserCheck, UserPlus, Users, Voicemail, X } from 'lucide-react';
+import { Sparkles as AgentIcon } from '@/lib/icons';
+import { ArrowDown, ArrowDownUp, ArrowUp, ArrowUpRight, Bookmark, CheckSquare, ChevronLeft, ChevronRight, Download, Eye, Filter, Mail, Megaphone, MessageSquare, Pencil, Phone, PhoneCall, PhoneOutgoing, Pin, Plus, Search, Tag, Trash2, Upload, UserCheck, UserPlus, Users, Voicemail, X } from '@/lib/icons';
+import { SMART_LIST_COLORS } from '@/lib/smart-lists';
 import '@/app/components/people/people.css';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { CopyButton } from '@/app/components/talkr/CopyPhone';
+import { VendorLinks } from '@/app/components/people/VendorGroups';
 
 
 type PeopleRowData = ClozrView['peopleRows'][number];
@@ -56,6 +60,7 @@ const LAST_ICON: Record<string, React.ReactNode> = {
   Call: <Phone size={12} aria-hidden />, SMS: <MessageSquare size={12} aria-hidden />, Email: <Mail size={12} aria-hidden />, Voicemail: <Voicemail size={12} aria-hidden />,
 };
 const real = (v: unknown) => !!v && v !== '—';
+
 
 /**
  * One lead in the table. Memoized on the row object, which useClozr rebuilds
@@ -92,7 +97,10 @@ const PeopleRow = React.memo(function PeopleRow({ p, callPhone }: { p: PeopleRow
           ) : null}
           {c.isProperty ? (
             <>
-              <span style={{ display: 'block', color: 'var(--ink-2, #27272a)', lineHeight: 1.25 }}>{c.v}</span>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '2px', color: 'var(--ink-2, #27272a)', lineHeight: 1.25 }}>
+                <span style={{ minWidth: 0 }}>{c.v}</span>
+                {real(c.v) ? <span className="pp-copy"><CopyButton value={[c.v, c.cityLine].filter(Boolean).join(', ')} label="Copy address" size={22} /></span> : null}
+              </span>
               <span className="pp-sub">{c.cityLine}</span>
             </>
           ) : null}
@@ -126,13 +134,14 @@ const PeopleRow = React.memo(function PeopleRow({ p, callPhone }: { p: PeopleRow
               {c.v}
             </span>
           ) : c.isPlain ? (
-            <span style={{ color: c.weight === '500' ? 'var(--ink, #18181b)' : 'var(--ink-2, #27272a)', fontWeight: c.weight }}>{c.v}</span>
+            <span className={String(c.v ?? '').length > 32 ? 'cz-wrap' : undefined} style={{ color: c.weight === '500' ? 'var(--ink, #18181b)' : 'var(--ink-2, #27272a)', fontWeight: c.weight }}>{c.v}</span>
           ) : null}
           {c.isContact ? (
             real(c.v) ? (
               <>
                 <a className="clozr-contact" href={(c.key === 'email' ? 'mailto:' : 'tel:') + c.v} onClick={(e) => { stop(e); e.preventDefault(); if (c.key === 'email') openReach('email', { name: p.name, email: String(c.v) }); else callPhone(String(c.v)); }}>{c.v}</a>
-                {c.key === 'phone' ? <button type="button" className="pp-inline" onClick={(e) => { stop(e); openReach('text', { name: p.name, phone: String(c.v) }); }}>Send text</button> : null}
+                {/* Copy shows on the row's hover; Text lives in the row's quick actions, not a second link here. */}
+                <span className="pp-copy"><CopyButton value={String(c.v)} label={`Copy ${c.v}`} size={22} /></span>
               </>
             ) : <span style={{ color: 'var(--meta, #71717a)' }}>—</span>
           ) : null}
@@ -142,7 +151,7 @@ const PeopleRow = React.memo(function PeopleRow({ p, callPhone }: { p: PeopleRow
         <span className="pp-quick-box" role="group" aria-label={`Quick actions for ${p.name}`}>
           <button type="button" className="pp-icon" disabled={!hasPhone} title={hasPhone ? `Call ${p.name}` : 'No phone'} aria-label={hasPhone ? `Call ${p.name}` : `No phone for ${p.name}`} onClick={(e) => { stop(e); callPhone(p.phone); }}><Phone size={14} aria-hidden /></button>
           <button type="button" className="pp-icon" disabled={!hasPhone} title={hasPhone ? `Text ${p.name}` : 'No phone'} aria-label={hasPhone ? `Text ${p.name}` : `No phone for ${p.name}`} onClick={(e) => { stop(e); openReach('text', { name: p.name, phone: p.phone }); }}><MessageSquare size={14} aria-hidden /></button>
-          <button type="button" className="pp-icon" disabled={!hasEmail} title={hasEmail ? `Email ${p.name}` : 'No email'} aria-label={hasEmail ? `Email ${p.name}` : `No email for ${p.name}`} onClick={(e) => { stop(e); openReach('email', { name: p.name, email: p.email }); }}><Mail size={14} aria-hidden /></button>
+          <button type="button" className="pp-icon" title={hasEmail ? `Email ${p.name}` : `Email ${p.name}: no address on file, type one`} aria-label={`Email ${p.name}`} onClick={(e) => { stop(e); openReach('email', { name: p.name, email: hasEmail ? p.email : '', editableTo: !hasEmail }); }}><Mail size={14} aria-hidden /></button>
           <button type="button" className="pp-icon" title={`Open ${p.name}`} aria-label={`Open ${p.name}`} onClick={(e) => { stop(e); p.open(); }}><ArrowUpRight size={14} aria-hidden /></button>
         </span>
       </td>
@@ -190,7 +199,10 @@ function SavedListDelete({ name, onDelete }: { name: string; onDelete: () => voi
   );
 }
 
-function PeopleViews({ V }: { V: ClozrView }) {
+// Views unifier (PR V-A): one hook so the rail and the save/manage menu share
+// one saved-views list. The rail lists the views (hideList on the menu drops
+// the menu's own picker); the menu keeps save/update/delete of the open look.
+function usePeopleViews(V: ClozrView) {
   const keys = V.peopleColDefs.map((c) => c.key);
   const sanitize = (c: PeopleConfig | null) => (c ? { ...c, cols: cleanColumns(c.cols, keys, V.peopleColDefaults) } : null);
   const sv = useSavedViews<PeopleConfig>('people', V.liveIds?.workspaceId ?? null, V.liveIds?.userId ?? null, (c) => V.applyPeopleView(sanitize(c)));
@@ -200,7 +212,11 @@ function PeopleViews({ V }: { V: ClozrView }) {
     ? base.list !== current.list || !sameList(cleanColumns(base.cols, keys, V.peopleColDefaults), current.cols)
       || (Object.keys(current.filters) as (keyof PeopleFilters)[]).some((k) => (base.filters?.[k] ?? 'Any') !== (current.filters[k] ?? 'Any'))
     : false;
-  return <ViewMenu sv={sv} current={current} dirty={dirty} onApply={(c) => V.applyPeopleView(sanitize(c))} onToast={V.showToast} />;
+  const openView = (id: string, config: PeopleConfig) => { sv.select(id); V.applyPeopleView(sanitize(config)); };
+  // hideList only when the rail is showing the views (desktop, rail open); off
+  // the rail (phone, or rail folded) the menu keeps its own picker.
+  const renderMenu = (hideList: boolean) => <ViewMenu sv={sv} current={current} dirty={dirty} onApply={(c) => V.applyPeopleView(sanitize(c))} onToast={V.showToast} hideList={hideList} />;
+  return { sv, renderMenu, openView };
 }
 
 function SmartListDialog({ V }: { V: ClozrView }) {
@@ -215,13 +231,14 @@ const dialogLabel: React.CSSProperties = { display: 'block', fontSize: '11.5px',
 function SmartListForm({ V }: { V: ClozrView }) {
   const [name, setName] = useState(V.suggestedListName);
   const [group, setGroup] = useState('');
+  const [color, setColor] = useState('');
   const [access, setAccess] = useState<string[]>(() => V.smartListTeam.map((p) => p.id));
   const toggle = (id: string) => setAccess((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
   const groups = Array.from(new Set((V.savedListRows || []).map((l) => l.group).filter(Boolean)));
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="smart-list-title" data-testid="smart-list-dialog"
       style={{ position: 'fixed', inset: 0, zIndex: 70, display: 'grid', placeItems: 'center', background: 'rgba(12,13,16,.28)', padding: '16px' }}>
-      <form onSubmit={(e) => { e.preventDefault(); V.commitSmartList(name, access, group); }}
+      <form onSubmit={(e) => { e.preventDefault(); V.commitSmartList(name, access, group, color); }}
         style={{ width: 'min(420px, 100%)', background: 'var(--surface, #fff)', color: 'var(--ink, #18181b)', borderRadius: '14px', padding: '18px', boxShadow: 'var(--shadow-lg)' }}>
         <h2 id="smart-list-title" style={{ margin: 0, fontSize: '15px', fontWeight: 700, letterSpacing: '-0.015em' }}>Save as smart list</h2>
         <p style={{ margin: '6px 0 0', fontSize: '12.5px', color: 'var(--muted, #52525b)' }}>It keeps the filters and columns you have on now, and its count stays live. Choose who on the team can open it.</p>
@@ -234,6 +251,23 @@ function SmartListForm({ V }: { V: ClozrView }) {
           <input value={group} onChange={(e) => setGroup(e.target.value)} list="smart-list-groups" placeholder="A heading in the rail, e.g. Follow-up…" style={dialogField} />
           <datalist id="smart-list-groups">{groups.map((g) => <option key={g} value={g} />)}</datalist>
         </label>
+        <fieldset style={{ border: 0, padding: 0, margin: '10px 0 0' }}>
+          <legend style={dialogLabel}>Colour on the rail</legend>
+          <div role="radiogroup" aria-label="Colour on the rail" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {[{ key: '', label: 'None', hex: '' }, ...SMART_LIST_COLORS].map((c) => {
+              const on = color === c.key;
+              return (
+                <button key={c.key || 'none'} type="button" role="radio" aria-checked={on} aria-label={c.label} title={c.label} onClick={() => setColor(c.key)}
+                  style={{ width: '28px', height: '28px', borderRadius: '999px', border: 0, padding: 0, display: 'grid', placeItems: 'center', cursor: 'pointer', background: 'var(--surface, #fff)',
+                    boxShadow: on ? '0 0 0 2px var(--ink, #18181b)' : 'inset 0 0 0 1px var(--divider, #e4e4e7)' }}>
+                  {c.hex
+                    ? <span aria-hidden style={{ width: '16px', height: '16px', borderRadius: '999px', background: c.hex }} />
+                    : <X size={13} aria-hidden style={{ color: 'var(--muted, #52525b)' }} />}
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
         <span style={{ ...dialogLabel, marginTop: '10px' }}>Who can open it</span>
         <div style={{ maxHeight: '200px', overflow: 'auto', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '10px' }}>
           {V.smartListTeam.map((p) => (
@@ -268,7 +302,7 @@ function PeopleSideSwitch({ V, phone }: { V: ClozrView; phone?: boolean }) {
       {sides.map((x) => (
         <button key={x.key} type="button" className="cz-half-btn" aria-pressed={V.peopleSide === x.key} onClick={() => V.setPeopleSide(x.key)}>
           {x.label}
-          <span className="cz-half-count">{x.count.toLocaleString('en-US')}</span>
+          <span className="cz-half-count" title={x.count.toLocaleString('en-US')}>{x.count >= 10000 ? `${(x.count / 1000).toFixed(1).replace(/\.0$/, '')}k` : x.count.toLocaleString('en-US')}</span>
         </button>
       ))}
     </div>
@@ -375,7 +409,7 @@ function ScopeMenu({ V }: { V: ClozrView }) {
 }
 
 /** Which header filter a column opens: a pick list the panel has, a range from More filters, or the list search. */
-const COL_MENU: Record<string, string> = { stage: 'stage', assigned: 'owner', source: 'source', tags: 'tag', phone: 'phone', email: 'email', lastComm: 'date', score: 'heat', uwTriage: 'uwTriage', market: 'market' };
+const COL_MENU: Record<string, string> = { stage: 'stage', assigned: 'owner', source: 'source', tags: 'tag', phone: 'phone', email: 'email', lastComm: 'date', score: 'heat', uwTriage: 'uwTriage', market: 'market', touches: 'touches' };
 const COL_MORE: Record<string, { key: 'addedWhen' | 'offer' | 'arv' | 'subs' | 'props' | 'stack'; options: (V: ClozrView) => readonly string[]; multi?: boolean }> = {
   created: { key: 'addedWhen', options: () => DATE_RANGES },
   offer: { key: 'offer', options: (V) => V.peopleMore.money },
@@ -477,6 +511,11 @@ function ColumnFilter({ V, col, q, setQ, onClose, anchor }: { V: ClozrView; col:
 }
 
 /** One rail row: an icon, the list name and its count; the open list is a solid accent row. */
+/** A smart list's rail mark, in the list's colour when it has one. */
+function ListMark({ dot, children }: { dot?: string | null; children: React.ReactNode }) {
+  return dot ? <span data-testid="list-dot" style={{ display: 'inline-grid', placeItems: 'center', color: dot }}>{children}</span> : <>{children}</>;
+}
+
 function RailBtn({ label, count, on, go, icon, pinned, disabled, title, drag, over, note }: {
   label: string; count: number | null; on: boolean; go: () => void; icon: React.ReactNode; pinned?: boolean; disabled?: boolean; title?: string;
   /** Small text after the name: who a saved list is shared with. */
@@ -484,7 +523,7 @@ function RailBtn({ label, count, on, go, icon, pinned, disabled, title, drag, ov
   drag?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'onDragOver' | 'onDragLeave' | 'onDrop' | 'onContextMenu'>; over?: boolean;
 }) {
   return (
-    <button type="button" className={'pp-rail-row' + (pinned ? ' is-pinned' : '') + (over ? ' is-over' : '')} onClick={go} aria-current={on ? 'page' : undefined} disabled={disabled} title={title} {...drag}>
+    <button type="button" className={'pp-rail-row' + (pinned ? ' is-pinned' : '') + (over ? ' is-over' : '') + (count === 0 && !on ? ' is-empty' : '')} onClick={go} aria-current={on ? 'page' : undefined} disabled={disabled} title={title} {...drag}>
       <span className="pp-rail-ic" aria-hidden>{icon}</span>
       <span className="pp-rail-label">{label}{note ? <span className="pp-rail-note">{note}</span> : null}</span>
       {count == null ? null : <span className="pp-rail-count">{count.toLocaleString('en-US')}</span>}
@@ -498,6 +537,7 @@ const ICON_ACTIONS: [string, React.ReactNode][] = [
   ['Email', <Mail size={15} aria-hidden key="email" />],
   ['Text', <MessageSquare size={15} aria-hidden key="text" />],
   ['Add to Call Queue', <PhoneOutgoing size={15} aria-hidden key="queue" />],
+  ['Power Dial', <PhoneCall size={15} aria-hidden key="power" />],
   ['Call List', <PhoneOutgoing size={15} aria-hidden key="call" />],
   ['Assign', <UserPlus size={15} aria-hidden key="assign" />],
   ['Add Tag', <Tag size={15} aria-hidden key="tag" />],
@@ -506,7 +546,7 @@ const ICON_ACTIONS: [string, React.ReactNode][] = [
 ];
 const ICON_SET = new Set(ICON_ACTIONS.map(([l]) => l));
 /** The actions the old green bulk bar named in words; with rows checked they show their label again. */
-const LABELED = new Set(['Text', 'Email', 'Add to Call Queue', 'Call List', 'Assign']);
+const LABELED = new Set(['Text', 'Email', 'Add to Call Queue', 'Power Dial', 'Call List', 'Assign']);
 const MENU_GROUP: Record<string, string> = {
   RVM: 'Reach out',
   'Change Stage': 'Organize', 'Remove Tag': 'Organize', 'Start Action Plan': 'Organize',
@@ -635,6 +675,8 @@ export function People({ V }: { V: ClozrView }) {
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [railOpen, toggleRail] = useRailOpen('people');
   const [filtersOpen, toggleFilters] = useFilterRailOpen('people');
+  // Saved views, shared by the rail's Views section and the save/manage menu.
+  const pv = usePeopleViews(V);
   const [tracing, setTracing] = useState(false);
   const [agentPanel, setAgentPanel] = useState(false);
   // Phone: Select shows a box on every card and turns a tap into a tick; the bar under the list carries the mass actions.
@@ -725,7 +767,7 @@ export function People({ V }: { V: ClozrView }) {
   // A submission stage is empty until a partner sends a house or a vendor list is imported; say that, not "add a lead".
   // No button of its own: Import in the header already takes a vendor's list here.
   const empty = onLeads
-    ? { title: 'No leads in this list', hint: 'Leads land here from Deal Machine and Talkr, or you can add one with Quick Add.' }
+    ? { title: 'No leads in this list', hint: 'Leads land here from Talkr and your lead forms, or you can add one with Quick Add.' }
     : { title: 'No submissions at this stage', hint: 'Houses land here when a partner submits one, or use Import to bring in a vendor’s list.' };
   const sel = V.selectionCount > 0;
   const iconActions = (V.massActions || []).filter((a) => ICON_SET.has(a.label));
@@ -753,7 +795,7 @@ export function People({ V }: { V: ClozrView }) {
   const savedList = (l: ClozrView['savedListRows'][number]) => (
     <div key={l.id} className="pp-rail-item">
       {renaming === l.id ? <SavedListRename name={l.label} onRename={l.rename} onDone={() => setRenaming(null)} /> : (
-        <RailBtn label={l.label} count={l.count} on={l.weight === 600} go={l.go} icon={<Bookmark size={13} aria-hidden />} title={`${l.label}, open to ${l.accessLabel.toLowerCase()}`} note={l.accessLabel} />
+        <RailBtn label={l.label} count={l.count} on={l.weight === 600} go={l.go} icon={<ListMark dot={l.weight === 600 ? null : l.dot}><Bookmark size={13} aria-hidden /></ListMark>} title={`${l.label}, open to ${l.accessLabel.toLowerCase()}`} note={l.accessLabel} />
       )}
       {l.canRemove && renaming !== l.id ? (
         <button type="button" className="pp-icon pp-rail-hover" aria-label={`Rename ${l.label}`} title="Rename this saved list"
@@ -794,7 +836,7 @@ export function People({ V }: { V: ClozrView }) {
               {(V.operationalLists || []).filter((l) => l.label !== 'My Leads').map((l) => (
                 <div key={l.label} className="pp-rail-item">
                 <RailBtn label={l.label} count={l.count} on={l.weight === 600} go={l.go} pinned={l.pinned} over={dragOver === l.label}
-                  icon={<Mark label={l.label} />}
+                  icon={<ListMark dot={l.weight === 600 ? null : l.dot}><Mark label={l.label} /></ListMark>}
                   title={l.pinned ? 'Pinned. Drag to reorder, right-click to unpin' : 'Drag to reorder, right-click to pin'}
                   drag={{
                     draggable: true,
@@ -844,6 +886,17 @@ export function People({ V }: { V: ClozrView }) {
             <RailBtn key={l.label} label={l.label} count={l.count} on={l.weight === 600} go={l.go} disabled={l.disabled} title={l.title || undefined}
               icon={<span aria-hidden style={{ width: '8px', height: '8px', borderRadius: '999px', background: l.disabled ? 'var(--divider, #e4e4e7)' : typeTone(l.label).fg, display: 'block' }} />} />
           ))}
+          {/* Views unifier (PR V-A): saved views ride the same rail as smart lists. */}
+          {!V.isVendorList && pv.sv.views.length ? (
+            <>
+              <div className="pp-rail-h">Views</div>
+              {pv.sv.views.map((v) => (
+                <RailBtn key={v.id} label={v.name} count={null} on={pv.sv.active?.id === v.id} go={() => pv.openView(v.id, v.config)}
+                  icon={<ListMark dot={null}><Eye size={13} aria-hidden /></ListMark>} note={v.shared ? (v.mine ? 'Shared' : 'Team') : undefined}
+                  title={`Open the view ${v.name}`} />
+              ))}
+            </>
+          ) : null}
           {onLeads ? <div style={{ margin: '12px 6px 0', fontSize: '11.5px', color: 'var(--muted, #52525b)', lineHeight: 1.5 }}>Drag a smart list to reorder it; its pin keeps it at the top. Hover a saved list to rename, text or delete it.</div> : null}
         </div>
         {pinMenu ? (
@@ -893,6 +946,11 @@ export function People({ V }: { V: ClozrView }) {
             Import
           </button>
           {/* One filled button per view: Import carries the fill. */}
+          {V.dialableList ? (
+            <button type="button" className="pp-btn" data-testid="start-dialing" onClick={() => void V.startDialingList()} title={`Put everyone on ${V.peopleList} with a phone into your call queue and open the dialer`}>
+              <PhoneOutgoing size={13} aria-hidden />Start dialing
+            </button>
+          ) : null}
           <SaveListButton V={V} label="New list" />
           </>}>
         <div style={{display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap"}}>
@@ -920,8 +978,8 @@ export function People({ V }: { V: ClozrView }) {
               );
             })}
             {agentIds.length ? (
-              <button type="button" className={'pp-btn pp-btn--act' + (agentPanel ? ' is-on' : '')} onClick={() => { setAgentPanel(!agentPanel); setTracing(false); }} aria-pressed={agentPanel} title="Switch an AI agent on or off for the selected sellers">
-                <Sparkles size={15} aria-hidden />AI agent
+              <button type="button" className={'pp-btn pp-btn--act' + (agentPanel ? ' is-on' : '')} onClick={() => { setAgentPanel(!agentPanel); setTracing(false); }} aria-pressed={agentPanel} title="Switch the AI agent on or off for the selected sellers">
+                <AgentIcon size={15} aria-hidden />AI agent
               </button>
             ) : null}
             {sel ? <ActionsMenu actions={menuActions} label="More" /> : null}
@@ -930,7 +988,7 @@ export function People({ V }: { V: ClozrView }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginLeft: 'auto', minWidth: 0 }}>
           {!V.isVendorList ? <ListMapSwitch value={view} onChange={setView} /> : null}
-          {!V.isVendorList ? <PeopleViews V={V} /> : null}
+          {!V.isVendorList ? pv.renderMenu(!V.isMobile && railOpen) : null}
           {!V.isVendorList ? <PeopleColumns all={V.peopleColDefs} value={V.peopleColKeys} onChange={V.setPeopleCols} defaults={V.peopleColDefaults} note={colsNote} /> : null}
           {V.isVendorList ? (
             <div role="tablist" aria-label="Vendor view" style={segWrap}>
@@ -1007,7 +1065,7 @@ export function People({ V }: { V: ClozrView }) {
           ) : V.bulkMenu ? (
             <div style={{display: "flex", flexWrap: "wrap", alignItems: 'center', gap: "6px", padding: "8px 16px", background: "var(--surface, #fff)", borderBottom: "1px solid var(--divider, #e4e4e7)"}}>
               <span style={{fontSize: "11.5px", color: "var(--muted, #52525b)", fontWeight: 500, marginRight: "4px"}}>
-                {V.bulkMenu === 'assign' ? 'Assign to' : V.bulkMenu === 'stage' ? 'Move to' : 'Enrol in'}
+                {V.bulkMenu === 'export' ? 'Export' : V.bulkMenu === 'assign' ? 'Assign to' : V.bulkMenu === 'stage' ? 'Move to' : 'Enrol in'}
               </span>
               {(V.bulkMenuOptions || []).map((o, o__i) => (
                 <button key={o__i} type="button" className="pp-chip" onClick={o.go}>{o.label}</button>
@@ -1022,8 +1080,8 @@ export function People({ V }: { V: ClozrView }) {
           <>
           <div style={{flex: "none", background: "var(--surface, #fff)", borderBottom: "1px solid var(--divider, #e4e4e7)", padding: "10px 0 10px 14px"}}>
             {/* Name over count, so a long list name (New Submissions) truncates instead of pushing Import off the screen. */}
-            <div style={{display: "flex", alignItems: "center", gap: "8px", padding: "0 10px 8px 2px"}}>
-              <span style={{display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "0 1 auto"}}>
+            <div style={{display: "flex", alignItems: "center", gap: "6px", padding: "0 10px 8px 2px"}}>
+              <span style={{display: "flex", flexDirection: "column", gap: "2px", minWidth: 0, flex: "1 1 auto"}}>
                 <h1 className="ds-title" title={title} style={{overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>
                   {title}
                 </h1>
@@ -1037,27 +1095,32 @@ export function People({ V }: { V: ClozrView }) {
                   <button type="button" onClick={V.subPartnerChip.clear} aria-label="Show every partner's submissions" style={{width: "20px", height: "20px", borderRadius: "50%", border: 0, background: "var(--tint-blue-2, #dbeafe)", color: "var(--tx-blue, #1d4ed8)", cursor: "pointer", lineHeight: 1, display: 'grid', placeItems: 'center'}}><X size={11} aria-hidden /></button>
                 </span>
               ) : null}
-              <span style={{flex: "1"}}></span>
-              {!V.isVendorList ? <span style={{flex: "none"}}><ContractsButton V={V} /></span> : null}
+              {!V.isVendorList ? <span style={{flex: "none", display: "inline-flex"}}><ContractsButton V={V} iconOnly /></span> : null}
               {!V.isVendorList ? (
-                <button type="button" onClick={() => { if (selectMode) V.clearSelection(); setSelectMode(!selectMode); }} aria-pressed={selectMode} title={selectMode ? 'Done selecting' : 'Select people for a mass action'}
-                  style={{flex: "none", height: "32px", padding: "0 12px", borderRadius: "8px", border: `1px solid ${selectMode ? 'var(--ink, #18181b)' : 'var(--c-btn-line)'}`, background: selectMode ? 'var(--ink, #18181b)' : 'var(--c-btn-bg)', color: selectMode ? 'var(--surface, #fff)' : 'var(--ink, #18181b)', fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", alignSelf: "center"}}>
-                  {selectMode ? 'Done' : 'Select'}
+                // An icon while browsing; "Done" in words while selecting, so the way out reads plainly.
+                <button type="button" onClick={() => { if (selectMode) V.clearSelection(); setSelectMode(!selectMode); }} aria-pressed={selectMode} aria-label={selectMode ? 'Done selecting' : 'Select people'} title={selectMode ? 'Done selecting' : 'Select people for a mass action'}
+                  style={{flex: "none", height: "36px", minWidth: "36px", padding: selectMode ? "0 12px" : 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "8px", border: `1px solid ${selectMode ? 'var(--ink, #18181b)' : 'var(--c-btn-line)'}`, background: selectMode ? 'var(--ink, #18181b)' : 'var(--c-btn-bg)', color: selectMode ? 'var(--surface, #fff)' : 'var(--ink, #18181b)', fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", alignSelf: "center"}}>
+                  {selectMode ? 'Done' : <CheckSquare aria-hidden size={16} />}
                 </button>
               ) : null}
-              <button onClick={() => V.openImport(V.peopleImportKind)} style={{flex: "none", height: "32px", padding: "0 12px", borderRadius: "8px", border: "1px solid var(--c-primary)", background: "var(--c-primary)", color: "#fff", fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "6px", alignSelf: "center"}}>
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" /><polyline points="17 8 12 3 7 8" /><line x1="12" y1="3" x2="12" y2="15" /></svg>
+              <button onClick={() => V.openImport(V.peopleImportKind)} style={{flex: "none", height: "36px", padding: "0 12px", borderRadius: "8px", border: "1px solid var(--c-primary)", background: "var(--c-primary)", color: "#fff", fontSize: "12.5px", fontWeight: "600", cursor: "pointer", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: "6px", alignSelf: "center"}}>
+                <Upload aria-hidden size={13} />
                 Import
               </button>
             </div>
             {V.peopleSideSwitch ? <div style={{margin: "0 10px 8px 0"}}><PeopleSideSwitch V={V} phone /></div> : null}
-            {/* The desk header (and its search) is hidden on a phone, so the list gets its own. */}
-            <div style={{display: "flex", alignItems: "center", gap: "8px", height: "36px", margin: "0 10px 8px 0", padding: "0 10px", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "9px", background: "var(--canvas, #fafafa)"}}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--meta, #71717a)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
+            {/* The desk header (and its search) is hidden on a phone, so the list gets its own, with Start dialing beside it on a smart list. */}
+            <div style={{display: "flex", alignItems: "center", gap: "8px", margin: "0 10px 8px 0"}}>
+            <div style={{display: "flex", alignItems: "center", gap: "8px", height: "36px", flex: "1", minWidth: 0, padding: "0 10px", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "9px", background: "var(--canvas, #fafafa)"}}>
+              <Search aria-hidden size={14} color="var(--meta, #71717a)" />
               <input type="search" value={peopleQText} onChange={(e) => setPeopleQText(e.target.value)} placeholder="Search this list" aria-label="Search this list" style={{border: "0", background: "none", outline: "0", fontSize: "16px", width: "100%", minWidth: 0, color: "var(--ink, #18181b)"}} />
+            </div>
+            {V.dialableList ? (
+              <button type="button" className="pp-btn" data-testid="start-dialing-phone" onClick={() => void V.startDialingList()} aria-label={`Start dialing ${V.peopleList}`}
+                style={{flex: "none", height: "36px", display: "inline-flex", alignItems: "center", gap: "6px", whiteSpace: "nowrap"}}>
+                <PhoneOutgoing size={14} aria-hidden />Dial
+              </button>
+            ) : null}
             </div>
             <div data-tray style={{display: "flex", gap: "6px", overflowX: "auto", paddingRight: "10px", paddingBottom: "2px"}}>
               {(V.mobileLists || []).map((l, l__i) => (
@@ -1220,7 +1283,8 @@ export function People({ V }: { V: ClozrView }) {
                     {v.closeCalls} close {v.closeCalls === '1' ? 'call' : 'calls'} · closest {v.closestGap} · {v.offers} offered
                   </button>
                 ) : null}
-                {v.note ? <div style={{fontSize: "11.5px", color: "var(--meta, #71717a)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{v.note}</div> : null}
+                <VendorLinks v={v} />
+                {v.note ? <div style={{fontSize: "11.5px", color: "var(--meta, #71717a)", overflowWrap: "anywhere", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden"}}>{v.note}</div> : null}
               </div>
             ))}
           </div>
@@ -1255,9 +1319,12 @@ export function People({ V }: { V: ClozrView }) {
                       <span style={{display: "block", fontWeight: "600", color: "var(--ink, #18181b)"}}>
                         {v.name}
                       </span>
-                      <span style={{display: "block", fontSize: "11px", color: "var(--meta, #71717a)", maxWidth: "320px", overflow: "hidden", textOverflow: "ellipsis"}}>
-                        {v.note}
-                      </span>
+                      {v.note ? (
+                        <span title={v.note} style={{display: "block", maxWidth: "340px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "11px", color: "var(--meta, #71717a)"}}>
+                          {v.note}
+                        </span>
+                      ) : null}
+                      <VendorLinks v={v} />
                       {v.scoreLine ? (
                         <span style={{display: "block", marginTop: "2px", fontSize: "11px", fontWeight: 650, color: "var(--ink-2, #27272a)", whiteSpace: "nowrap"}}>
                           {v.scoreLine}{v.national ? ' · national · no email follow-up' : ''}
@@ -1279,7 +1346,7 @@ export function People({ V }: { V: ClozrView }) {
                       {v.email}
                     </td>
                     <td style={{padding: "0 12px", borderBottom: "1px solid var(--divider-2, #f0f0f1)", whiteSpace: "nowrap", color: "var(--muted, #52525b)"}}>
-                      {v.market}
+                      <span title={v.marketsTitle}>{v.market}</span>
                     </td>
                     {V.vendorHasSubs ? (
                       <>
@@ -1330,7 +1397,7 @@ export function People({ V }: { V: ClozrView }) {
         ) : null}
         {(!V.isVendorList && !V.isMobile && !onMap) ? (
         <div className="clozr-scroll-well" style={{flex: "1", minHeight: "0", overflow: "auto", background: "var(--page)", padding: "12px 16px 16px", scrollPadding: "48px 16px 16px"}}>
-          <div style={{minWidth: "100%", width: "max-content", background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", overflow: "clip"}}>
+          <div className="pp-table-card" style={{minWidth: "100%", width: "max-content"}}>
           <table className="pp-table" aria-busy={paged && pp.loading ? true : undefined} style={{minWidth: `${Math.max(900, (V.peopleColumns || []).length * 118)}px`}}>
             <thead>
               <tr>
@@ -1338,7 +1405,7 @@ export function People({ V }: { V: ClozrView }) {
                   <input type="checkbox" onChange={V.toggleAll} checked={!!(V.allSelected)} aria-label="Select all" style={{width: "14px", height: "14px", accentColor: "var(--c-accent, #0a8560)", cursor: "pointer", display: 'block'}} />
                 </th>
                 {(V.peopleColumns || []).map((c) => {
-                  const sortable = ['name', 'stage', 'score', 'created', 'lastComm', 'arv', 'offer', 'market', 'subs', 'props', 'stack'].includes(c.key);
+                  const sortable = ['name', 'stage', 'score', 'created', 'lastComm', 'touches', 'arv', 'offer', 'market', 'subs', 'props', 'stack'].includes(c.key);
                   const active = V.peopleSortColumn?.key === c.key;
                   const asc = V.peopleSortColumn?.dir === 'asc';
                   const filterOn = columnFilterOn(V, c.key);
@@ -1398,7 +1465,7 @@ export function People({ V }: { V: ClozrView }) {
         </div>
         ) : null}
         {V.isVendorList ? null : (
-          <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 16, padding: '10px 16px', borderTop: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)' }}>
+          <div style={{ flex: 'none', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 16, padding: V.isMobile ? '10px 16px' : '10px 84px 10px 16px', borderTop: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)' }}>
             {paged && !V.isMobile ? <Pager pp={pp} noun={noun} /> : null}
             <BlacklistButton count={V.blacklistSelection.count} names={V.blacklistSelection.names} onConfirm={V.blacklistSelection.go} />
           </div>
@@ -1437,7 +1504,7 @@ export function People({ V }: { V: ClozrView }) {
               <tbody>
                 {V.gapDetail.rows.map((r, r__i) => (
                   <tr key={r__i} style={{background: r.close ? "var(--c-genius-soft, #f3fbf7)" : "var(--surface, #fff)"}}>
-                    <td style={{padding: "0 12px", height: "40px", borderBottom: "1px solid var(--divider-2, #f0f0f1)", maxWidth: "260px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>
+                    <td style={{padding: "6px 12px", height: "40px", borderBottom: "1px solid var(--divider-2, #f0f0f1)", maxWidth: "260px", overflowWrap: "break-word"}}>
                       {r.open ? (
                         <button className="dc12" onClick={r.open} style={{background: "none", border: "0", padding: "0", fontSize: "12.5px", color: "var(--tx-mint, #0a8560)", fontWeight: "500", cursor: "pointer"}}>
                           {r.address}
@@ -1495,7 +1562,7 @@ function PhoneBulkBar({ V }: { V: ClozrView }) {
         <span role="status" style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--c-accent-2, #08694c)', fontVariantNumeric: 'tabular-nums' }}>{V.selectionCount} selected</span>
         <span style={{ flex: 1 }} />
         {V.bulkMenu ? (
-          <span style={{ fontSize: '11.5px', color: 'var(--muted, #52525b)', fontWeight: 500 }}>{V.bulkMenu === 'assign' ? 'Assign to' : V.bulkMenu === 'stage' ? 'Move to' : 'Enrol in'}</span>
+          <span style={{ fontSize: '11.5px', color: 'var(--muted, #52525b)', fontWeight: 500 }}>{V.bulkMenu === 'export' ? 'Export' : V.bulkMenu === 'assign' ? 'Assign to' : V.bulkMenu === 'stage' ? 'Move to' : 'Enrol in'}</span>
         ) : null}
         <button type="button" className="pp-link" onClick={V.bulkMenu ? V.closeBulkMenu : V.clearSelection} style={{ height: '28px' }}>{V.bulkMenu ? 'Cancel' : 'Clear'}</button>
       </div>

@@ -1,0 +1,25 @@
+/* The composer's three-step flow (SignrComposer): filled people as cards with
+   Swap / Edit / Remove, the add-to-Clozr row, and the folded details and
+   options under Send. Scoped to .sg, --sg-* tokens only. */
+
+.sg .sg-slot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.sg .sg-slot-who { flex: 1 1 200px; min-width: 0; display: grid; gap: 2px; }
+.sg .sg-slot-who > b { font-size: 14.5px; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.sg .sg-slot-who .sg-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sg .sg-kind { justify-self: start; font-size: 11px; font-weight: 800; border: 1.5px solid var(--sg-ink); border-radius: 4px; padding: 0 5px; line-height: 17px; }
+.sg .sg-slot-acts { display: flex; gap: 6px; }
+.sg .sg-addnew { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border-radius: 8px; background: var(--sg-ground); font-size: 12.5px; color: var(--sg-ink-2); }
+.sg .sg-addnew > span { flex: 1 1 100%; }
+.sg .sg-fold { border: 1.5px solid var(--sg-hair); border-radius: 8px; padding: 0 12px; }
+.sg .sg-fold > summary { min-height: 40px; display: flex; align-items: center; gap: 0 4px; flex-wrap: wrap; cursor: pointer; font-size: 13px; font-weight: 600; color: var(--sg-ink-2); list-style: none; }
+.sg .sg-fold > summary::-webkit-details-marker { display: none; }
+.sg .sg-fold > summary::after { content: 'Change'; margin-left: auto; color: var(--sg-blue); font-weight: 700; }
+.sg .sg-fold[open] > summary::after { content: 'Done'; }
+.sg .sg-fold[open] { display: grid; gap: 10px; padding-bottom: 12px; }
+
+/* Detail view: the live dot on "Watch ... Live". */
+.sg .sg-live-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--sg-blue); }
+
+/* Detail view: document left, status and actions right; on a phone the actions take the screen. */
+.sg .sg-compose-body.sg-detail-body { grid-template-columns: minmax(0, 1fr) 440px; }
+@media (max-width: 767px) { .sg .sg-compose-body.sg-detail-body { grid-template-columns: minmax(0, 1fr); } }

@@ -44,7 +44,7 @@ const PATH_SCREENS = {
   home: 'home', today: 'today', people: 'people', import: 'import', database: 'liveLists', inbox: 'inbox',
   dialer: 'dialer', tasks: 'tasks', calendar: 'calendar', plans: 'plans', automations: 'automations',
   deals: 'deals', contracts: 'contracts', dispo: 'dispo', buyers: 'buyers', campaigns: 'campaigns',
-  'deal-machine': 'dealMachine', reporting: 'reporting', leaderboard: 'leaderboard', coaching: 'coaching',
+  'property-search': 'propertySearch', 'offer-bot': 'offerBot', 'listing-search': 'listingSearch', reporting: 'reporting', leaderboard: 'leaderboard', coaching: 'coaching',
   settings: 'settings', account: 'account',
 };
 const PERSON_SUB = { 'deal-sheet': 'dealSheet', tc: 'tc', dispo: 'dispoProperty' };

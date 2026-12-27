@@ -7,6 +7,10 @@
 // Qualified or a follow-up. It is Today's outcome picker (components/talkr/
 // OutcomePicker) showing only those three, so the plan it previews is the one
 // it saves, through the same saveOutcome.
+//
+// It shows once it can save (useClozr recordOutcomeArmed): after the call
+// with this seller ends, or any time there is no call. During the call the
+// composer's Log call tab picks the outcome ahead.
 
 import React from 'react';
 import type { ClozrView } from '@/app/clozr/view';
@@ -15,7 +19,7 @@ import { card } from './ui';
 
 export function OutcomeBar({ V }: { V: ClozrView }) {
   const target = V.recordOutcome;
-  if (!target) return null;
+  if (!target || !V.recordOutcomeArmed) return null;
   if (V.recordReadOnly) {
     return (
       <section aria-label="How the offer went" data-testid="record-outcome" style={{ ...card, padding: '10px 12px' }}>
@@ -31,7 +35,7 @@ export function OutcomeBar({ V }: { V: ClozrView }) {
         V={V}
         target={target}
         variant="card"
-        armed={V.recordOutcomeArmed}
+        armed
         canPick
         offer="only"
         keysInside

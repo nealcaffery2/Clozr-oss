@@ -24,11 +24,9 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
+import { Check as CheckGlyph } from '@/lib/icons';
 import type { OutcomeLedger, WrapKey } from '@/app/clozr/useClozr';
 import { OFFER_OUTCOMES, OUTCOMES, type OutcomeDef, type OutcomeKey } from '@/lib/call-outcomes';
-import { firstName } from '@/lib/call-coaching';
-import { CoachingReviewCard } from './CoachingReviewCard';
-import { WrapFieldsCard } from './DialerParts';
 import { useMinuteTick } from './ProspectTime';
 import { useSoftphone } from './softphoneAdapter';
 
@@ -52,11 +50,7 @@ const KBD: React.CSSProperties = {
 let refocus = false;
 
 function Check() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke={MINT} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flexShrink: 0, marginTop: 1 }}>
-      <path d="M3.5 8.5 6.5 11.5 12.5 4.5" />
-    </svg>
-  );
+  return <CheckGlyph size={16} color={MINT} aria-hidden style={{ marginTop: 1 }} />;
 }
 
 export function OutcomePicker({
@@ -455,9 +449,8 @@ export function OutcomePicker({
       {text}
     </button>
   );
-  const caption = !armed && canPick
-    ? 'Pick ahead if you like. Save after you hang up.'
-    : 'Two actions per call: an outcome, then Enter.';
+  // Calls log themselves (AutoWrapUp); this picker is for logging by hand.
+  const caption = 'Pick what happened, then Enter.';
 
   const header = (
     <div style={{ padding: variant === 'rail' ? '20px 20px 12px' : '0 0 12px', display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
@@ -530,114 +523,3 @@ const stepWord = (step: string) => ({
   claim: 'claim', stage: 'stage', 'task-done': 'task completion', 'task-move': 'follow-up time', 'task-new': 'follow-up task', appointment: 'appointment',
   enroll: 'drip plan',
 } as Record<string, string>)[step] ?? step.replace(/^tag:/, '') + ' tag';
-
-/**
- * The wrap-up for a call with a seller: the outcome picker in place of the
- * Talkr disposition grid, with the summary, the call's CRM fields and the
- * coaching card still there. Buyers and unknown numbers keep the grid.
- */
-export function SellerWrapUp({
-  V, target, mobile = false, onOpenRecord, initial,
-}: {
-  V: ClozrView;
-  target: OutcomeTarget;
-  mobile?: boolean;
-  onOpenRecord?: () => void;
-  /** The outcome picked while the call was live. */
-  initial?: OutcomeKey | null;
-}) {
-  const { notes, setNotes, authed, me } = useSoftphone();
-  const noteRef = useRef<HTMLTextAreaElement>(null);
-  const [edits, setEdits] = useState<Partial<Record<WrapKey, string>>>({});
-  const call = V.talkrPhone.sp.call;
-  const callId = authed && call && call.id !== 'unknown' ? call.id : null;
-  const noAnswer = V.wrapNoAnswer;
-  // Match saveOutcome: only a self-advancing session dials on after Save; power waits for Next.
-  const sessionOn = V.sessionAutoDials;
-
-  const facts = Object.fromEntries(V.wrapFields.map((f) => [f.key, edits[f.key] ?? f.v])) as Partial<Record<WrapKey, string>>;
-  const transcriptText = V.transcript.map((l) => `${l.who}: ${l.text}`).join('\n');
-  const notesBox = (
-    <label style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 12, fontSize: 12, fontWeight: 600, color: MUTED }}>
-      Notes, saved with the outcome
-      <textarea
-        ref={noteRef}
-        data-call-notes
-        value={notes}
-        onChange={(e) => setNotes(e.target.value)}
-        placeholder="Asking price, timeline, condition, who decides"
-        rows={3}
-        style={{ border: `1px solid ${CONTROL}`, borderRadius: 6, background: 'var(--surface, #ffffff)', padding: '10px 12px', fontFamily: 'inherit', fontSize: mobile ? 16 : 13, fontWeight: 400, lineHeight: 1.55, color: INK, resize: 'vertical', minHeight: mobile ? 96 : 72 }}
-      />
-    </label>
-  );
-  const extras = (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 12, marginTop: 12 }}>
-      <div style={{ background: 'var(--surface, #ffffff)', border: `1px solid ${LINE}`, borderRadius: 10, padding: 16, display: 'flex', flexDirection: 'column', gap: 6 }}>
-        <span style={{ fontSize: 12, fontWeight: 600, color: MUTED }}>Call summary</span>
-        <p style={{ margin: 0, fontSize: 13, fontWeight: 400, lineHeight: 1.55, color: INK, maxWidth: '72ch' }}>{V.summaryText}</p>
-      </div>
-      {!noAnswer && V.wrapFields.length > 0 && <WrapFieldsCard V={V} edits={edits} setEdits={setEdits} mobile={mobile} />}
-      {!noAnswer && (
-        <CoachingReviewCard
-          demo={!authed}
-          auto={!!callId}
-          transcript={transcriptText}
-          repName={firstName(me?.display_name, 'Rep')}
-          prospectName={firstName(V.callTarget?.name, 'Prospect')}
-          workspaceId={V.liveIds?.workspaceId}
-          talkrCallId={callId}
-          source="live"
-        />
-      )}
-    </div>
-  );
-
-  return (
-    <div className="flex flex-col gap-3" data-testid="seller-wrap">
-      {/* The phone's own header already says who and how long; a desk wrap-up says it here. */}
-      {!mobile && (
-      <div style={{ background: 'var(--surface, #ffffff)', border: `1px solid ${LINE}`, borderRadius: 10, padding: 16, display: 'flex', alignItems: 'flex-start', gap: 12 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0, flex: 1 }}>
-          <span style={{ fontSize: 15, fontWeight: 600, lineHeight: 1.3, color: INK }}>{target.name}</span>
-          <span style={{ fontSize: 12, fontWeight: 500, lineHeight: 1.4, color: MUTED }}>{target.stage}, {V.wrapStatusLine}</span>
-        </div>
-        {V.callRecord && (
-          <button
-            type="button"
-            onClick={onOpenRecord ?? V.callRecord.open}
-            style={{ height: 32, padding: '0 12px', borderRadius: 6, border: `1px solid ${CONTROL}`, background: 'var(--surface, #ffffff)', color: INK, fontSize: 13, fontWeight: 500, fontFamily: 'inherit', cursor: 'pointer', flexShrink: 0 }}
-          >
-            Open record
-          </button>
-        )}
-      </div>
-      )}
-      {(() => {
-        const picker = (
-          <OutcomePicker
-            key={target.key}
-            V={V}
-            target={target}
-            variant={mobile ? 'phone' : 'card'}
-            armed
-            initial={initial}
-            saveLabel={mobile ? (sessionOn ? 'Save & next call' : 'Save') : sessionOn ? 'Save and call next' : 'Save'}
-            facts={facts}
-            onFocusNotes={() => noteRef.current?.focus()}
-            onSkip={V.dismissWrap}
-            below={mobile ? undefined : extras}
-          >
-            {notesBox}
-            {mobile ? extras : null}
-          </OutcomePicker>
-        );
-        // On the phone the picker sits on the grouped background, so its
-        // sticky footer can run edge to edge; on a desk it is a card.
-        return mobile ? picker : (
-          <div style={{ background: 'var(--surface, #ffffff)', border: `1px solid ${LINE}`, borderRadius: 10, padding: 16 }}>{picker}</div>
-        );
-      })()}
-    </div>
-  );
-}

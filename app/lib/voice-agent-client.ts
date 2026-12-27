@@ -13,6 +13,8 @@ import {
   normalizeOverrides, type Result, type Scenario, type ScoreResult, type StatsResult, type TemplateInfo, type TestSession, type ToolInfo, type Tuning, type VersionRow, type Voice,
 } from './voice-agent';
 
+import { normalizeFlow, type Flow } from '../supabase/functions/_shared/voice-agent-flow';
+
 const FN = 'voice-agent-admin';
 
 async function call<T>(body: Record<string, unknown>, pick: (res: Record<string, unknown>) => T): Promise<Result<T>> {
@@ -41,8 +43,34 @@ export type DiffRef = number | 'live' | 'draft';
 /** A failed publish still carries what ElevenLabs said, so the modal draws the checks and the reason. */
 export type PublishOutcome = { ok: true; data: PublishResult } | { ok: false; error: string; data: PublishResult | null };
 
+/** What the compiler says about a flow: errors stop a publish, the rest are worth a look. */
+export type FlowCheck = { errors: string[]; warnings: string[]; unapplied: { setting: string; value: string; reason: string }[] };
+export type FlowTemplateInfo = { id: string; name: string; description: string };
+export type FlowState = { flow: Flow | null; check: FlowCheck | null; templates: FlowTemplateInfo[] };
+
+const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+export function normalizeFlowCheck(raw: unknown): FlowCheck | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const unapplied = (Array.isArray(r.unapplied) ? r.unapplied : []).map((u) => { const o = (u ?? {}) as Record<string, unknown>; return { setting: String(o.setting ?? ''), value: String(o.value ?? ''), reason: String(o.reason ?? '') }; });
+  return { errors: strs(r.errors), warnings: strs(r.warnings), unapplied };
+}
+const flowState = (r: Record<string, unknown>): FlowState => ({
+  flow: r.flow ? normalizeFlow(r.flow).flow : null, check: normalizeFlowCheck(r.check),
+  templates: (Array.isArray(r.templates) ? r.templates : []).map((t) => { const o = (t ?? {}) as Record<string, unknown>; return { id: String(o.id ?? ''), name: String(o.name ?? ''), description: String(o.description ?? '') }; }).filter((t) => t.id),
+});
+
 export type Api = {
   demo: boolean;
+  /** The agent's flow (nodes and routes), null when it has none. */
+  flowGet: (key: string) => Promise<Result<FlowState>>;
+  flowTemplate: (id: string) => Promise<Result<Flow>>;
+  /** Save, which is also import: the whole flow replaces what was there. */
+  flowSave: (key: string, flow: Flow) => Promise<Result<{ flow: Flow; check: FlowCheck | null }>>;
+  /** Compile the saved flow and publish a new version of the agent with its live settings. */
+  flowPublish: (key: string) => Promise<PublishOutcome>;
+  /** Describe the agent and get a first draft of a flow back. Nothing is saved. */
+  flowDraft: (key: string, description: string) => Promise<Result<{ flow: Flow; check: FlowCheck | null }>>;
   listAgents: () => Promise<Result<{ agents: AgentSummary[]; max_agents: number }>>;
   templates: () => Promise<Result<{ templates: TemplateInfo[]; tools: ToolInfo[] }>>;
   getAgent: (key: string, verify?: boolean) => Promise<Result<AgentDetail>>;
@@ -94,6 +122,11 @@ export function liveApi(workspaceId: number): Api {
   const at = (action: string, key?: string, more: Record<string, unknown> = {}) => ({ action, workspace_id: workspaceId, ...(key ? { agent_key: key } : {}), ...more });
   return {
     demo: false,
+    flowGet: (key) => call(at('flow_get', key), flowState),
+    flowTemplate: (id) => call(at('flow_template', undefined, { template_id: id }), (r) => normalizeFlow(r.flow).flow),
+    flowSave: (key, flow) => call(at('flow_save', key, { flow }), (r) => ({ flow: normalizeFlow(r.flow).flow, check: normalizeFlowCheck(r.check) })),
+    flowPublish: (key) => publishCall(at('flow_publish', key)),
+    flowDraft: (key, description) => call(at('flow_draft', key, { description }), (r) => ({ flow: normalizeFlow(r.flow).flow, check: normalizeFlowCheck(r.check) })),
     listAgents: () => call(at('list_agents'), (r) => ({ agents: normalizeAgents(r.agents), max_agents: Number(r.max_agents) || 10 })),
     templates: () => call(at('templates'), (r) => ({ templates: normalizeTemplates(r.templates), tools: normalizeToolInfo(r.tools) })),
     getAgent: (key, verify) => call(at('get', key, verify ? { verify: true } : {}), (r) => normalizeDetail(r)),

@@ -7,15 +7,17 @@
 // sample graph (/demo) shows a fixed example so the screen is never blank.
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { CalendarCheck, Handshake, Mail, MessageSquare, Phone, Reply, ShieldOff, Table2, Users } from 'lucide-react';
+import { CalendarCheck, Handshake, Mail, MessageSquare, Phone, Reply, ShieldOff, Table2, Users } from '@/lib/icons';
 import { aiAgentApi, secondsLabel, type AgentReportRow, type AiFunnel } from '@/lib/ai-agent-client';
 import { AgentAvatar } from '@/app/components/ai-agent/AgentAvatar';
 import { AiaStyles } from '@/app/components/ai-agent/styles';
 
-const BAR = '#0A8560';
+/** One hue for every bar; a page around the report may set its own. */
+const BAR = 'var(--report-bar, #0A8560)';
 const INK = 'var(--ink, #18181b)';
 const MUTED = 'var(--meta, #71717a)';
-const FAINT = 'var(--subtle, #a1a1aa)';
+/** Ranks, periods and percentages are read, so they take meta grey (DESIGN.md §2: subtle is placeholders only). */
+const FAINT = 'var(--meta, #71717a)';
 const GRID = '#eef0f3';
 const RANGES = [7, 30, 90] as const;
 

@@ -5,7 +5,11 @@
 
 import React from 'react';
 import type { TabId } from '@/lib/voice-agent-console';
+import { AnalysisTab } from './tabs/AnalysisTab';
 import { CallsTab } from './tabs/CallsTab';
+import { PromptPacks } from './PromptPacks';
+import { VariablesTab } from './tabs/VariablesTab';
+import { FlowTab } from './tabs/FlowTab';
 import { HandlingTab } from './tabs/HandlingTab';
 import { HistoryTab } from './tabs/HistoryTab';
 import { IdentityTab } from './tabs/IdentityTab';
@@ -31,10 +35,13 @@ export const SECTIONS: SectionDef[] = [
   { id: 'identity', label: 'Identity', group: 'Who it is', settings: true, render: (c) => <IdentityTab {...c} /> },
   { id: 'voice', label: 'Voice', group: 'Who it is', settings: true, render: (c) => <VoiceTab {...c} /> },
   { id: 'personality', label: 'Personality', group: 'Who it is', settings: true, render: (c) => <PersonalityTab {...c} /> },
-  { id: 'script', label: 'Script', group: 'What it says', settings: true, render: (c) => <ScriptTab {...c} /> },
-  { id: 'rules', label: 'Rules', group: 'What it says', settings: true, render: (c) => <RulesTab {...c} /> },
+  { id: 'script', label: 'Script', group: 'What it says', settings: true, render: (c) => <><ScriptTab {...c} /><VariablesTab {...c} /></> },
+  { id: 'rules', label: 'Rules', group: 'What it says', settings: true, render: (c) => <><RulesTab {...c} /><PromptPacks {...c} /></> },
   { id: 'offer', label: 'Offer authority', group: 'What it says', settings: true, render: (c) => <OfferTab {...c} /> },
+  // Saved on its own (flow_save), not with the settings draft, so it carries no unsaved dot.
+  { id: 'flow', label: 'Flow', group: 'What it says', settings: false, render: (c) => <FlowTab {...c} /> },
   { id: 'handling', label: 'Call handling', group: 'How it works', settings: true, render: (c) => <HandlingTab {...c} /> },
+  { id: 'analysis', label: 'Post-call analysis', group: 'How it works', settings: true, render: (c) => <AnalysisTab {...c} /> },
   { id: 'transfer', label: 'Live transfer', group: 'How it works', settings: true, render: (c) => <TransferTab {...c} /> },
   { id: 'tools', label: 'Tools', group: 'How it works', settings: true, render: (c) => <ToolsTab {...c} /> },
   { id: 'knowledge', label: 'Knowledge', group: 'How it works', settings: true, render: (c) => <KnowledgeTab {...c} /> },

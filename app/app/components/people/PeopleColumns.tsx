@@ -10,13 +10,14 @@ import { keepInView } from '@/components/ds/keepInView';
 import { Chevron, menuPanel } from '@/components/ds/chrome';
 import type { ColumnDef } from '@/components/ViewControls';
 import './people.css';
+import { ChevronDown, ChevronUp, Columns3 } from '@/lib/icons';
 
 const GROUPS: [string, string[]][] = [
   ['Details', ['name', 'stage', 'score', 'source', 'tags', 'created', 'nextTask', 'lastComm']],
   ['Property', ['property', 'city', 'zip', 'market', 'condition', 'occupancy']],
   ['Underwriting', ['uwTriage', 'offer', 'asking', 'arv', 'motivation', 'timeline']],
   ['Assigned', ['assigned']],
-  ['Contact', ['phone', 'email']],
+  ['Contact', ['phone', 'email', 'touches']],
   ['Deals', ['subs', 'props', 'stack']],
 ];
 
@@ -66,9 +67,7 @@ export function PeopleColumns({ all, value, onChange, defaults, align = 'right',
     .filter(([, cols]) => cols.length);
 
   const icon = (
-    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" /><line x1="9" y1="3" x2="9" y2="21" /><line x1="15" y1="3" x2="15" y2="21" />
-    </svg>
+    <Columns3 aria-hidden size={13} />
   );
   return (
     <div style={{ position: 'relative', flex: 'none' }}>
@@ -103,10 +102,10 @@ export function PeopleColumns({ all, value, onChange, defaults, align = 'right',
                       {fixed ? null : (
                         <span className="pp-cols-move">
                           <button type="button" aria-label={`Move ${c.label} up`} onClick={() => step(k, -1)} disabled={i === 0 || locked(shown[i - 1])}>
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m18 15-6-6-6 6" /></svg>
+                            <ChevronUp aria-hidden size={11} />
                           </button>
                           <button type="button" aria-label={`Move ${c.label} down`} onClick={() => step(k, 1)} disabled={i === shown.length - 1}>
-                            <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m6 9 6 6 6-6" /></svg>
+                            <ChevronDown aria-hidden size={11} />
                           </button>
                           <button type="button" aria-label={`Hide ${c.label}`} onClick={() => hide(k)} className="pp-cols-x">×</button>
                         </span>

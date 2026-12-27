@@ -19,25 +19,11 @@ import {
 } from '@/lib/resources';
 import { snippetParts } from '@/supabase/functions/_shared/resource-text';
 import './lane-resources.css';
+import { BookOpen, ChevronLeft, ExternalLink, FileText, Plus, Trash2, X } from '@/lib/icons';
+import { FindInput, SegCounts } from '@/components/ds/FilterBar';
+import type { ClozrView } from '@/app/clozr/view';
 
-/** Lucide geometry, currentColor (DESIGN.md §1). */
-const P = {
-  book: 'M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z',
-  back: 'm15 18-6-6 6-6',
-  file: 'M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8',
-  plus: 'M5 12h14M12 5v14',
-  trash: 'M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2',
-  external: 'M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6',
-  search: 'm21 21-4.3-4.3M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
-};
-export function Icon({ d, size = 14 }: { d: string; size?: number }) {
-  return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ flex: 'none' }}>
-      <path d={d} />
-    </svg>
-  );
-}
-export const RESOURCES_ICON = P.book;
+export const RESOURCES_ICON = BookOpen;
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -72,7 +58,6 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
   const [docId, setDocId] = useState<string | null>(null);
   const [libNonce, setLibNonce] = useState(0);
   const [docNonce, setDocNonce] = useState(0);
-  const qId = useId();
 
   useEffect(() => {
     let gone = false;
@@ -140,25 +125,17 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
             {admin && lib ? <button type="button" className="lr-btn" onClick={() => setView('cats')}>Categories</button> : null}
             {canAdd ? (
               <button type="button" className="lr-btn lr-btn-primary" onClick={() => setView('add')} disabled={!lib}>
-                <Icon d={P.plus} size={13} />Add doc
+                <Plus size={13} aria-hidden />Add Doc
               </button>
             ) : null}
           </div>
           <div className="lr-search">
-            <label htmlFor={qId} className="lr-label">Search resources</label>
-            <div className="lr-input-wrap">
-              <Icon d={P.search} size={14} />
-              <input id={qId} className="lr-input lr-input-icon" type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Title company, earnest money, closing script…" autoComplete="off" />
-            </div>
+            <FindInput label="Search resources" value={q} onChange={setQ} placeholder="Title company, earnest money, closing script…" />
           </div>
           {lib && !q.trim() ? (
-            <div className="lr-chips" role="group" aria-label="Category">
-              <button type="button" className="lr-chip" aria-pressed={cat === 'all'} onClick={() => setCat('all')}>All <span className="lr-num">{lib.docs.length}</span></button>
-              {lib.categories.map((c) => (
-                <button key={c.id} type="button" className="lr-chip" aria-pressed={cat === c.id} onClick={() => setCat(c.id)}>
-                  {c.name} <span className="lr-num">{counts.get(c.id) ?? 0}</span>
-                </button>
-              ))}
+            <div className="lr-segs">
+              <SegCounts label="Category" value={cat} onChange={setCat}
+                items={[{ key: 'all', label: 'All', count: lib.docs.length }, ...lib.categories.filter((c) => counts.get(c.id) || c.id === cat).map((c) => ({ key: c.id, label: c.name, count: counts.get(c.id) ?? 0 }))]} />
             </div>
           ) : null}
           <div className="lr-body">
@@ -166,7 +143,7 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
               <div className="lr-state" role="alert">
                 <p className="lr-state-t">Resources did not load</p>
                 <p className="lr-state-s">{libErr}</p>
-                <button type="button" className="lr-btn" onClick={refresh}>Try again</button>
+                <button type="button" className="lr-btn" onClick={refresh}>Try Again</button>
               </div>
             ) : !lib ? (
               <div role="status" aria-live="polite">
@@ -189,7 +166,7 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
                   {hits.map((h) => (
                     <li key={h.resourceId + h.heading}>
                       <button type="button" className="lr-row" onClick={() => openDoc(h.resourceId)}>
-                        <Icon d={P.file} size={15} />
+                        <FileText size={15} aria-hidden />
                         <span className="lr-row-main">
                           <span className="lr-row-t">{h.title}</span>
                           <span className="lr-row-s">{[h.category, h.heading.split(' > ').slice(1).join(' > ')].filter(Boolean).join(' · ')}</span>
@@ -204,20 +181,20 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
               <div className="lr-state">
                 <p className="lr-state-t">No resources yet</p>
                 <p className="lr-state-s">Add the TC Bible, call scripts, title company checklists and SOPs. Lane reads them when it answers and names the doc it used.</p>
-                {canAdd ? <button type="button" className="lr-btn lr-btn-primary" onClick={() => setView('add')}><Icon d={P.plus} size={13} />Add the first doc</button> : null}
+                {canAdd ? <button type="button" className="lr-btn lr-btn-primary" onClick={() => setView('add')}><Plus size={13} aria-hidden />Add the First Doc</button> : null}
               </div>
             ) : !shown.length ? (
               <div className="lr-state">
                 <p className="lr-state-t">Nothing in {catName.get(cat) ?? 'this category'} yet</p>
                 <p className="lr-state-s">Add a doc here, or file one from another category from its reader.</p>
-                {canAdd ? <button type="button" className="lr-btn" onClick={() => setView('add')}><Icon d={P.plus} size={13} />Add a doc to {catName.get(cat) ?? 'this category'}</button> : null}
+                {canAdd ? <button type="button" className="lr-btn" onClick={() => setView('add')}><Plus size={13} aria-hidden />Add a Doc to {catName.get(cat) ?? 'this category'}</button> : null}
               </div>
             ) : (
               <ul className="lr-list">
                 {shown.map((d) => (
                   <li key={d.id}>
                     <button type="button" className="lr-row" onClick={() => openDoc(d.id)}>
-                      <Icon d={P.file} size={15} />
+                      <FileText size={15} aria-hidden />
                       <span className="lr-row-main">
                         <span className="lr-row-head">
                           <span className="lr-row-t" title={d.title}>{d.title}</span>
@@ -251,10 +228,10 @@ export function LaneResources({ ws, canAdd, admin }: Props) {
   );
 }
 
-function BackBar({ onBack, label = 'All resources' }: { onBack: () => void; label?: string }) {
+function BackBar({ onBack, label = 'All Resources' }: { onBack: () => void; label?: string }) {
   return (
     <div className="lr-top">
-      <button type="button" className="lr-btn lr-btn-quiet" onClick={onBack}><Icon d={P.back} size={14} />{label}</button>
+      <button type="button" className="lr-btn lr-btn-quiet" onClick={onBack}><ChevronLeft size={14} aria-hidden />{label}</button>
     </div>
   );
 }
@@ -299,7 +276,7 @@ function Reader({ ws, doc, err, lib, admin, onBack, onChanged, onRemoved, onRetr
           <div className="lr-state" role="alert">
             <p className="lr-state-t">That doc did not open</p>
             <p className="lr-state-s">{err}</p>
-            <button type="button" className="lr-btn" onClick={onRetry}>Try again</button>
+            <button type="button" className="lr-btn" onClick={onRetry}>Try Again</button>
           </div>
         ) : !doc ? (
           <div role="status"><span className="lr-sr">Opening the doc…</span><div className="lr-skel lr-skel-doc" aria-hidden="true"><span /><span /><span /><span /></div></div>
@@ -308,12 +285,12 @@ function Reader({ ws, doc, err, lib, admin, onBack, onChanged, onRemoved, onRetr
             <h2 className="lr-doc-t" tabIndex={-1} ref={head}>{doc.title}</h2>
             <p className="lr-meta">{[cats.find((c) => c.id === doc.categoryId)?.name ?? 'No category', sourceOf(doc), readTime(doc.chars), `updated ${when(doc.updatedAt)}`].join(' · ')}</p>
             <div className="lr-doc-actions">
-              {doc.fileUrl ? <a className="lr-btn" href={doc.fileUrl} target="_blank" rel="noopener noreferrer"><Icon d={P.external} size={13} />Open original</a> : null}
-              {doc.driveUrl ? <a className="lr-btn" href={doc.driveUrl} target="_blank" rel="noopener noreferrer"><Icon d={P.external} size={13} />Open in Drive</a> : null}
+              {doc.fileUrl ? <a className="lr-btn" href={doc.fileUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden />Open Original</a> : null}
+              {doc.driveUrl ? <a className="lr-btn" href={doc.driveUrl} target="_blank" rel="noopener noreferrer"><ExternalLink size={13} aria-hidden />Open in Drive</a> : null}
               {admin ? (
                 <>
                   <button type="button" className="lr-btn" aria-pressed={doc.pinned} onClick={pin} disabled={busy !== null}>
-                    {busy === 'pin' ? 'Saving…' : doc.pinned ? 'Unpin' : 'Pin to top'}
+                    {busy === 'pin' ? 'Saving…' : doc.pinned ? 'Unpin' : 'Pin to Top'}
                   </button>
                   <label className="lr-inline-label" htmlFor={catId}>Category</label>
                   <select id={catId} className="lr-select" value={doc.categoryId ?? ''} onChange={(e) => refile(e.target.value)} disabled={busy !== null}>
@@ -321,7 +298,7 @@ function Reader({ ws, doc, err, lib, admin, onBack, onChanged, onRemoved, onRetr
                     {cats.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                   </select>
                   <button type="button" className="lr-btn lr-btn-danger" onClick={remove} disabled={busy !== null} aria-label={`Remove ${doc.title}`}>
-                    <Icon d={P.trash} size={13} />{busy === 'remove' ? 'Removing…' : 'Remove'}
+                    <Trash2 size={13} aria-hidden />{busy === 'remove' ? 'Removing…' : 'Remove'}
                   </button>
                 </>
               ) : null}
@@ -464,7 +441,7 @@ function Categories({ ws, lib, onBack, onChanged }: { ws: number | null; lib: Li
                 onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
               <span className="lr-meta lr-num" style={{ minWidth: 44, textAlign: 'right' }}>{counts.get(c.id) ?? 0} {(counts.get(c.id) ?? 0) === 1 ? 'doc' : 'docs'}</span>
               <button type="button" className="lr-icon-btn" aria-label={`Remove category ${c.name}`} title="Remove category" onClick={() => remove(c.id, c.name)} disabled={busy !== null}>
-                <Icon d={P.trash} size={14} />
+                <Trash2 size={14} aria-hidden />
               </button>
             </li>
           ))}
@@ -474,11 +451,51 @@ function Categories({ ws, lib, onBack, onChanged }: { ws: number | null; lib: Li
             <label className="lr-label" htmlFor={freshId}>New category</label>
             <input id={freshId} className="lr-input" value={fresh} onChange={(e) => setFresh(e.target.value)} maxLength={60} />
           </div>
-          <button type="submit" className="lr-btn" disabled={!fresh.trim() || busy !== null}>{busy === 'new' ? 'Adding…' : 'Add category'}</button>
+          <button type="submit" className="lr-btn" disabled={!fresh.trim() || busy !== null}>{busy === 'new' ? 'Adding…' : 'Add Category'}</button>
         </form>
         {err ? <p className="lr-err" role="alert">{err}</p> : null}
         {busy && busy !== 'new' ? <p className="lr-meta" role="status">Saving…</p> : null}
       </div>
     </>
+  );
+}
+
+/** Lane's chats in the drawer: find one by title or address, and split filed (under a property) from not filed. */
+export function LaneChats({ rows, onNew }: { rows: ClozrView['laneChatRows']; onNew: () => void }) {
+  const [q, setQ] = useState('');
+  const [seg, setSeg] = useState<'all' | 'filed' | 'loose'>('all');
+  const term = q.trim().toLowerCase();
+  const found = term ? rows.filter((c) => (c.title + ' ' + c.sub).toLowerCase().includes(term)) : rows;
+  const shown = found.filter((c) => seg === 'all' || (seg === 'filed') === c.filed);
+  const filed = found.filter((c) => c.filed).length;
+  return (
+    <div className="lr-chats">
+      <button type="button" className="lr-btn lr-new-chat" onClick={onNew}><Plus size={13} aria-hidden />New Chat</button>
+      {rows.length ? (
+        <div className="lr-chat-tools">
+          <FindInput label="Find a chat" value={q} onChange={setQ} placeholder="Find a chat or address…" />
+          <SegCounts label="Chats" value={seg} onChange={setSeg} items={[
+            { key: 'all', label: 'All', count: found.length },
+            { key: 'filed', label: 'On a property', count: filed },
+            { key: 'loose', label: 'Not filed', count: found.length - filed },
+          ]} />
+        </div>
+      ) : (
+        <p className="lr-state-s" style={{ padding: '6px 4px' }}>No chats yet. Start one and ask about any property. Lane finds the record and keeps a chat for each property.</p>
+      )}
+      {shown.map((c) => (
+        <div key={c.id} className="clozr-lane-ghost lr-chat" data-active={c.active || undefined}>
+          <button type="button" className="lr-chat-open" onClick={c.go} aria-current={c.active || undefined}>
+            <span aria-hidden="true" className="lr-chat-dot" data-filed={c.filed || undefined} />
+            <span className="lr-row-main">
+              <span className="lr-row-t">{c.title}</span>
+              <span className="lr-row-s">{c.sub} · {c.when}</span>
+            </span>
+          </button>
+          <button type="button" className="lr-icon-btn lr-chat-x" aria-label={`Delete ${c.title}`} title="Delete chat" onClick={c.remove}><X size={13} aria-hidden /></button>
+        </div>
+      ))}
+      {rows.length && !shown.length ? <p className="lr-meta" role="status" style={{ padding: '8px 4px' }}>No chats match. Clear the find or pick All.</p> : null}
+    </div>
   );
 }

@@ -1,4 +1,4 @@
--- A member whose database rights and screen set differ. Drew Collins (owner
+-- A member whose database rights and screen set differ. Jordan Lee (owner
 -- call 2026-11-03) needs admin rights so contracts, their PDFs and the buyers
 -- they go to never trip RLS again (partnerships was missing from
 -- doc_sources_write and the buyers policies; fixed in place the same night),

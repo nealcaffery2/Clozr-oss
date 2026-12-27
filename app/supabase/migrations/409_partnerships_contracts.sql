@@ -1,6 +1,6 @@
 -- 409: the partnerships role sends and works contracts like the deal roles.
 --
--- Drew Collins (Head of Partnerships, Acme Homes) sends contracts. The role was
+-- Jordan Lee (Head of Partnerships, Acme Homes) sends contracts. The role was
 -- left out of contract writes when it was made (263 keeps partners off seller
 -- lists; that stays). Now in: contracts (create, edit, send, void), contract
 -- folders (doc_folders scope 'contracts') and filled forms (doc_forms). The

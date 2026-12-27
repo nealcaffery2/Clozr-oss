@@ -1,0 +1,90 @@
+/* Signr live watch, change requests, signer marks and person search.
+   Swiss Grid, Blue Ink (components/signr/DESIGN.md): --sg-* tokens only, blue
+   for live / your turn / the main action, amber for stuck, red for marks a
+   signer made (they are "broken" text until settled). */
+
+.sl-watch { position: fixed; inset: 0; z-index: var(--z-dialog, 72); display: grid; grid-template-rows: 48px minmax(0, 1fr); background: var(--sg-paper); color: var(--sg-ink); font-family: var(--sg-font); font-variant-numeric: tabular-nums; }
+.sl-bar { display: flex; align-items: center; gap: 14px; padding: 0 16px; background: var(--sg-rail); color: var(--sg-rail-ink); }
+.sl-back { border: 0; background: none; color: inherit; font: inherit; font-size: 13px; font-weight: 700; cursor: pointer; min-height: 44px; padding: 0; }
+.sl-back::before { content: '‹ '; }
+.sl-live { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; }
+.sl-live i, .sl-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--sg-blue); animation: sl-pulse 1.6s ease-out infinite; }
+.sl-bar .sl-live i { background: #7088ff; }
+@keyframes sl-pulse { 0% { box-shadow: 0 0 0 0 rgba(31, 63, 255, .45); } 100% { box-shadow: 0 0 0 12px rgba(31, 63, 255, 0); } }
+.sl-dim { color: var(--sg-meta); font-size: 12.5px; }
+.sl-bar .sl-dim { color: var(--sg-rail-meta); }
+.sl-push { margin-left: auto; }
+.sl-body { overflow: auto; overscroll-behavior: contain; padding: 24px clamp(16px, 4vw, 40px) 48px; display: grid; gap: 22px; align-content: start; max-width: 920px; width: 100%; box-sizing: border-box; }
+.sl-now { display: grid; gap: 10px; }
+.sl-now h1 { margin: 0; font-size: 26px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; text-wrap: balance; }
+.sl-stuck { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1.5px solid var(--sg-warn); background: var(--sg-warn-soft); border-radius: 8px; font-size: 13px; line-height: 1.45; }
+.sl-stuck > b { font-size: 25px; font-weight: 800; letter-spacing: -0.03em; color: var(--sg-warn); }
+.sl-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.sl-sec { display: grid; gap: 10px; border-top: 1.5px solid var(--sg-rule); padding-top: 12px; }
+.sl-sec h2 { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--sg-ink-2); }
+.sl-pages { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 12px; }
+.sl-pages li { display: grid; gap: 6px; }
+.sl-thumb { position: relative; aspect-ratio: 8.5 / 11; border: 1.5px solid var(--sg-hair); border-radius: 3px; display: grid; place-items: end center; padding: 6px; font-size: 11.5px; color: var(--sg-meta); background: var(--sg-paper); }
+.sl-pages li[data-seen="0"] .sl-thumb { opacity: .55; }
+.sl-pages li[data-here="1"] .sl-thumb { border: 2px solid var(--sg-blue); color: var(--sg-blue); }
+.sl-thumb .sl-dot { position: absolute; left: 50%; top: 45%; }
+.sl-steps { margin: 0; padding: 0; list-style: none; display: grid; gap: 7px; }
+.sl-steps li { display: grid; grid-template-columns: 64px 10px minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 12.5px; }
+.sl-steps i { width: 9px; height: 9px; border-radius: 50%; border: 1.5px solid var(--sg-ink); box-sizing: border-box; }
+.sl-steps i[data-ev="field"] { background: var(--sg-blue); border-color: var(--sg-blue); }
+.sl-steps i[data-ev="signed"] { background: var(--sg-blue); border-color: var(--sg-blue); }
+.sl-others { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 13px; }
+.sl-others li { display: flex; justify-content: space-between; gap: 12px; }
+.sl-foot { margin: 0; }
+
+/* Change requests */
+.sl-asks { margin: 0; padding: 0; list-style: none; display: grid; }
+.sl-asks > li { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--sg-hair); }
+.sl-asks > li[data-done="1"] { opacity: .6; }
+.sl-ask { display: grid; gap: 6px; }
+.sl-ask q { font-size: 14px; color: var(--sg-ink); quotes: '“' '”'; }
+.sl-reply { margin: 0; font-size: 13px; color: var(--sg-ink-2); display: block; }
+.sl-reply-row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+.sl-grow { flex: 1 1 240px; }
+.sl-foot-acts { border-top: 1.5px solid var(--sg-rule); padding-top: 14px; }
+
+/* Pins: a signer's marks. Red until settled. */
+/* Fallbacks: /sign has no .sg root, so the Signr tokens are not defined there. */
+.sl-pin { width: 24px; height: 24px; border-radius: 50% 50% 50% 0; background: var(--sg-bad, #b8222a); color: #fff; display: grid; place-items: center; font: 800 11.5px var(--sg-font, 'Archivo', system-ui, sans-serif); border: 0; box-sizing: border-box; }
+.sl-pin[data-mark="question"] { background: var(--sg-paper, #ffffff); color: var(--sg-bad, #b8222a); border: 2px solid var(--sg-bad, #b8222a); }
+.sl-pin-on { position: absolute; transform: translate(-2px, -100%); cursor: pointer; z-index: 3; touch-action: manipulation; }
+.sl-pin-on[data-on="1"] { outline: 3px solid var(--sg-blue-soft, #eef1ff); outline-offset: 1px; }
+.sl-marking [data-page] { position: relative; cursor: crosshair; }
+
+/* The signer's marking panel: a bottom sheet on a phone, a side card on a wide screen. */
+.sl-marks { position: fixed; z-index: 80; left: 0; right: 0; bottom: 0; max-height: 62dvh; overflow: auto; overscroll-behavior: contain; background: var(--sg-paper, #fff); color: var(--sg-ink, #0b0b0c); border-top: 1.5px solid var(--sg-rule, #0b0b0c); padding: 14px 16px calc(14px + env(safe-area-inset-bottom, 0px)); display: grid; gap: 10px; font-family: var(--sg-font, Archivo, sans-serif); animation: sl-rise .24s var(--sg-ease, ease-out); }
+@media (min-width: 900px) { .sl-marks { left: auto; right: 24px; bottom: 24px; width: 360px; border: 1.5px solid var(--sg-rule, #0b0b0c); border-radius: 10px; } }
+@keyframes sl-rise { from { transform: translateY(12px); opacity: 0; } }
+.sl-marks-head { display: flex; align-items: center; font-size: 15px; }
+.sl-text-btn { border: 0; background: none; padding: 0; min-height: 36px; font: inherit; font-size: 13px; font-weight: 700; color: var(--sg-ink-2, #34343a); cursor: pointer; text-align: left; }
+.sl-marks-head .sl-text-btn { margin-left: auto; }
+.sl-bad { color: var(--sg-bad, #b8222a); }
+.sl-mark-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+.sl-mark-kinds button { min-height: 44px; border-radius: 8px; border: 1.5px solid var(--sg-hair, #e3e3e7); background: var(--sg-paper, #fff); font: 700 12px var(--sg-font, sans-serif); color: var(--sg-ink, #0b0b0c); cursor: pointer; touch-action: manipulation; }
+.sl-mark-kinds button[aria-pressed="true"] { border-color: var(--sg-bad, #b8222a); background: var(--sg-bad-soft, #fdecec); }
+.sl-mark-kinds button[data-mark="strike"] { text-decoration: line-through; text-decoration-thickness: 2px; }
+.sl-area { height: auto; padding: 10px; font-size: 16px; resize: vertical; }
+.sl-mark-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; font-size: 13px; }
+.sl-prior { display: grid; gap: 6px; border-top: 1px solid var(--sg-hair, #e3e3e7); padding-top: 10px; font-size: 13px; }
+.sl-prior p { margin: 0; }
+
+/* Person search */
+.sl-search { display: grid; border: 1.5px solid var(--sg-blue); box-shadow: 0 0 0 3px var(--sg-blue-soft); border-radius: 8px; overflow: hidden; background: var(--sg-paper); }
+.sl-search-box { display: grid; gap: 2px; padding: 8px 12px; font-size: 11.5px; font-weight: 700; }
+.sl-search-box input:focus-visible { outline: none; }
+.sl-search-box input { height: 32px; border: 0; outline: none; background: transparent; color: var(--sg-ink); font: 600 15px var(--sg-font); padding: 0; }
+.sl-group { display: block; padding: 6px 12px 2px; font-size: 11px; font-weight: 700; color: var(--sg-meta); border-top: 1px solid var(--sg-hair); }
+.sl-hit { display: grid; gap: 1px; width: 100%; min-height: 44px; padding: 8px 12px; border: 0; background: var(--sg-paper); text-align: left; font: inherit; color: var(--sg-ink); cursor: pointer; }
+.sl-hit:hover, .sl-hit:focus-visible { background: var(--sg-blue-soft); }
+.sl-hit b { font-size: 13.5px; }
+.sl-none { margin: 0; padding: 10px 12px; border-top: 1px solid var(--sg-hair); }
+.sl-add { display: grid; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--sg-hair); background: var(--sg-ground); font-size: 12.5px; color: var(--sg-ink-2); }
+.sl-add-form { display: grid; gap: 8px; }
+
+@media (prefers-reduced-motion: reduce) { .sl-live i, .sl-dot, .sl-marks { animation: none; } }
+@media (max-width: 599px) { .sl-bar .sl-push { display: none; } .sl-back { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 45vw; } }

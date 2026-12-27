@@ -3,7 +3,7 @@
 // avatar fallback, and the read-only preview's view of the ai-agent function.
 // Run: npx tsx tools/ai-agent.test.ts
 import assert from 'node:assert/strict';
-import { ACTION_TEXT, actionText, agoLabel, avatarFallback, isProtectedBuyer, whenLabel } from '../lib/ai-agent-client';
+import { ACTION_TEXT, actionText, agoLabel, isProtectedBuyer, whenLabel } from '../lib/ai-agent-client';
 import { isSupabaseWrite } from '../lib/read-only';
 import { AI_AGENTS_TAB, REPORT_TABS } from '../lib/reporting';
 import { normalizeSummary } from '../lib/voice-agent';
@@ -49,12 +49,6 @@ test('action wording, with failed and skipped said out loud', () => {
   assert.equal(actionText({ action: 'email_sent', status: 'skipped' }), 'Sent an email (skipped)');
   assert.equal(actionText({ action: 'brand_new_thing', status: 'done' }), 'brand new thing');
   for (const k of ['started', 'stopped', 'auto_stopped', 'sms_sent', 'email_sent', 'call_placed', 'handoff', 'relayed', 'took_over', 'marked_dnc', 'appointment_booked', 'qualification_saved']) assert.ok(ACTION_TEXT[k], k);
-});
-test('avatar fallback: initials and a stable gradient', () => {
-  const a = avatarFallback('Riley Stone');
-  assert.equal(a.initials, 'RS');
-  assert.deepEqual(avatarFallback('Riley Stone'), a);
-  assert.equal(avatarFallback('').initials, 'A');
 });
 
 // ---- the console reads the face and audience ----

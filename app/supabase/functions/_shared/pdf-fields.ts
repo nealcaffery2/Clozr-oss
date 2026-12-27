@@ -50,7 +50,15 @@ export type Validation = {
   pattern?: string | null; patternMessage?: string | null;
   /** Checkbox groups: how many must be ticked. */
   minChecked?: number | null; maxChecked?: number | null;
+  /** Checkboxes and radios: what a tick draws (a check by default). */
+  mark?: Mark | null;
+  /** Dates: how the day reads on the page (MM/DD/YYYY by default). */
+  dateFormat?: DateFormat | null;
 };
+export const MARKS = ['check', 'x', 'dot'] as const;
+export type Mark = (typeof MARKS)[number];
+export const DATE_FORMATS = ['MM/DD/YYYY', 'M/D/YYYY', 'DD/MM/YYYY', 'YYYY-MM-DD', 'MMM D, YYYY', 'MMMM D, YYYY'] as const;
+export type DateFormat = (typeof DATE_FORMATS)[number];
 
 /** One field as the editor and the tables hold it. */
 export const FONT_FAMILIES = ['auto', 'helvetica', 'times', 'courier'] as const;
@@ -157,6 +165,8 @@ export function normalizeField(raw: unknown, pages?: number | null): { ok: true;
   const validation: Validation = {
     min: num(v.min), max: num(v.max), maxLength: num(v.maxLength),
     pattern: str(v.pattern, 200), patternMessage: str(v.patternMessage, 200), minChecked: num(v.minChecked), maxChecked: num(v.maxChecked),
+    mark: MARKS.includes(v.mark as Mark) && v.mark !== 'check' ? v.mark as Mark : null,
+    dateFormat: DATE_FORMATS.includes(v.dateFormat as DateFormat) && v.dateFormat !== 'MM/DD/YYYY' ? v.dateFormat as DateFormat : null,
   };
   const cleanValidation = Object.values(validation).some((x) => x != null) ? validation : null;
   const def = f.default_value == null || f.default_value === '' ? null : String(f.default_value).slice(0, 1000);
@@ -259,7 +269,7 @@ export function validateValue(f: Pick<FieldDef, 'type' | 'options' | 'validation
 }
 
 /** Signers may fix CRM prefills on these types; amounts and formulas stay locked when bound. */
-export function effectiveReadOnly(f: Pick<ContractField, 'type' | 'read_only' | 'variable_key'>): boolean {
+export function effectiveReadOnly(f: Pick<ContractField, 'type' | 'variable_key'> & { read_only?: boolean | null }): boolean {
   if (f.type === 'date_signed' || f.type === 'formula') return true;
   if (!f.read_only) return false;
   if (f.variable_key && (f.type === 'text' || f.type === 'date' || f.type === 'email' || f.type === 'phone')) return false;
@@ -342,13 +352,44 @@ export const signingDay = (at: Date = new Date()) =>
 
 const usd = (x: number) => x.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: Number.isInteger(x) ? 0 : 2, maximumFractionDigits: 2 });
 
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** A YYYY-MM-DD day in one of DATE_FORMATS; anything else comes back as it is. */
+export function formatDay(iso: string, fmt: DateFormat | null | undefined): string {
+  const m = iso.match(ISO_DAY);
+  if (!m) return iso;
+  const [, y, mo, d] = m;
+  const mon = MONTH_NAMES[Number(mo) - 1] ?? mo;
+  switch (fmt) {
+    case 'M/D/YYYY': return `${Number(mo)}/${Number(d)}/${y}`;
+    case 'DD/MM/YYYY': return `${d}/${mo}/${y}`;
+    case 'YYYY-MM-DD': return iso;
+    case 'MMM D, YYYY': return `${mon.slice(0, 3)} ${Number(d)}, ${y}`;
+    case 'MMMM D, YYYY': return `${mon} ${Number(d)}, ${y}`;
+    default: return `${mo}/${d}/${y}`;
+  }
+}
+
+/** "all", "2-5, 8" → those page numbers within 1..n, in order; null when it does not read as pages. */
+export function pageRange(raw: string, n: number): number[] | null {
+  const s = raw.trim().toLowerCase().replace(/\s*-\s*/g, '-');
+  if (!s || s === 'all') return Array.from({ length: n }, (_, i) => i + 1);
+  const out = new Set<number>();
+  for (const part of s.split(/[,\s]+/).filter(Boolean)) {
+    const m = /^(\d+)(?:-(\d+))?$/.exec(part);
+    if (!m) return null;
+    const a = Number(m[1]), b = Number(m[2] ?? m[1]);
+    for (let p = Math.min(a, b); p <= Math.max(a, b); p++) if (p >= 1 && p <= n) out.add(p);
+  }
+  return out.size ? [...out].sort((x, y) => x - y) : null;
+}
+
 /** How a stored value reads on the page. */
-export function displayValue(f: Pick<FieldDef, 'type'>, value: string | null | undefined): string {
+export function displayValue(f: Pick<FieldDef, 'type'> & { validation?: Validation | null }, value: string | null | undefined): string {
   if (value == null || value === '') return '';
   switch (f.type) {
     case 'currency': { const n = Number(value); return Number.isFinite(n) ? usd(n) : value; }
     case 'number': { const n = Number(value); return Number.isFinite(n) ? n.toLocaleString('en-US') : value; }
-    case 'date': case 'date_signed': { const m = value.match(ISO_DAY); return m ? `${m[2]}/${m[3]}/${m[1]}` : value; }
+    case 'date': case 'date_signed': return formatDay(value, f.validation?.dateFormat);
     case 'checkbox': return value === 'true' ? 'X' : '';
     default: return value;
   }
@@ -446,7 +487,8 @@ export type PdfFont = 'helvetica' | 'times' | 'courier';
 export type DrawOp =
   | { op: 'text'; page: number; x: number; y: number; size: number; rotate: number; text: string; font: PdfFont }
   | { op: 'image'; page: number; x: number; y: number; width: number; height: number; rotate: number; png: string }
-  | { op: 'line'; page: number; start: { x: number; y: number }; end: { x: number; y: number }; thickness: number };
+  | { op: 'line'; page: number; start: { x: number; y: number }; end: { x: number; y: number }; thickness: number }
+  | { op: 'dot'; page: number; x: number; y: number; r: number };
 
 /**
  * What to draw for each filled field: text sized to fit its box, a check
@@ -455,7 +497,7 @@ export type DrawOp =
  * this stays pure. Pages are 1-based; fields on missing pages are skipped.
  */
 export function planFlatten(
-  fields: Array<Pick<ContractField, 'type' | 'page' | 'x' | 'y' | 'w' | 'h' | 'value'> & { imageSize?: { width: number; height: number } | null; font_size?: number | null; font_family?: string | null }>,
+  fields: Array<Pick<ContractField, 'type' | 'page' | 'x' | 'y' | 'w' | 'h' | 'value'> & { imageSize?: { width: number; height: number } | null; font_size?: number | null; font_family?: string | null; validation?: Validation | null }>,
   pages: PageBox[],
   measure: (text: string, size: number, font: PdfFont) => number,
   /** What "auto" draws in: the document's own font family (detectDocFont). */
@@ -485,6 +527,13 @@ export function planFlatten(
       if (value !== 'true') continue;
       const pt = (a: number, b: number) => toPdfPoint(p, f.x + a * f.w, f.y + b * f.h);
       const thickness = Math.max(0.8, Math.min(bw, bh) * 0.12);
+      const mark = f.validation?.mark;
+      if (mark === 'dot') { const c = pt(0.5, 0.5); ops.push({ op: 'dot', page: f.page, x: c.x, y: c.y, r: Math.min(bw, bh) * 0.28 }); continue; }
+      if (mark === 'x') {
+        ops.push({ op: 'line', page: f.page, start: pt(0.2, 0.2), end: pt(0.8, 0.8), thickness });
+        ops.push({ op: 'line', page: f.page, start: pt(0.2, 0.8), end: pt(0.8, 0.2), thickness });
+        continue;
+      }
       ops.push({ op: 'line', page: f.page, start: pt(0.18, 0.55), end: pt(0.42, 0.8), thickness });
       ops.push({ op: 'line', page: f.page, start: pt(0.42, 0.8), end: pt(0.84, 0.2), thickness });
       continue;

@@ -16,22 +16,29 @@ const base = {
 Deno.test('signing request carries the sender message and the button', () => {
   const m = signingEmail({ ...base, message: 'Price is $142k.\nCall me <now>' });
   assertEquals(m.subject, 'Signature requested: 486 Scott Rd PSA');
-  assertMatch(m.html, /Ronald, please review and sign/);
-  assertMatch(m.html, /Sam Carter at Acme Homes<\/strong> is requesting your signature/);
+  assertMatch(m.html, />486 Scott Rd PSA<\/h1>/);
+  assertMatch(m.html, /Ronald, <strong[^>]*>Sam Carter at Acme Homes<\/strong> sent you this document to sign/);
   assertMatch(m.html, /Message from Sam Carter/);
   assertMatch(m.html, /Price is \$142k\.<br>Call me &lt;now&gt;/);
-  assertMatch(m.html, /href="https:\/\/clozr\.app\/sign\/\?t=abc"[^>]*>Review &amp; sign/);
+  assertMatch(m.html, /href="https:\/\/clozr\.app\/sign\/\?t=abc"[^>]*>Review and sign/);
   assertMatch(m.text, /Message from Sam Carter:\nPrice is \$142k\.\nCall me <now>/);
 });
 
 Deno.test('no message, no sender: no empty message box, company asks', () => {
   const m = signingEmail({ ...base, message: '  ', senderName: null });
   assertNotMatch(m.html, /Message from/);
-  assertMatch(m.html, /<strong[^>]*>Acme Homes<\/strong> is requesting your signature/);
+  assertMatch(m.html, /<strong[^>]*>Acme Homes<\/strong> sent you this document to sign/);
 });
 
 Deno.test('reminder reads as a reminder', () => {
   const r = signingEmail({ ...base, reminder: true });
   assertEquals(r.subject, 'Reminder: please sign 486 Scott Rd PSA');
   assertMatch(r.html, />Sign now/);
+});
+
+Deno.test('signing your own document does not say you sent it to yourself; the others show who has signed', () => {
+  const m = signingEmail({ ...base, signerName: 'Sam Carter', others: [{ name: 'Ronald Moore', label: 'Seller', status: 'signed' }] });
+  assertMatch(m.html, /Sam, your signature is needed on this document/);
+  assertNotMatch(m.html, /sent you this document/);
+  assertMatch(m.html, />Signed<\/td>[\s\S]*Ronald Moore/);
 });

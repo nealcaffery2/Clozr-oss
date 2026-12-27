@@ -15,7 +15,7 @@ import { useSession } from '@/lib/session';
 import { talkr, type MeDto } from '@/lib/talkr';
 import type { SendContext } from '@/lib/sms';
 import { type AiText, type BuyerRow, buyerRow } from '@/lib/dispo-plan';
-import { type CampaignBuyer, type CampaignData, launchCampaign, forgetCampaignData, loadCampaignBuyersByIds, loadCampaignData, rotationLines, writeWithAi } from '@/lib/dispo-campaign';
+import { type CampaignBuyer, type CampaignData, launchCampaign, CAMPAIGN_RECIPIENT_LIMIT, loadCampaignBuyersByIds, loadCampaignData, refreshCampaignMatches, rotationLines, writeWithAi } from '@/lib/dispo-campaign';
 import { type Channel, type Preset, type QuickCopy, BUILTIN_PRESETS, CHANNELS, CHANNEL_LABEL, buildQuickPlan, defaultCopy, loadPresets, recipeWords } from '@/lib/quick-campaign';
 import { METHOD_LABEL, METHOD_TAG, type Method } from '@/supabase/functions/_shared/entity-records';
 import { mintBuyerLinks } from '@/lib/dispo';
@@ -32,7 +32,7 @@ type Props = {
   dealFields: Record<string, string>; textCtx: { repName: string; company: string };
   /** Where a blank {{beds}} is fixed: the deal's property facts, or a save on its house. */
   factFix?: FactFix;
-  /** Buyers handed over from Genius, the Buyers list or the Matches tab: they start ticked. */
+  /** Buyers handed over from the Buyers list or the Matches tab: they start ticked. */
   prefill: number[];
   onToast: (m: string) => void; onLaunched: () => void; onAdvanced: () => void; onClose: (() => void) | null;
 };
@@ -79,14 +79,7 @@ export function QuickCampaign({ workspaceId, dealId, canWrite, isMobile, dealFie
     void loadCampaignData(workspaceId, dealId).then(async (r) => {
       if (!live) return;
       if (!r.ok) { setErr(r.message); return; }
-      let d = r.data;
-      const mine = d.matches.filter((m) => m.deal_id === dealId);
-      const newest = mine.reduce((a, m) => Math.max(a, Date.parse(m.updated_at)), 0);
-      if (canWrite && (!mine.length || newest < Date.parse(d.deal.updatedAt) || newest < Date.now() - 86_400_000)) {
-        const { matchDeal } = await import('@/lib/crm-write');
-        const m = await matchDeal(dealId);
-        if (m.ok) { forgetCampaignData(dealId); const again = await loadCampaignData(workspaceId, dealId); if (again.ok) d = again.data; }
-      }
+      let d = canWrite ? await refreshCampaignMatches(workspaceId, r.data) : r.data;
       const pooled = new Set(d.buyers.map((b) => b.id));
       const missing = prefill.filter((id) => !pooled.has(id));
       if (missing.length) { const extra = await loadCampaignBuyersByIds(workspaceId, missing); if (extra.length) d = { ...d, buyers: [...d.buyers, ...extra] }; }
@@ -162,8 +155,11 @@ export function QuickCampaign({ workspaceId, dealId, canWrite, isMobile, dealFie
     if (channels.email && perChannel('email') && !emailReady) return onToast('Email needs Resend configured or your Gmail connected (Settings → Google). Switch Email off to send without it.');
     const leaveOut = prior.resend ? new Set<number>() : dupes.ids;
     if (plan.recipients.every((r) => leaveOut.has(r.buyer_id))) return onToast('Every buyer here already got a blast for this property. Switch on "Send again" to send anyway.');
+    const ids = plan.recipients.filter((r) => !leaveOut.has(r.buyer_id)).map((r) => r.buyer_id);
+    if (ids.length > CAMPAIGN_RECIPIENT_LIMIT) {
+      return onToast('A blast can reach up to 2,000 buyers. Narrow the audience and review again.');
+    }
     setLaunching('Building the buyer links…');
-    const ids = plan.recipients.map((r) => r.buyer_id);
     const linksRes = await mintBuyerLinks(dealId, ids);
     if (!linksRes.ok) { setLaunching(null); return onToast(`Could not build the tracked buyer links: ${linksRes.message}`); }
     let ai: Record<number, AiText> = {};

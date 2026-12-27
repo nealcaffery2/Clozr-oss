@@ -5,7 +5,7 @@
 'use client';
 
 import React, { useCallback, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, Plus } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Plus } from '@/lib/icons';
 import { LIMITS, type ScriptSection } from '@/lib/voice-agent';
 import {
   PROMPT_VARIABLES, SCRIPT_SOURCE_TEXT, fieldId, insertAtCursor, moveItem, removeAt, scriptSource, uniqueId, unknownVariables,
@@ -68,7 +68,7 @@ export function ScriptTab({ form, canEdit }: TabCtx) {
           <div style={{ display: 'grid', gap: 10 }}>
             {sc.sections.map((x, i) => {
               const base = `script.sections[${x.id}]`;
-              const unknown = unknownVariables(`${x.title}\n${x.body}`);
+              const unknown = unknownVariables(`${x.title}\n${x.body}`, draft.variables.map((v) => v.name));
               const err = errors[base] ?? errors[`${base}.title`];
               return (
                 <div key={x.id} id={fieldId(base)} style={{ border: `1px solid ${err ? '#f87171' : LINE}`, borderRadius: 10, padding: '10px 12px', background: x.enabled ? 'var(--surface, #fff)' : 'var(--canvas, #fafafa)' }}>

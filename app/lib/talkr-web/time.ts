@@ -8,13 +8,13 @@
  */
 
 /** "9:41 AM" in the given zone. */
+const TZ_TIME = new Map<string, Intl.DateTimeFormat>();
 export function tzTime(tz: string, now: number = Date.now()): string {
   try {
-    return new Intl.DateTimeFormat('en-US', {
-      hour: 'numeric',
-      minute: '2-digit',
-      timeZone: tz,
-    }).format(new Date(now));
+    // One formatter per zone: a thread list asks for this once a row.
+    let f = TZ_TIME.get(tz);
+    if (!f) TZ_TIME.set(tz, f = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: tz }));
+    return f.format(new Date(now));
   } catch {
     return '—';
   }

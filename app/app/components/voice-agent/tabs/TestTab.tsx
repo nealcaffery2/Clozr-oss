@@ -7,12 +7,13 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
-import { AudioLines } from 'lucide-react';
+import { AudioLines } from '@/lib/icons';
 import type { TestVersion } from '@/lib/voice-agent-client';
 import { isComprRole, scenarioFits, type Scenario } from '@/lib/voice-agent';
 import { Badge, Banner, Section, Segmented, linkBtn, ghost, MUTED, INK } from '../kit';
 import { ScenarioCard, ScenarioList, ScenarioLoading, ScoreRunner, useScenarios } from '../ScenarioParts';
 import { TestCall, type CallEnd } from '../TestCall';
+import { TestChat } from '../TestChat';
 import type { TabCtx } from '../types';
 
 type Mode = 'free' | 'scenario';
@@ -94,6 +95,8 @@ export function TestTab(ctx: TabCtx) {
         version={which === 'draft' ? draftVersion : undefined} compr={compr}
         onStarted={() => setEnded(null)} onEnded={(e) => setEnded(e)}
         callerAs={callerAs} onCallerAs={(k) => { setCallerAs(k); if (scenario && !scenarioFits(scenario, k)) { setScenarioId(null); setEnded(null); } }} />
+
+      <TestChat api={api} agentKey={agentKey} ready={published} callerAs={callerAs} version={which === 'draft' ? draftVersion : undefined} />
 
       {mode === 'scenario' && ended ? (
         <Section id="va-score" title="Score this call" description={scenario ? `Grade the call you just made against the ${scenario.title} checklist.` : 'Pick a scenario above to grade the call.'}

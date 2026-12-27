@@ -5,7 +5,7 @@ import './globals.css';
 // /_next/static/chunks/tokens-*.js and logged a 404 on each load.
 import './clozr/tokens.css';
 import '@/components/ds/ds.css';
-import { Inter } from 'next/font/google';
+import { Archivo, Inter } from 'next/font/google';
 import { SessionProvider } from '@/lib/session';
 import { ConfirmProvider } from '@/components/ds/Confirm';
 import { CHUNK_RELOAD_SCRIPT } from '@/lib/chunk-reload';
@@ -16,6 +16,8 @@ import { THEME_BOOT } from '@/lib/theme';
 // globals.css): one look on Mac, Windows and phones, the reference design's.
 // SF Pro and the system sans are only fallbacks while it loads.
 const inter = Inter({ subsets: ['latin'], variable: '--font-inter' });
+// Archivo is Signr's face (components/signr/signr.css), scoped to .sg.
+const archivo = Archivo({ subsets: ['latin'], variable: '--font-archivo' });
 
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'http://localhost:3000';
 
@@ -68,7 +70,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
   // suppressHydrationWarning: the theme script below sets data-theme on <html>
   // before React hydrates.
   return (
-    <html lang="en" className={inter.variable} suppressHydrationWarning>
+    <html lang="en" className={`${inter.variable} ${archivo.variable}`} suppressHydrationWarning>
       <head>
         {/* Inline and first, so a tab older than the live deploy reloads onto
             the new chunks instead of failing its first lazy import. */}

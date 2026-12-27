@@ -9,7 +9,7 @@
 // variable-bound ones from the record.
 
 import type { FieldDef } from '../supabase/functions/_shared/pdf-fields';
-import type { ContractRow, DocTemplate, SignerInput, SignerLink } from './contracts';
+import { type ContractRow, type DocTemplate, type SignerInput, type SignerLink, announceSent } from './contracts';
 import { supabase } from './supabase';
 
 type Res<T> = { ok: true; data: T } | { ok: false; message: string };
@@ -39,7 +39,7 @@ export async function uploadDocSource(workspaceId: number, file: File, folder: '
 /** A 10-minute link to a file in doc-sources, for rendering. */
 export async function docSourceUrl(path: string): Promise<Res<string>> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const { data, error } = await supabase.storage.from('doc-sources').createSignedUrl(path, 600);
+  const { data, error } = await supabase.storage.from('doc-sources').createSignedUrl(path, 43_200); // a form can sit open for hours; Download and Save as template read this link again
   return error || !data ? { ok: false, message: error?.message ?? 'Could not open the PDF.' } : { ok: true, data: data.signedUrl };
 }
 
@@ -77,6 +77,7 @@ export async function saveTemplateFields(workspaceId: number, templateId: number
     required: !!f.required, read_only: !!f.read_only, label: f.label ?? null, default_value: f.default_value ?? null,
     variable_key: f.variable_key ?? null, options: f.options ?? null, validation: f.validation ?? null, sort: i,
     field_key: f.field_key ?? null, group_key: f.group_key ?? null, conditions: f.conditions ?? null, formula: f.formula ?? null, placeholder: f.placeholder ?? null,
+    font_size: f.font_size ?? null, font_family: f.font_family ?? null,
   }));
   const { error } = await supabase.from('doc_template_fields' as never).insert(rows as never);
   return error ? { ok: false, message: error.message } : { ok: true, data: rows.length };
@@ -103,6 +104,7 @@ export type PdfCreateResult = { contract: ContractRow; signers: SignerLink[]; em
 /** A contract from a PDF template, or from a one-off upload (sourcePath). */
 export const createPdfClozr = (workspaceId: number, i: {
   templateId?: number | null; sourcePath?: string | null; kind?: string; name?: string | null;
+  hasOfflineSigners?: boolean;
   sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null;
   signers: (Omit<SignerInput, 'recipient_type'> & { recipient_type?: 'signer' | 'cc' | 'viewer' | 'filler' | 'approver' })[]; message?: string | null; expiresDays?: number; send: boolean;
   orderMode?: 'parallel' | 'sequential'; reminders?: { first_after_days: number; repeat_every_days: number } | null;
@@ -110,15 +112,19 @@ export const createPdfClozr = (workspaceId: number, i: {
   /** Values typed on the form ([Group.Name] or {{var}} names); they win over the record's. */
   tokens?: { name: string; value: string }[];
 }) => engine<PdfCreateResult>({
-  workspace_id: workspaceId, action: 'create_pdf', template_id: i.templateId ?? null, source_path: i.sourcePath ?? null, kind: i.kind ?? 'other', name: i.name ?? null,
+  workspace_id: workspaceId, action: i.hasOfflineSigners || i.signers.some((s) => s.signs_offline) ? 'create_pdf_with_offline_signers' : 'create_pdf', template_id: i.templateId ?? null, source_path: i.sourcePath ?? null, kind: i.kind ?? 'other', name: i.name ?? null,
+  has_offline_signers: !!i.hasOfflineSigners,
   seller_id: i.sellerId ?? null, deal_id: i.dealId ?? null, buyer_id: i.buyerId ?? null, offer_id: i.offerId ?? null,
   signers: i.signers, message: i.message ?? null, expires_days: i.expiresDays ?? 14, send: i.send,
   order_mode: i.orderMode ?? 'parallel', reminders: i.reminders ?? null, notary: i.notary ?? null, tokens: i.tokens ?? [],
-});
+}).then((r) => { if (r.ok && i.send) announceSent(r.data.contract.id); return r; });
 
-export type DraftFields = { fields: (FieldDef & { id: number; signer_id: number })[]; signers: { id: number; role: string; label: string | null; name: string | null; email: string | null; recipient_type: string | null; sort: number }[]; source_url: string | null };
+export type DraftFields = { fields: (FieldDef & { id: number; signer_id: number })[]; signers: { id: number; role: string; label: string | null; name: string | null; email: string | null; company?: string | null; recipient_type: string | null; sort: number }[]; source_url: string | null };
 
 export const contractPdfFields = (workspaceId: number, contractId: number) =>
   engine<DraftFields>({ workspace_id: workspaceId, action: 'pdf_fields', contract_id: contractId });
+/** A draft's PDF after documents were added or pages moved in the editor; its fields are saved right after. */
+export const replaceContractSource = (workspaceId: number, contractId: number, sourcePath: string) =>
+  engine<{ pages: number }>({ workspace_id: workspaceId, action: 'pdf_source_replace', contract_id: contractId, source_path: sourcePath });
 export const saveContractPdfFields = (workspaceId: number, contractId: number, fields: FieldDef[]) =>
   engine<{ fields: number; missing: string[] }>({ workspace_id: workspaceId, action: 'pdf_fields_save', contract_id: contractId, fields });

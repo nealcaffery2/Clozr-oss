@@ -8,6 +8,7 @@ import { type DocTemplate, listDocTemplates } from '@/lib/contracts';
 import { type WorkspaceSettings, loadSettings, saveSettings } from '@/lib/integrations';
 import { isPdfTemplate } from '@/lib/pdf-docs';
 import { CenteredDialog } from '@/components/ContractsHub';
+import { SigningBrand } from '@/components/SigningBrand';
 import { TemplateLibrary } from '@/components/TemplateLibrary';
 import { parseDollars } from '@/lib/money';
 
@@ -39,7 +40,6 @@ export function ContractSettings({ workspaceId, admin, demo, isMobile }: { works
   const v: WorkspaceSettings = draft ?? base;
   const c: Company = v.company ?? {};
   const o: Offers = v.offers ?? {};
-  const wantPd = o.engine === 'pandadoc';
   const ro = !admin || demo;
   const field: React.CSSProperties = { ...fieldBase, background: ro ? 'var(--surface-2, #f4f4f5)' : 'var(--canvas, #fafafa)' };
   const setC = (k: keyof Company) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft({ ...v, company: { ...c, [k]: e.target.value } });
@@ -123,42 +123,29 @@ export function ContractSettings({ workspaceId, admin, demo, isMobile }: { works
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', gridColumn: '1 / -1' }}>
             <input type="checkbox" checked={!!o.send} disabled={ro} onChange={(e) => setO('send', e.target.checked)} /> Send the offer letter to the seller right away (otherwise it waits as a draft with its link ready)
           </label>
-          <div>
-            <label style={label}>Offer document</label>
-            <select value={o.engine ?? 'clozr'} disabled={ro} onChange={(e) => setO('engine', e.target.value as Offers['engine'])} style={field}>
-              <option value="clozr">Acme Homes template, signed in CLOZR</option>
-              <option value="pandadoc">PandaDoc (needs an API key)</option>
-            </select>
-          </div>
-          {wantPd ? (
-            <div>
-              <label style={label}>PandaDoc template to fill</label>
-              <input
-                value={o.pandadoc_template_name ?? ''} disabled={ro}
-                onChange={(e) => setO('pandadoc_template_name', e.target.value || undefined)}
-                placeholder="Cash Offer Letter"
-                style={field}
-              />
-            </div>
-          ) : (
             <div>
               <label style={label}>Template Generate offer fills</label>
               <select value={o.template_key ?? 'offer_letter'} disabled={ro} onChange={(e) => setO('template_key', e.target.value)} style={field}>
                 {templates.length ? templates.filter((t) => !isPdfTemplate(t)).map((t) => <option key={t.key} value={t.key}>{t.name}</option>) : <option value="offer_letter">Cash Offer Letter</option>}
               </select>
             </div>
-          )}
           <div style={{ gridColumn: '1 / -1', fontSize: '12px', color: 'var(--meta, #71717a)', lineHeight: 1.5 }}>
-            {wantPd
-              ? 'PandaDoc needs a PANDADOC_API_KEY on the project to fill and send a template. Without one there is nothing to send, so an offer generated here falls back to the CLOZR letter and says so on the record. On the PandaDoc webhook subscription, tick Tokens and Fields so we store what was filled, plus each recipient’s signing link.'
-              : 'The template above is filled from the record — seller, property, price, earnest money, close date — and rendered to a PDF. The seller signs on their own link with no account, and the signed PDF and its certificate land back on the record.'}
+            {'The template above is filled from the record — seller, property, price, earnest money, close date — and rendered to a PDF. The seller signs on their own link with no account, and the signed PDF and its certificate land back on the record.'}
           </div>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-            <input type="checkbox" checked={o.email !== false} disabled={ro} onChange={(e) => setO('email', e.target.checked)} /> {wantPd ? 'PandaDoc emails the document (Clozr records it from the webhook)' : 'Email the signing link from CLOZR / Gmail'}
+            <input type="checkbox" checked={o.email !== false} disabled={ro} onChange={(e) => setO('email', e.target.checked)} /> Email the signing link from CLOZR / Gmail
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px' }}>
-            <input type="checkbox" checked={!!o.sms} disabled={ro} onChange={(e) => setO('sms', e.target.checked)} /> {wantPd ? 'After send, copy the webhook signing link to text the seller' : 'Text the signing link to the seller'}
+            <input type="checkbox" checked={!!o.sms} disabled={ro} onChange={(e) => setO('sms', e.target.checked)} /> Text the signing link to the seller
           </label>
+          <div style={{ gridColumn: '1 / -1' }}>
+            <label style={label}>COMPR prices reports at</label>
+            <select data-testid="compr-pct-source" value={o.compr_pct_source ?? 'org'} disabled={ro} onChange={(e) => setO('compr_pct_source', e.target.value as Offers['compr_pct_source'])} style={field}>
+              <option value="org">Our % of ARV by market (COMPR buy box)</option>
+              <option value="compr">COMPR market % (from live market data)</option>
+            </select>
+            <div style={{ fontSize: '12px', color: 'var(--meta, #71717a)', marginTop: '4px', lineHeight: 1.5 }}>Applies to the next COMPR run on a record. A report already run keeps the % it was priced at until it is run again.</div>
+          </div>
           <div>
             <label style={label}>Price the offer from</label>
             <select value={o.basis ?? 'mao'} disabled={ro} onChange={(e) => setO('basis', e.target.value as Offers['basis'])} style={field}>
@@ -176,6 +163,16 @@ export function ContractSettings({ workspaceId, admin, demo, isMobile }: { works
         {note ? <div role="status" style={{ marginTop: '10px', padding: '9px 11px', borderRadius: '9px', fontSize: '12.5px', background: note.ok ? 'var(--positive-soft, #dcfce7)' : 'var(--negative-soft, #fee2e2)', border: `1px solid ${note.ok ? 'var(--tint-green-3, #bbf7d0)' : 'var(--tint-red-2, #fecaca)'}`, color: note.ok ? 'var(--tx-green, #15803d)' : '#b91c1c' }}>{note.text}</div> : null}
         {!ro ? <button type="submit" disabled={busy || !draft} style={{ ...primary(busy || !draft), marginTop: '12px' }}>{busy ? 'Saving…' : 'Save contracts and offers'}</button> : null}
       </form>
+      <SigningBrand company={base.company ?? {}} readOnly={ro} onSave={async (brand) => {
+        if (!workspaceId) return { ok: false, message: 'Pick a workspace first.' };
+        const r = await saveSettings(workspaceId, { company: { ...base.company, brand } });
+        // Unsaved company edits above stay, and carry the new brand when they are saved.
+        if (r.ok) {
+          setLoaded({ key: workspaceId, v: { ...base, company: { ...base.company, brand } } });
+          setDraft((d) => (d ? { ...d, company: { ...d.company, brand } } : d));
+        }
+        return r;
+      }} />
       <TemplatesCard workspaceId={workspaceId} />
     </>
   );
@@ -189,7 +186,7 @@ function TemplatesCard({ workspaceId }: { workspaceId: number | null }) {
     <div style={card}>
       <h2 style={{ margin: '0 0 4px', fontSize: '14px', fontWeight: 600 }}>Templates</h2>
       <p style={{ margin: '0 0 10px', fontSize: '12.5px', color: 'var(--meta, #71717a)', lineHeight: 1.5 }}>
-        Your own documents (PDFs from PandaDoc or anywhere) are sent exactly as they look, with their logo and design; drop a whole stack in at once and each gets its fields placed and is filed by type. CLOZR’s built-in text templates stay as fallbacks, laid out under the letterhead above.
+        Your own documents (any PDF or Word file) are sent exactly as they look, with their logo and design; drop a whole stack in at once and each gets its fields placed and is filed by type. CLOZR’s built-in text templates stay as fallbacks, laid out under the letterhead above.
       </p>
       <button type="button" disabled={!workspaceId} onClick={() => setOpen(true)} style={primary(!workspaceId)}>Open templates</button>
       {note ? <div role="status" style={{ marginTop: '10px', fontSize: '12.5px', color: 'var(--tx-green, #15803d)' }}>{note}</div> : null}

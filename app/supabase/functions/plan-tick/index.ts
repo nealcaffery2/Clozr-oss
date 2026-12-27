@@ -19,11 +19,11 @@ import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { everyRow } from '../_shared/every-row.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { isServiceCaller, jsonWith } from '../_shared/security.ts';
-import { lifecycleFields, pickRep, type RosterRow } from '../_shared/compr-lifecycle.ts';
-import type { ComprSignup } from '../_shared/compr-trial-sync.ts';
+import { pickRep, type RosterRow } from '../_shared/plan-rep.ts';
 import { COMPR_FOOTER } from '../../../lib/compr-playbook.ts';
 import { comprTextEmail, ctaPlain } from '../../../lib/compr-email.ts';
 import { cleanMechanicalSlop } from '../_shared/no-ai-slop.ts';
+import { dispoSendBlock } from '../_shared/dispo-price.ts';
 import { blastFrom, sendResend } from '../_shared/resend.ts';
 import { dropTracking, linkTracking, startTracking } from '../_shared/email-track-store.ts';
 import { resendEnvFor } from '../_shared/workspace-email.ts';
@@ -31,7 +31,7 @@ import { textRecipient } from '../_shared/docs-flow.ts';
 import { withOptOut } from '../_shared/sms-compliance.ts';
 import { needsOptOutLine, optOutFacts } from '../_shared/opt-out-first-touch.ts';
 import { unsubscribeToken, unsubscribeUrl, verificationBlock } from '../_shared/mailguard.ts';
-import { localParts, pickReplyTo, readReplyBoxes } from '../_shared/deliverability-rules.ts';
+import { dayStartUtc, localParts, pickReplyTo, readReplyBoxes } from '../_shared/deliverability-rules.ts';
 import { sendPool } from '../_shared/cold-transport.ts';
 import {
   blockedSendingDomains, coldDailyAllowance, coldDeliverability, coldMessageId, coldSendRoom, composeColdText, lintColdCopy,
@@ -39,14 +39,17 @@ import {
   type ColdDeliverability,
 } from '../_shared/cold-campaign.ts';
 import {
-  autoSendOn, coldHold, emailLane, enrollmentOpen, fillMerge, isCustomer, planBlock, planSender, skipTitle, subjectOf, tagToAdd, windowState,
-  type Hours, type PlanPerson,
+  autoSendOn, coldHold, dialerCaps, emailLane, enrollmentOpen, fillMerge, hasUnfilledMerge, isCustomer, planBlock, planSender, sellerSendSlot, skipTitle, subjectOf, tagToAdd, textableMobile, windowState,
+  type Hours, type MobileRow, type PlanPerson,
 } from '../_shared/plan-send.ts';
 import {
   afterThrow, asSettings, buildPool, closeSent, dropPool, eachClaimed, holdUnhealthy, noteSend, readHealth, sendsSince, sentSteps, serial, withPool,
   type Pool, type Serial,
 } from './pool.ts';
 import { LINE_DAILY_CAP, lastLineTo, loadLines, pickLine, pickVersion, rotationOn, type Line } from './lines.ts';
+import { syncOptOutsToTalkr } from './talkr-dnc.ts';
+import { resolveAudience, type Audience } from '../_shared/audience-resolve.ts';
+import { isLegacyDeliveryPlan } from '../_shared/legacy-sms.ts';
 
 type Any = any;
 const json = jsonWith({});
@@ -86,8 +89,54 @@ Deno.serve(async (req) => {
         () => closeSent(admin, row.task_id, finishPatch(row, null)));
     }
   });
-  return json({ ok: true, ...tally, claimed: rows.length });
+  // Audience-triggered plans (migration 577): enrol the records their list
+  // resolves to now. Enrolment only queues steps; the sends above stay gated by
+  // the window, caps and suppression, so a blast built as a sequence sends no
+  // faster than one built any other way.
+  const audience = await enrollAudiences(admin, new Date()).catch((err) => {
+    console.error('plan-tick audience', err instanceof Error ? err.message : err);
+    return { plans: 0, enrolled: 0 };
+  });
+  // Someone who asked to stop in words (contact_opt_outs) leaves the Talkr inbox too.
+  const talkrDnc = await syncOptOutsToTalkr(admin).catch(() => 0);
+  return json({ ok: true, ...tally, claimed: rows.length, audience, talkr_dnc: talkrDnc });
 });
+
+/**
+ * One pass over audience-triggered plans that are due: resolve each plan's
+ * list to seller ids and enrol the ones not already on it (plan_enroll_audience,
+ * migration 577), up to the daily start cap. A plan with no cap re-resolves
+ * every tick, so a record that newly matches the list is enrolled on a later
+ * tick; turn the plan off to stop it.
+ */
+async function enrollAudiences(admin: SupabaseClient, now: Date): Promise<{ plans: number; enrolled: number }> {
+  const out = { plans: 0, enrolled: 0 };
+  const { data, error } = await admin.from('action_plans')
+    .select('id, workspace_id, audience, settings')
+    .eq('trigger_type', 'audience').eq('active', true).not('audience', 'is', null)
+    .or(`audience_scheduled_at.is.null,audience_scheduled_at.lte.${now.toISOString()}`)
+    .limit(20);
+  if (error) { console.error('plan-tick audience', error.message); return out; }
+  for (const p of (data ?? []) as { id: number; workspace_id: number; audience: Any; settings: Any }[]) {
+    try {
+      // A bulk-SMS campaign's (PR B) or dispo blast's (PR C) mirror plan still
+      // sends through its own runner (scheduled-send / dispo-campaign-tick);
+      // enrolling it here would text everyone twice.
+      if (isLegacyDeliveryPlan(p.settings)) continue;
+      const a = p.audience as Audience | null;
+      if (!a || typeof a !== 'object' || !('kind' in a)) continue;
+      out.plans++;
+      const ids = await resolveAudience(admin, Number(p.workspace_id), a);
+      if (!ids.length) continue;
+      const { data: made, error: enrErr } = await admin.rpc('plan_enroll_audience', { p_plan: p.id, p_seller_ids: ids });
+      if (enrErr) { console.error('plan-tick audience enroll', p.id, enrErr.message); continue; }
+      out.enrolled += Number(made ?? 0);
+    } catch (err) {
+      console.error('plan-tick audience', p.id, err instanceof Error ? err.message : err);
+    }
+  }
+  return out;
+}
 
 /** Rows on one record run in claim order, one at a time (tags are read, then written). */
 const recordKey = (row: Claim) => row.buyer_id ? `b${row.buyer_id}` : row.seller_id ? `s${row.seller_id}` : `t${row.task_id}`;
@@ -98,6 +147,7 @@ const recordKey = (row: Claim) => row.buyer_id ? `b${row.buyer_id}` : row.seller
  * `busy` holds the inboxes with a send in flight, so one inbox never has two.
  */
 type Ws = {
+  name: string;
   compr: boolean; tz: string; requireVerified: boolean; repSetting: string | null;
   roster: RosterRow[]; ownerId: string | null;
   /** Gmail inboxes CLOZR files mail from in this workspace: a plan email's Reply-To goes to the rep's one. */
@@ -107,6 +157,8 @@ type Ws = {
   settings: Any;
   /** Text lines by sender (null when Talkr could not be read this tick), and active people by plan, read once per tick (lines.ts). */
   lines: Map<string, Promise<Line[] | null>>; planActive: Map<number, Promise<number>>;
+  /** Seller plan sends since local midnight, once per tick. */
+  sellerSent: Promise<{ sms: number; email: number }> | null;
 };
 
 /** Read once per tick and shared by the rows in flight. A failed read is not kept, so the next row reads again. */
@@ -122,7 +174,7 @@ function workspace(admin: SupabaseClient, cache: Map<number, Promise<Ws>>, id: n
 /** Throws on a failed read: a step must not send on default caps or without require_verified_email. */
 async function readWorkspace(admin: SupabaseClient, id: number): Promise<Ws> {
   const [{ data: ws, error: wsError }, { data: roster, error: rosterError }, { data: cold, error: coldError }, { data: synced }] = await Promise.all([
-    admin.from('workspaces').select('owner_id, settings').eq('id', id).maybeSingle(),
+    admin.from('workspaces').select('name, owner_id, settings').eq('id', id).maybeSingle(),
     admin.from('workspace_roster').select('user_id, role, email, full_name').eq('workspace_id', id),
     admin.from('cold_workspace_settings').select('deliverability, physical_address, fallback_timezone, rotation_cursor, warmup_provider, blocked_extra, allow_company_domains').eq('workspace_id', id).maybeSingle(),
     readReplyBoxes(admin, id),
@@ -132,6 +184,7 @@ async function readWorkspace(admin: SupabaseClient, id: number): Promise<Ws> {
   const settings = ((ws as Any)?.settings ?? {}) as Any;
   const row = cold as Any;
   const built: Ws = {
+    name: String((ws as Any)?.name ?? ''),
     compr: settings.buyer_profile === 'compr',
     tz: settings.timezone || row?.fallback_timezone || 'America/Chicago',
     requireVerified: settings.require_verified_email === true,
@@ -147,7 +200,7 @@ async function readWorkspace(admin: SupabaseClient, id: number): Promise<Ws> {
       blocked: blockedSendingDomains(row?.blocked_extra ?? [], { allowCompanyDomains: row?.allow_company_domains === true }),
     },
     pool: null, lock: serial(), busy: new Set(),
-    settings, lines: new Map(), planActive: new Map(),
+    settings, lines: new Map(), planActive: new Map(), sellerSent: null,
   };
   if (built.compr) {
     const { data: camp, error: campError } = await admin.from('cold_campaigns').select('id, status').eq('workspace_id', id).eq('audience_tag', 'compr-cold').order('id').limit(5);
@@ -175,8 +228,26 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
     tally.skipped++;
     return;
   }
+  // Seller texts pick a mobile and ignore an imported do-not-call flag.
+  // A Compr plan keeps the old number and the old tag block.
+  if (row.seller_id && !ws.compr && (row.channel === 'sms' || row.channel === 'rvm')) {
+    person.who.phone = textableMobile(person.who.phone, person.phones ?? []);
+  }
+  // A buyer step about a deal carries the blast price in its notes. The same
+  // floor as a dispo blast: missing contract, a price under the floor, or a
+  // dollar figure at or below the contract. The step is closed, not sent.
+  if (row.buyer_id && row.deal_id && (row.channel === 'sms' || row.channel === 'email' || row.channel === 'rvm')) {
+    const why = await buyerBlastBlock(admin, Number(row.deal_id), row.subject, row.notes);
+    if (why) {
+      await finish(admin, row, why);
+      await log(admin, row, 'Step skipped', why);
+      tally.skipped++;
+      return;
+    }
+  }
   const hours = windowState(new Date(), settings.business_hours, ws.tz);
-  if ((row.channel === 'email' || row.channel === 'sms') && !hours.open) {
+  // Someone who just answered the name check is on their phone now: the texts that answer them go at any hour.
+  if ((row.channel === 'email' || row.channel === 'sms') && !hours.open && !(row.channel === 'sms' && await justConfirmed(admin, row.enrollment_id))) {
     await release(admin, row, hours.nextAt, "outside the plan's sending hours");
     tally.waited++;
     return;
@@ -188,12 +259,21 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
   const lane = row.channel === 'email' ? emailLane(person.who, ws.compr) : 'relationship';
   const email = (person.who.email ?? '').trim().toLowerCase();
   const suppressed = row.channel === 'email' ? await isSuppressed(admin, row.workspace_id, email) : false;
-  const block = planBlock(person.who, row.channel === 'sms' ? 'sms' : 'email', lane, { suppressed, requireVerified: ws.requireVerified, textWithoutConsent: settings.text_without_consent === true });
+  let block = planBlock(person.who, row.channel === 'sms' ? 'sms' : 'email', lane, { suppressed, requireVerified: ws.requireVerified, textWithoutConsent: settings.text_without_consent === true }, { honorDncTag: !row.seller_id || ws.compr });
+  if (block === 'no mobile number' && row.seller_id) block = 'no textable mobile';
   if (block) {
     await finish(admin, row, block);
     await log(admin, row, skipTitle(row.channel), block);
     tally.skipped++;
     return;
+  }
+  if (sellerPaceOn(row) && (row.channel === 'sms' || row.channel === 'email')) {
+    const held = await sellerPace(admin, row, ws);
+    if (held) {
+      await release(admin, row, held.until, held.reason);
+      tally.waited++;
+      return;
+    }
   }
   const rep = pickRep({ assignedTo: person.assignedTo, settingRep: ws.repSetting, roster: ws.roster, ownerId: ws.ownerId });
   const senderId = planSender({
@@ -201,7 +281,7 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
     repId: rep?.user_id ?? null, taskAssignee: row.assigned_to, createdBy: row.created_by, compr: ws.compr,
   });
   const sender = ws.roster.find((r) => r.user_id === senderId) ?? (senderId && senderId === rep?.user_id ? rep : null);
-  const fields = mergeFields(person, sender?.full_name || rep?.full_name || '');
+  const fields = mergeFields(person, sender?.full_name || rep?.full_name || '', ws.name);
   if (row.channel === 'sms') {
     if (!(await stillRunning(admin, row.enrollment_id))) {
       await release(admin, row, null, null);
@@ -210,7 +290,11 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
     }
     // Bold, em dashes and emoji are fixed here; wording never holds a send.
     const plain = cleanMechanicalSlop(fillMerge(pickVersion(messageOf(row.notes), row.enrollment_id), fields));
-    // The opt-out line only on a stranger's first text (opt-out-first-touch.ts).
+    if (hasUnfilledMerge(plain)) {
+      await hold(admin, row, 'merge field with no value', tally);
+      return;
+    }
+    // withOptOut adds nothing while APPEND_OPT_OUT is off (sms-compliance.ts).
     const body = needsOptOutLine(await optOutFacts(admin, Number(row.workspace_id), { buyer_id: row.buyer_id, seller_id: row.seller_id })) ? withOptOut(plain) : plain;
     // A prospect on a big plan hears from a line local to them, not always the sender's own (lines.ts).
     let from: Line | null = null;
@@ -224,7 +308,10 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
         return;
       }
       if (lines.length) {
-        from = pickLine(lines, LINE_DAILY_CAP, await lastLineTo(admin, Number(row.workspace_id), { buyer_id: row.buyer_id, seller_id: row.seller_id }), person.who.phone);
+        const paced = sellerPaceOn(row);
+        const cap = paced ? dialerCaps(ws.settings).lineDailyCap : LINE_DAILY_CAP;
+        const pool = paced ? lines.map((l) => ({ ...l, cap })) : lines;
+        from = pickLine(pool, cap, await lastLineTo(admin, Number(row.workspace_id), { buyer_id: row.buyer_id, seller_id: row.seller_id }), person.who.phone);
         if (!from) {
           await release(admin, row, new Date(Date.now() + 12 * 3600_000).toISOString(), "every text line is at its daily cap");
           tally.waited++;
@@ -274,9 +361,8 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
 
   const subject = cleanMechanicalSlop(subjectOf(row.subject, row.step_title, fields));
   const body = cleanMechanicalSlop(fillMerge(messageOf(row.notes), fields));
-  const unfilled = `${subject}\n${body}`.match(/\{\{\s*[a-z_][a-z0-9_]*\s*\}\}/gi);
-  if (unfilled) {
-    await hold(admin, row, `merge field with no value: ${[...new Set(unfilled)].join(', ')}`, tally);
+  if (hasUnfilledMerge(`${subject}\n${body}`)) {
+    await hold(admin, row, 'merge field with no value', tally);
     return;
   }
   if (lane === 'cold') {
@@ -284,7 +370,32 @@ async function one(admin: SupabaseClient, row: Claim, ws: Ws, tally: { sent: num
     await coldEmail(admin, row, person, ws, sender ?? rep, subject, ctaPlain(body), tally);
     return;
   }
-  await relationshipEmail(admin, row, person, ws, sender ?? rep, subject, body, tally);
+  await relationshipEmail(admin, row, person, ws, sender ?? rep, subject, body, tally, await designedEmail(admin, row, fields));
+}
+
+/**
+ * A step that names a designed template (config.template_id, picked in the
+ * plan editor) sends that template's HTML, merged for the person, instead of
+ * the body rendered as text; newsletter issues go out this way. The
+ * body stays the plain-text part when the template has none. Values merged
+ * into HTML are escaped; an image or paragraph left empty by a blank field is
+ * dropped, as lib/message-templates.ts renderEmail does.
+ */
+async function designedEmail(admin: SupabaseClient, row: Claim, fields: Record<string, string>): Promise<{ html: string; text: string | null } | null> {
+  const id = Number(row.config?.template_id);
+  if (!Number.isFinite(id) || id <= 0) return null;
+  const { data, error } = await admin.from('message_templates').select('body_html, body_text')
+    .eq('id', id).eq('workspace_id', row.workspace_id).eq('channel', 'email').is('archived_at', null).maybeSingle();
+  if (error) throw new Error(`template ${id}: ${error.message}`);
+  const html = (data as { body_html?: string | null } | null)?.body_html?.trim();
+  if (!html) return null;
+  const esc = (v: string) => v.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  const escaped = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, esc(v)]));
+  const merged = fillMerge(html, escaped)
+    .replace(/<img\b[^>]*\bsrc=(?:""|'')[^>]*>/gi, '')
+    .replace(/<p\b[^>]*>(?:\s|&nbsp;)*<\/p>/gi, '');
+  const text = (data as { body_text?: string | null } | null)?.body_text?.trim();
+  return { html: merged, text: text ? fillMerge(text, fields) : null };
 }
 
 async function coldEmail(
@@ -440,6 +551,7 @@ async function coldEmail(
 async function relationshipEmail(
   admin: SupabaseClient, row: Claim, person: Loaded, ws: Ws, rep: RosterRow | null,
   subject: string, body: string, tally: { sent: number; waited: number; skipped: number; failed: number },
+  designed: { html: string; text: string | null } | null = null,
 ): Promise<void> {
   const mail = await resendEnvFor(admin, row.workspace_id);
   const from = blastFrom(mail.env);
@@ -454,14 +566,15 @@ async function relationshipEmail(
     tally.skipped++;
     return;
   }
-  const plain = ctaPlain(body);
-  const text = /4266 Example/i.test(plain) || !ws.compr ? plain : `${plain}\n\n${COMPR_FOOTER}`;
+  const plain = ctaPlain(designed?.text ?? body);
+  const text = !ws.compr ? plain : `${plain}\n\n${COMPR_FOOTER}`;
   // A Compr customer gets the email in Compr's design (lib/compr-email.ts); the text part stays the same words.
+  // A step with a designed template sends that template's merged HTML instead.
   // Read receipts on relationship mail only (a customer, a signup, a seller we know). Cold mail never
   // carries a pixel (email-track-store.ts); the report reads opens from email_tracking.
   const { html, token } = await startTracking(admin, {
     workspaceId: Number(row.workspace_id), userId: rep?.user_id ?? row.created_by ?? null, recipients: [person.who.email!.trim()], subject,
-    html: ws.compr ? comprTextEmail(body, { title: subject }) : plainHtml(text), where: 'plan-tick relationship email',
+    html: designed?.html ?? (ws.compr ? comprTextEmail(body, { title: subject }) : plainHtml(text)), where: 'plan-tick relationship email',
   });
   // The rep's inbox CLOZR syncs in this workspace (alex@underwriting.example.com in Compr), not their login
   // email, so a reply files on the record and stops the plan (deliverability-rules.ts pickReplyTo).
@@ -525,7 +638,12 @@ async function actStage(admin: SupabaseClient, row: Claim, _person: Loaded, tall
   tally.tagged++;
 }
 
-type Loaded = { who: PlanPerson; tags: string[]; assignedTo: string | null; name: string; signup?: ComprSignup | null };
+type Loaded = {
+  who: PlanPerson; tags: string[]; assignedTo: string | null; name: string;
+  phones?: MobileRow[];
+  address?: { street: string; city: string; state: string; zip: string };
+  propertyAddress?: string;
+};
 
 async function loadPerson(admin: SupabaseClient, row: Claim): Promise<Loaded | null> {
   if (row.buyer_id) {
@@ -539,7 +657,6 @@ async function loadPerson(admin: SupabaseClient, row: Claim): Promise<Loaded | n
       name: String(b.name ?? ''),
       assignedTo: b.assigned_to ?? null,
       tags: Array.isArray(b.tags) ? b.tags : [],
-      signup: (b.compr_signup ?? null) as ComprSignup | null,
       who: {
         kind: 'buyer', tags: b.tags ?? [], email: b.email ?? null, phone: b.phone ?? null,
         archived: !!b.archived_at, blacklisted: !!b.blacklisted_at, optedIn: !!b.opted_in_at,
@@ -548,29 +665,86 @@ async function loadPerson(admin: SupabaseClient, row: Claim): Promise<Loaded | n
     };
   }
   if (!row.seller_id) return null;
-  const { data, error } = await admin.from('sellers').select('name, email, phone, tags, archived_at, assigned_to').eq('id', row.seller_id).maybeSingle();
+  const { data, error } = await admin.from('sellers').select('name, email, phone, tags, archived_at, assigned_to, email_safe_to_send, email_status, property_address, properties(line1, city, state, zip)').eq('id', row.seller_id).maybeSingle();
   if (error) throw new Error(`seller unread: ${error.message}`);
   const s = data as Any;
   if (!s) return null;
+  const prop = Array.isArray(s.properties) ? s.properties[0] : s.properties;
+  const { data: phones } = await admin.from('seller_phones').select('phone, kind, is_wrong, position').eq('seller_id', row.seller_id).order('position');
+  const optedOut = await optedOutOf(admin, row.workspace_id, row.seller_id, s.phone, s.email);
   return {
     name: String(s.name ?? ''),
     assignedTo: s.assigned_to ?? null,
     tags: Array.isArray(s.tags) ? s.tags : [],
+    propertyAddress: s.property_address ?? '',
+    address: { street: String(prop?.line1 ?? ''), city: String(prop?.city ?? ''), state: String(prop?.state ?? ''), zip: String(prop?.zip ?? '') },
+    phones: ((phones ?? []) as Any[]).map((p) => ({ phone: p.phone ?? null, kind: p.kind ?? null, wrong: !!p.is_wrong, position: Number(p.position ?? 0) })),
     who: {
       kind: 'seller', tags: s.tags ?? [], email: s.email ?? null, phone: s.phone ?? null,
-      archived: !!s.archived_at, blacklisted: false, optedIn: true, hasSignup: false, emailSafe: null, emailStatus: null,
+      archived: !!s.archived_at, blacklisted: false, optedIn: true, hasSignup: false, emailSafe: s.email_safe_to_send ?? null,
+      emailStatus: s.email_status ?? null, optedOut,
     },
   };
 }
 
-function mergeFields(person: Loaded, repNameText: string): Record<string, string> {
+function mergeFields(person: Loaded, repNameText: string, company = ''): Record<string, string> {
   const name = person.name.trim();
   const first = name.split(/\s+/)[0] || name;
-  // A Compr contact also fills the fields its campaigns use ({{plan}}, {{runs}},
-  // {{runs_30d}}, {{quota}}, {{trial_end}}, {{ended_on}}, {{booking_url}}), from
-  // the signup compr-trial-sync keeps on the buyer.
-  const compr = person.signup ? lifecycleFields(person.signup, name, repNameText, new Date().toISOString()) : {};
-  return { ...compr, first_name: first, name, contact_name: name, rep_name: repNameText, email: person.who.email ?? '', phone: person.who.phone ?? '' };
+  const a = person.address;
+  const street = a?.street ?? '';
+  return {
+    first_name: first, name, contact_name: name, rep_name: repNameText,
+    rep_first_name: repNameText.trim().split(/\s+/)[0] || '',
+    email: person.who.email ?? '', phone: person.who.phone ?? '',
+    street, city: a?.city ?? '', state: a?.state ?? '', zip: a?.zip ?? '',
+    address: street || person.propertyAddress || '', company,
+  };
+}
+
+/** STOP replies (contact_opt_outs). A missing function means the migration is not applied yet: do not invent an opt-out. */
+async function optedOutOf(admin: SupabaseClient, ws: number, sellerId: number, phone: string | null, email: string | null): Promise<boolean> {
+  const { data, error } = await admin.rpc('contact_asked_to_stop', { p_ws: ws, p_seller: sellerId, p_buyer: null, p_phone: phone, p_email: email });
+  if (error) {
+    if (/contact_asked_to_stop|does not exist|PGRST202/i.test(error.message)) return false;
+    throw new Error(`opt-out unread: ${error.message}`);
+  }
+  return data === true;
+}
+
+/** The exhausted drip sets this. Any other seller plan can opt in the same way. */
+function sellerPaceOn(row: Claim): boolean {
+  const s = row.plan_settings as { seller_pace?: boolean } | null;
+  return !!row.seller_id && s?.seller_pace === true;
+}
+
+/** Hold an opted-in seller step until 9 AM on a Mon-Sat, or until the next open morning once today's cap is full. */
+async function sellerPace(admin: SupabaseClient, row: Claim, ws: Ws): Promise<{ until: string; reason: string } | null> {
+  const caps = dialerCaps(ws.settings);
+  if (!ws.sellerSent) {
+    const start = dayStartUtc(new Date(), ws.tz).toISOString();
+    const count = async (channel: string) => {
+      const { count: n, error } = await admin.from('communications').select('id', { count: 'exact', head: true })
+        .eq('workspace_id', row.workspace_id).eq('channel', channel).eq('direction', 'outbound').not('seller_id', 'is', null).gte('occurred_at', start);
+      if (error) throw new Error(`seller send count: ${error.message}`);
+      return n ?? 0;
+    };
+    ws.sellerSent = Promise.all([count('sms'), count('email')]).then(([sms, email]) => ({ sms, email }));
+  }
+  const sent = await ws.sellerSent;
+  let cap = caps.lineDailyCap;
+  if (row.channel === 'email') {
+    const { data, error } = await admin.from('cold_mailboxes').select('daily_cap').eq('workspace_id', row.workspace_id).eq('status', 'active');
+    if (error) throw new Error(`inboxes unread: ${error.message}`);
+    const boxes = (data ?? []) as { daily_cap?: number }[];
+    cap = boxes.reduce((sum, b) => sum + (caps.inboxDailyCap ?? (Number(b.daily_cap) || 0)), 0) || caps.inboxDailyCap || caps.lineDailyCap;
+  } else if (row.assigned_to || row.created_by) {
+    const lines = await linesFor(admin, ws, Number(row.workspace_id), (row.assigned_to || row.created_by) as string);
+    const n = lines?.length ?? 1;
+    cap = caps.lineDailyCap * Math.max(1, n);
+  }
+  const slot = sellerSendSlot(new Date(), ws.tz, caps.windowStart, caps.windowEnd, row.channel === 'email' ? sent.email : sent.sms, cap);
+  if (slot.send || !slot.holdUntil || !slot.reason) return null;
+  return { until: slot.holdUntil, reason: slot.reason };
 }
 
 async function isSuppressed(admin: SupabaseClient, ws: number, email: string): Promise<boolean> {
@@ -670,12 +844,27 @@ async function stillRunning(admin: SupabaseClient, enrollmentId: number): Promis
   return enrollmentOpen((data as { status?: string } | null)?.status);
 }
 
+/** They answered the plan's name check in the last 30 minutes (enrollments.confirmed_at, migration 568). */
+async function justConfirmed(admin: SupabaseClient, enrollmentId: number): Promise<boolean> {
+  const { data } = await admin.from('enrollments').select('confirmed_at').eq('id', enrollmentId).maybeSingle();
+  const at = Date.parse(String((data as { confirmed_at?: string | null } | null)?.confirmed_at ?? ''));
+  return Number.isFinite(at) && Date.now() - at < 30 * 60_000;
+}
+
 function finishPatch(row: Claim, reason: string | null) {
   const notes = reason ? `${(row.notes ?? '').replace(/\n?Waiting: [\s\S]*$/, '').trim()}${row.notes ? '\n' : ''}${reason}`.slice(0, 4000) : cleaned(row.notes, null);
   return { done: true, completed_at: new Date().toISOString(), notes, plan_claim_at: null };
 }
 
 /** A step that sent nothing: a failed write is claimed again in 10 minutes and decided again. */
+/** Why a buyer step about a deal must not go out. A failed read throws so the step waits. */
+async function buyerBlastBlock(admin: SupabaseClient, dealId: number, subject: string | null, body: string | null): Promise<string | null> {
+  const { data, error } = await admin.from('deals').select('offer_amount, marketed_price').eq('id', dealId).maybeSingle();
+  if (error) throw new Error(`deal price unread: ${error.message}`);
+  if (!data) return 'The deal is gone, so this was not sent.';
+  return dispoSendBlock({ marketedPrice: data.marketed_price as number | null, contract: data.offer_amount as number | null, subject, body });
+}
+
 async function finish(admin: SupabaseClient, row: Claim, reason: string | null): Promise<void> {
   await admin.from('tasks').update(finishPatch(row, reason)).eq('id', row.task_id);
 }

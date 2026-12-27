@@ -29,59 +29,59 @@ const IMG = {
 
 const team = {
   sam:{id:'sam',name:'Sam Carter',initials:'SC',role:'Owner',dept:'Acquisitions',lb:{calls:212,sms:140,emails:22,conversations:19}},
-  diego:{id:'diego',name:'Diego Ortiz',initials:'DO',role:'Acquisitions',dept:'Acquisitions',lb:{calls:611,sms:388,emails:64,conversations:52}},
-  taylor:{id:'taylor',name:'Taylor Reed',initials:'TR',role:'Acquisitions',dept:'Acquisitions',lb:{calls:684,sms:412,emails:71,conversations:58}},
+  marco:{id:'marco',name:'Marco Ortiz',initials:'MO',role:'Acquisitions',dept:'Acquisitions',lb:{calls:611,sms:388,emails:64,conversations:52}},
+  dana:{id:'dana',name:'Dana Ruiz',initials:'DR',role:'Acquisitions',dept:'Acquisitions',lb:{calls:684,sms:412,emails:71,conversations:58}},
   morgan:{id:'morgan',name:'Morgan Lane',initials:'ML',role:'Dispositions',dept:'Dispo',lb:{calls:402,sms:610,emails:188,conversations:44}},
-  alex:{id:'alex',name:'Alex Cole',initials:'AC',role:'Dispositions',dept:'Dispo',lb:{calls:366,sms:520,emails:141,conversations:37}},
-  avery:{id:'avery',name:'Avery Nguyen',initials:'AN',role:'Dispositions',dept:'Dispo',lb:{calls:355,sms:470,emails:120,conversations:31}},
+  alex:{id:'alex',name:'Alex Lee',initials:'AL',role:'Dispositions',dept:'Dispo',lb:{calls:366,sms:520,emails:141,conversations:37}},
+  kay:{id:'kay',name:'Jamie Price',initials:'JP',role:'Dispositions',dept:'Dispo',lb:{calls:355,sms:470,emails:120,conversations:31}},
   casey:{id:'casey',name:'Casey Park',initials:'CP',role:'Transaction Coordinator',dept:'TC'},
 };
 
 const STAGES = ['New Lead','Contacted','Qualified','Appointment','Offer Sent','Negotiation','Under Contract','Dispo','Assigned','Closing','Closed','Lost'];
 
 const people = [
-  {id:'p1',name:'Kara Mitchell',stage:'Qualified',score:92,assigned:'taylor',source:'Google PPC',phone:'(210) 555-0136',email:'kara.mitchell@gmail.com',lastComm:'Call · 42m ago',lastCommTs:42,nextTask:'Call seller · 1:30 PM',offer:null,created:'Aug 22',tags:['Motivated','Relocation','Inherited'],market:'San Antonio',
+  {id:'p1',touches:{calls:6,answered:3,texts:9,emails:2,rvms:1,inbound:5,total:18},name:'Kara Mitchell',stage:'Qualified',score:92,assigned:'dana',source:'Google PPC',phone:'(210) 555-0136',email:'kara.mitchell@gmail.com',lastComm:'Call · 42m ago',lastCommTs:42,nextTask:'Call seller · 1:30 PM',offer:null,created:'Aug 22',tags:['Motivated','Relocation','Inherited','Instant Offer Made'],market:'San Antonio',
     motivation:'Relocating for work',timeline:'Before Sept 30',condition:'Dated · C4',occupancy:'Owner occupied',mortgage:'$118,400 · Wells Fargo',asking:'$235,000',desiredClose:'30 days',decisionMakers:'Kara + brother (co-heir)',
     property:{addr:'123 Oakview Drive',city:'San Antonio',st:'TX',zip:'78254',beds:4,baths:2,sqft:2140,year:1996,lot:'0.21 ac',type:'SFR',img:IMG.a,apn:'04812-000-0140'}},
-  {id:'p2',name:'Ronald Moore',stage:'Offer Sent',score:88,assigned:'diego',source:'Direct Mail',phone:'(713) 555-0192',email:'rmoore58@yahoo.com',lastComm:'SMS · 3h ago',lastCommTs:180,nextTask:'Follow up offer · Today',offer:'$186,000',created:'Aug 14',tags:['Tired Landlord'],market:'Houston',
+  {id:'p2',touches:{calls:4,answered:2,texts:6,emails:3,rvms:0,inbound:4,total:13},name:'Ronald Moore',stage:'Offer Sent',score:88,assigned:'marco',source:'Direct Mail',phone:'(713) 555-0192',email:'rmoore58@yahoo.com',lastComm:'SMS · 3h ago',lastCommTs:180,nextTask:'Follow up offer · Today',offer:'$186,000',created:'Aug 14',tags:['Tired Landlord'],market:'Houston',
     motivation:'Tired landlord',timeline:'60 days',condition:'Fair · C4',occupancy:'Tenant',mortgage:'Free & clear',asking:'$205,000',desiredClose:'Flexible',decisionMakers:'Ronald',
     property:{addr:'1803 Cypress Lane',city:'Houston',st:'TX',zip:'77084',beds:3,baths:2,sqft:1620,year:1988,lot:'0.18 ac',type:'SFR',img:IMG.b,apn:'1120340000012'}},
   {id:'p3',name:'John Smith',stage:'New Lead',score:71,assigned:null,source:'Facebook PPC',phone:'(817) 555-0117',email:'jsmith.tx@gmail.com',lastComm:'—',lastCommTs:null,nextTask:'First call · Now',offer:null,created:'Today 8:51 AM',tags:[],market:'DFW',
     motivation:'Behind on payments',timeline:'ASAP',condition:'Unknown',occupancy:'Owner occupied',mortgage:'$142,000 · Mr. Cooper',asking:'—',desiredClose:'—',decisionMakers:'John + spouse',
     property:{addr:'4410 Bluebonnet Trail',city:'Fort Worth',st:'TX',zip:'76133',beds:3,baths:2,sqft:1480,year:1979,lot:'0.19 ac',type:'SFR',img:IMG.c,apn:'02277-118'}},
-  {id:'p4',name:'Derek Ross',stage:'Negotiation',score:84,assigned:'taylor',source:'Website',phone:'(469) 555-0181',email:'derek.ross@example.com',lastComm:'Email · Yesterday',lastCommTs:1400,nextTask:'Send repair breakdown · Tomorrow',offer:'$198,500',created:'Aug 9',tags:['Divorce'],market:'DFW',
+  {id:'p4',touches:{calls:2,answered:1,texts:3,emails:5,rvms:0,inbound:2,total:10},name:'Derek Ross',stage:'Negotiation',score:84,assigned:'dana',source:'Website',phone:'(469) 555-0181',email:'derek.ross@outlook.com',lastComm:'Email · Yesterday',lastCommTs:1400,nextTask:'Send repair breakdown · Tomorrow',offer:'$198,500',created:'Aug 9',tags:['Divorce'],market:'DFW',
     motivation:'Divorce settlement',timeline:'45 days',condition:'Good · C3',occupancy:'Vacant',mortgage:'$61,000 · Chase',asking:'$215,000',desiredClose:'Sept 20',decisionMakers:'Derek + attorney',
     property:{addr:'81 Meadow Lane',city:'Dallas',st:'TX',zip:'75217',beds:3,baths:2,sqft:1710,year:1992,lot:'0.16 ac',type:'SFR',img:IMG.d,apn:'00000551000A0100'}},
-  {id:'p5',name:'Andrea Lopez',stage:'Under Contract',score:90,assigned:'diego',source:'Inbound Call',phone:'(210) 555-0164',email:'alopez@icloud.com',lastComm:'Call · Today 8:18',lastCommTs:95,nextTask:'Inspection access · Aug 26',offer:'$265,000',created:'Jul 30',tags:['Probate'],market:'San Antonio',
+  {id:'p5',touches:{calls:11,answered:7,texts:14,emails:6,rvms:2,inbound:12,total:33},name:'Andrea Lopez',stage:'Under Contract',score:90,assigned:'marco',source:'Inbound Call',phone:'(210) 555-0164',email:'alopez@icloud.com',lastComm:'Call · Today 8:18',lastCommTs:95,nextTask:'Inspection access · Aug 26',offer:'$265,000',created:'Jul 30',tags:['Probate'],market:'San Antonio',
     motivation:'Probate',timeline:'Closing scheduled',condition:'Fair · C4',occupancy:'Vacant',mortgage:'Free & clear',asking:'$280,000',desiredClose:'Sept 12',decisionMakers:'Andrea (executor)',
     property:{addr:'44 Benton Court',city:'San Antonio',st:'TX',zip:'78230',beds:4,baths:3,sqft:2380,year:2001,lot:'0.24 ac',type:'SFR',img:IMG.e,apn:'15377-004-0120'}},
-  {id:'p6',name:'Patricia Hale',stage:'Dispo',score:95,assigned:'diego',source:'Google PPC',phone:'(214) 555-0143',email:'p.hale@gmail.com',lastComm:'SMS · Yesterday',lastCommTs:1200,nextTask:'Confirm walkthrough · Tomorrow',offer:'$214,000',created:'Jul 18',tags:['Inherited'],market:'DFW',
+  {id:'p6',name:'Patricia Hale',stage:'Dispo',score:95,assigned:'marco',source:'Google PPC',phone:'(214) 555-0143',email:'p.hale@gmail.com',lastComm:'SMS · Yesterday',lastCommTs:1200,nextTask:'Confirm walkthrough · Tomorrow',offer:'$214,000',created:'Jul 18',tags:['Inherited'],market:'DFW',
     motivation:'Inherited property',timeline:'Closing Sept 22',condition:'Heavy · C5',occupancy:'Vacant',mortgage:'Free & clear',asking:'$225,000',desiredClose:'Sept 22',decisionMakers:'Patricia',
     property:{addr:'2207 Willow Street',city:'Dallas',st:'TX',zip:'75211',beds:3,baths:2,sqft:1850,year:1972,lot:'0.22 ac',type:'SFR',img:IMG.f,apn:'00000447112000000'}},
-  {id:'p7',name:'Gary Whitfield',stage:'Offer Sent',score:77,assigned:'taylor',source:'Cold Call',phone:'(281) 555-0170',email:'gwhitfield@aol.com',lastComm:'Voicemail · 2d ago',lastCommTs:2900,nextTask:'Offer expires Tue',offer:'$188,000',created:'Aug 3',tags:[],market:'Houston',
+  {id:'p7',name:'Gary Whitfield',stage:'Offer Sent',score:77,assigned:'dana',source:'Cold Call',phone:'(281) 555-0170',email:'gwhitfield@aol.com',lastComm:'Voicemail · 2d ago',lastCommTs:2900,nextTask:'Offer expires Tue',offer:'$188,000',created:'Aug 3',tags:[],market:'Houston',
     motivation:'Downsizing',timeline:'90 days',condition:'Good · C3',occupancy:'Owner occupied',mortgage:'$32,000',asking:'$210,000',desiredClose:'Oct',decisionMakers:'Gary + wife',
     property:{addr:'615 Lake Ridge Drive',city:'Houston',st:'TX',zip:'77345',beds:3,baths:2,sqft:1760,year:1994,lot:'0.20 ac',type:'SFR',img:IMG.g,apn:'1160880010004'}},
-  {id:'p8',name:'Linda Barnes',stage:'Closing',score:93,assigned:'diego',source:'Referral',phone:'(817) 555-0155',email:'lbarnes@gmail.com',lastComm:'Email · Today 7:02',lastCommTs:170,nextTask:'Final walkthrough · Thu',offer:'$176,000',created:'Jul 2',tags:['Repeat'],market:'DFW',
+  {id:'p8',name:'Linda Barnes',stage:'Closing',score:93,assigned:'marco',source:'Referral',phone:'(817) 555-0155',email:'lbarnes@gmail.com',lastComm:'Email · Today 7:02',lastCommTs:170,nextTask:'Final walkthrough · Thu',offer:'$176,000',created:'Jul 2',tags:['Repeat'],market:'DFW',
     motivation:'Estate sale',timeline:'Closing Friday',condition:'Fair · C4',occupancy:'Vacant',mortgage:'Free & clear',asking:'$180,000',desiredClose:'Sept 6',decisionMakers:'Linda',
     property:{addr:'388 Pine Terrace',city:'Fort Worth',st:'TX',zip:'76114',beds:3,baths:1,sqft:1290,year:1961,lot:'0.17 ac',type:'SFR',img:IMG.h,apn:'01922-120'}},
-  {id:'p9',name:'Miguel Santos',stage:'Dispo',score:86,assigned:'taylor',source:'Direct Mail',phone:'(210) 555-0128',email:'msantos78@gmail.com',lastComm:'Call · Yesterday',lastCommTs:1500,nextTask:'2 offers to review',offer:'$200,000',created:'Jul 21',tags:['Vacant'],market:'San Antonio',
+  {id:'p9',name:'Miguel Santos',stage:'Dispo',score:86,assigned:'dana',source:'Direct Mail',phone:'(210) 555-0128',email:'msantos78@gmail.com',lastComm:'Call · Yesterday',lastCommTs:1500,nextTask:'2 offers to review',offer:'$200,000',created:'Jul 21',tags:['Vacant'],market:'San Antonio',
     motivation:'Vacant property, taxes due',timeline:'Closing Sept 18',condition:'Heavy · C5',occupancy:'Vacant',mortgage:'Free & clear',asking:'$215,000',desiredClose:'Sept 18',decisionMakers:'Miguel',
     property:{addr:'1520 Easton Avenue',city:'San Antonio',st:'TX',zip:'78210',beds:3,baths:2,sqft:1540,year:1968,lot:'0.15 ac',type:'SFR',img:IMG.i,apn:'05122-009-0010'}},
-  {id:'p10',name:'Marvin Cole',stage:'Closing',score:81,assigned:'taylor',source:'Zapier Webhook',phone:'(512) 555-0109',email:'marvin.cole@gmail.com',lastComm:'SMS · Today 9:10',lastCommTs:40,nextTask:'Title cleared · Fund Friday',offer:'$185,000',created:'Jun 28',tags:[],market:'Austin',
+  {id:'p10',name:'Marvin Cole',stage:'Closing',score:81,assigned:'dana',source:'Zapier Webhook',phone:'(512) 555-0109',email:'marvin.cole@gmail.com',lastComm:'SMS · Today 9:10',lastCommTs:40,nextTask:'Title cleared · Fund Friday',offer:'$185,000',created:'Jun 28',tags:[],market:'Austin',
     motivation:'Job relocation',timeline:'Closing Friday',condition:'Good · C3',occupancy:'Vacant',mortgage:'$88,000',asking:'$199,000',desiredClose:'Sept 6',decisionMakers:'Marvin',
     // Sent in on the disposition form, so the sample graph has one record with a Submission tab.
     intake:{entity:'Cole Family Trust',disposition:'Wholesale',garage:'2 car attached',mls:'No',contract:'Signed PSA on file',notes:'Vacant since May. Keys are with the neighbor at 912.'},
     property:{addr:'910 Cedar Way',city:'Austin',st:'TX',zip:'78745',beds:3,baths:2,sqft:1420,year:1984,lot:'0.18 ac',type:'SFR',img:IMG.j,apn:'04150908130000'}},
-  {id:'p11',name:'Teresa Vance',stage:'Contacted',score:64,assigned:'diego',source:'Facebook PPC',phone:'(972) 555-0133',email:'tvance@gmail.com',lastComm:'SMS · 5h ago',lastCommTs:300,nextTask:'Callback · 4:00 PM',offer:null,created:'Aug 28',tags:[],market:'DFW',
+  {id:'p11',name:'Teresa Vance',stage:'Contacted',score:64,assigned:'marco',source:'Facebook PPC',phone:'(972) 555-0133',email:'tvance@gmail.com',lastComm:'SMS · 5h ago',lastCommTs:300,nextTask:'Callback · 4:00 PM',offer:null,created:'Aug 28',tags:[],market:'DFW',
     motivation:'Exploring options',timeline:'6 months',condition:'Good · C3',occupancy:'Owner occupied',mortgage:'$155,000',asking:'$260,000',desiredClose:'—',decisionMakers:'Teresa + husband',
     property:{addr:'7302 Sagebrush Ct',city:'Plano',st:'TX',zip:'75074',beds:4,baths:2,sqft:2050,year:1998,lot:'0.20 ac',type:'SFR',img:IMG.k,apn:'R-2233-001'}},
-  {id:'p12',name:'Harold Kim',stage:'Appointment',score:79,assigned:'taylor',source:'Google PPC',phone:'(713) 555-0188',email:'hkim@gmail.com',lastComm:'Call · Yesterday',lastCommTs:1300,nextTask:'Walkthrough · Sat 10:00',offer:null,created:'Aug 26',tags:['Foreclosure'],market:'Houston',
+  {id:'p12',name:'Harold Kim',stage:'Appointment',score:79,assigned:'dana',source:'Google PPC',phone:'(713) 555-0188',email:'hkim@gmail.com',lastComm:'Call · Yesterday',lastCommTs:1300,nextTask:'Walkthrough · Sat 10:00',offer:null,created:'Aug 26',tags:['Foreclosure'],market:'Houston',
     motivation:'Pre-foreclosure',timeline:'30 days',condition:'Fair · C4',occupancy:'Owner occupied',mortgage:'$171,000 · behind 4 mo',asking:'$230,000',desiredClose:'Sept 30',decisionMakers:'Harold',
     property:{addr:'9021 Brookhollow Dr',city:'Houston',st:'TX',zip:'77042',beds:3,baths:2,sqft:1690,year:1983,lot:'0.19 ac',type:'SFR',img:IMG.l,apn:'0990120000041'}},
-  {id:'p13',name:'Denise Carter',stage:'Contacted',score:58,assigned:'diego',source:'Direct Mail',phone:'(210) 555-0177',email:'—',lastComm:'Call · 3d ago',lastCommTs:4300,nextTask:'Long-term follow-up · Oct 1',offer:null,created:'Aug 12',tags:['Long-term'],market:'San Antonio',
+  {id:'p13',name:'Denise Carter',stage:'Contacted',score:58,assigned:'marco',source:'Direct Mail',phone:'(210) 555-0177',email:'—',lastComm:'Call · 3d ago',lastCommTs:4300,nextTask:'Long-term follow-up · Oct 1',offer:null,created:'Aug 12',tags:['Long-term'],market:'San Antonio',
     motivation:'Not urgent',timeline:'12 months',condition:'Good · C3',occupancy:'Owner occupied',mortgage:'$92,000',asking:'$275,000',desiredClose:'—',decisionMakers:'Denise',
     property:{addr:'318 Harvest Moon',city:'San Antonio',st:'TX',zip:'78253',beds:4,baths:3,sqft:2410,year:2005,lot:'0.23 ac',type:'SFR',img:IMG.m,apn:'04890-201-0030'}},
-  {id:'p14',name:'Bruce Tanner',stage:'Lost',score:31,assigned:'taylor',source:'Cold Call',phone:'(214) 555-0122',email:'—',lastComm:'Call · 12d ago',lastCommTs:17000,nextTask:'—',offer:'$171,000',created:'Jul 27',tags:['Listed with agent'],market:'DFW',
+  {id:'p14',name:'Bruce Tanner',stage:'Lost',score:31,assigned:'dana',source:'Cold Call',phone:'(214) 555-0122',email:'—',lastComm:'Call · 12d ago',lastCommTs:17000,nextTask:'—',offer:'$171,000',created:'Jul 27',tags:['Listed with agent'],market:'DFW',
     motivation:'Testing market',timeline:'—',condition:'Good · C2',occupancy:'Owner occupied',mortgage:'$120,000',asking:'$240,000',desiredClose:'—',decisionMakers:'Bruce',
     property:{addr:'5518 Ridgecrest Rd',city:'Dallas',st:'TX',zip:'75231',beds:3,baths:2,sqft:1580,year:1975,lot:'0.21 ac',type:'SFR',img:IMG.n,apn:'00000404112000000'}},
   {id:'p15',name:'Olivia Ortega',stage:'New Lead',score:68,assigned:null,source:'Google PPC',phone:'(512) 555-0141',email:'olivia.reyes@gmail.com',lastComm:'—',lastCommTs:null,nextTask:'First call · Now',offer:null,created:'Today 9:38 AM',tags:[],market:'Austin',
@@ -90,20 +90,20 @@ const people = [
 ];
 
 const deals = [
-  {id:'d1',personId:'p1',contract:null,arv:318000,rehab:48200,assignment:22000,profit:22000,close:null,daysInStage:3,health:'good',owner:'taylor'},
-  {id:'d2',personId:'p2',contract:186000,arv:262000,rehab:31000,assignment:18000,profit:18000,close:null,daysInStage:6,health:'watch',owner:'diego',structure:'JV'},
+  {id:'d1',personId:'p1',contract:null,arv:318000,rehab:48200,assignment:22000,profit:22000,close:null,daysInStage:3,health:'good',owner:'dana'},
+  {id:'d2',personId:'p2',contract:186000,arv:262000,rehab:31000,assignment:18000,profit:18000,close:null,daysInStage:6,health:'watch',owner:'marco',structure:'JV'},
   {id:'d3',personId:'p3',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:0,health:'good',owner:null},
-  {id:'d4',personId:'p4',contract:198500,arv:281000,rehab:29500,assignment:21000,profit:21000,close:null,daysInStage:9,health:'watch',owner:'taylor'},
-  {id:'d5',personId:'p5',contract:265000,arv:362000,rehab:38000,assignment:31000,profit:31000,close:'Sept 12',daysInStage:11,health:'good',owner:'diego',structure:'Novation'},
+  {id:'d4',personId:'p4',contract:198500,arv:281000,rehab:29500,assignment:21000,profit:21000,close:null,daysInStage:9,health:'watch',owner:'dana'},
+  {id:'d5',personId:'p5',contract:265000,arv:362000,rehab:38000,assignment:31000,profit:31000,close:'Sept 12',daysInStage:11,health:'good',owner:'marco',structure:'Novation'},
   {id:'d6',personId:'p6',contract:214000,arv:345000,rehab:52000,assignment:22000,profit:22000,close:'Sept 22',daysInStage:5,health:'good',owner:'morgan',structure:'Assignment'},
-  {id:'d7',personId:'p7',contract:188000,arv:256000,rehab:24000,assignment:16000,profit:16000,close:null,daysInStage:12,health:'risk',owner:'taylor'},
+  {id:'d7',personId:'p7',contract:188000,arv:256000,rehab:24000,assignment:16000,profit:16000,close:null,daysInStage:12,health:'risk',owner:'dana'},
   {id:'d8',personId:'p8',contract:176000,arv:241000,rehab:27000,assignment:19000,profit:19000,close:'Sept 6',daysInStage:14,health:'good',owner:'casey',structure:'Double Close'},
   {id:'d9',personId:'p9',contract:200000,arv:298000,rehab:45000,assignment:21000,profit:21000,close:'Sept 18',daysInStage:8,health:'watch',owner:'alex'},
   {id:'d10',personId:'p10',contract:185000,arv:248000,rehab:22000,assignment:17000,profit:17000,close:'Sept 6',daysInStage:16,health:'good',owner:'casey'},
-  {id:'d11',personId:'p11',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:2,health:'good',owner:'diego'},
-  {id:'d12',personId:'p12',contract:null,arv:246000,rehab:30000,assignment:null,profit:null,close:null,daysInStage:1,health:'good',owner:'taylor'},
-  {id:'d13',personId:'p13',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:23,health:'good',owner:'diego'},
-  {id:'d14',personId:'p14',contract:null,arv:236000,rehab:12000,assignment:null,profit:null,close:null,daysInStage:12,health:'risk',owner:'taylor'},
+  {id:'d11',personId:'p11',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:2,health:'good',owner:'marco'},
+  {id:'d12',personId:'p12',contract:null,arv:246000,rehab:30000,assignment:null,profit:null,close:null,daysInStage:1,health:'good',owner:'dana'},
+  {id:'d13',personId:'p13',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:23,health:'good',owner:'marco'},
+  {id:'d14',personId:'p14',contract:null,arv:236000,rehab:12000,assignment:null,profit:null,close:null,daysInStage:12,health:'risk',owner:'dana'},
   {id:'d15',personId:'p15',contract:null,arv:null,rehab:null,assignment:null,profit:null,close:null,daysInStage:0,health:'good',owner:null},
 ];
 
@@ -113,7 +113,7 @@ const buyers = [
     match:96,ceiling:'$350K',rehabTol:'Heavy',strategy:'Rental',lastPurchase:'Jul 14 · 4481 Elm St',lastActivity:'12m ago',offers:'7 submitted · 3 won',
     why:['Buys DFW','Max price $350K','SFR','Heavy rehab allowed','Purchased 3 similar properties','Active in last 30 days'],issue:'Target margin slightly below historical average.',
     activity:{calls:14,texts:42,emails:31,viewed:58,clicks:22,offers:7,walkthroughs:5,purchases:3,declines:2},summary:['Opened last 7 campaigns','Clicked 4 properties','Submitted 2 offers','Purchased 1 property']},
-  {id:'b2',name:'Jordan Lee',company:'Northline Homes',initials:'NH',status:'Active',markets:['DFW'],type:'Flipper',engagement:18,sent:8,stars:4,phone:'(972) 555-0210',email:'jordan@northlinehomes.com',pref:'Email',doNot:'—',
+  {id:'b2',name:'Jordan Lee',company:'Northline Homes',initials:'JL',status:'Active',markets:['DFW'],type:'Flipper',engagement:18,sent:8,stars:4,phone:'(972) 555-0210',email:'jordan@northlinehomes.com',pref:'Email',doNot:'—',
     buyBox:{price:'$120K – $300K',year:'1970+',sqft:'1,200+',beds:'3+',baths:'2+',type:'SFR',rehab:'Light',exit:'Flip',minCap:'—',maxCashOut:'—',minCashFlow:'—',avoid:['Foundation issues']},
     match:91,ceiling:'$300K',rehabTol:'Light',strategy:'Flip',lastPurchase:'—',lastActivity:'2h ago',offers:'4 submitted · 0 won',
     why:['Buys Dallas','Under $300K','SFR','Recent flip within 1.2 mi'],issue:'Rehab scope above stated tolerance (heavy vs light).',
@@ -128,7 +128,7 @@ const buyers = [
     match:96,ceiling:'$400K',rehabTol:'Medium',strategy:'Rental',lastPurchase:'Aug 20 · 3 properties',lastActivity:'3d ago',offers:'22 submitted · 9 won',
     why:['Buy box covers 78254','1996 build > 1985 floor','2,140 sf > 1,250 floor','4/2 SFR','No flood zone'],issue:'Prefers vacant at close; seller needs 14-day leaseback.',
     activity:{calls:3,texts:0,emails:48,viewed:120,clicks:41,offers:22,walkthroughs:2,purchases:9,declines:6},summary:['Portal-driven','Responds within 48h']},
-  {id:'b5',name:'Priya Nair',company:'Summit Buyers',initials:'FA',status:'Active',markets:['San Antonio','Austin'],type:'Fund · Flip + Rental',engagement:77,stars:4,phone:'(210) 555-0271',email:'priya@summitbuy.com',pref:'SMS',doNot:'—',
+  {id:'b5',name:'Priya Nair',company:'Fortune Acquisitions',initials:'FA',status:'Active',markets:['San Antonio','Austin'],type:'Fund · Flip + Rental',engagement:77,stars:4,phone:'(210) 555-0271',email:'priya@summitbuy.com',pref:'SMS',doNot:'—',
     buyBox:{price:'$120K – $380K',year:'1980+',sqft:'1,100+',beds:'3+',baths:'2+',type:'SFR',rehab:'Medium / Heavy',exit:'Flip',minCap:'—',maxCashOut:'—',minCashFlow:'—',avoid:['Foundation']},
     match:91,ceiling:'$380K',rehabTol:'Heavy',strategy:'Flip',lastPurchase:'Jul 28 · 1180 Castroville',lastActivity:'Today',offers:'6 submitted · 2 won',
     why:['Buys San Antonio NW','Heavy rehab OK','ARV window $280K–$340K matches'],issue:'Wants 10-day inspection period.',
@@ -147,27 +147,29 @@ const buyers = [
 
 // Communications timeline for Kara (p1)
 const timeline = [
-  {id:'t1',type:'call',user:'taylor',who:'Taylor Reed',time:'Today 9:42 AM',title:'Outbound call · 4m 12s',recording:true,
+  {id:'t1',type:'call',user:'dana',who:'Dana Ruiz',time:'Today 9:42 AM',title:'Outbound call · 4m 12s',recording:true,
     ai:{summary:'Seller values speed and certainty over maximum price. Moving before September. Needs help with moving expenses.',objections:['Wants $235K','Worried about closing timeline'],next:'Send revised offer before 2 PM.'}},
-  {id:'t2',type:'sms_in',user:null,who:'Kara Mitchell',toRep:'Taylor Reed',time:'Today 9:31 AM',title:'Text received',body:'Hi Taylor, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.'},
+  {id:'t2',type:'sms_in',user:null,who:'Kara Mitchell',toRep:'Dana Ruiz',time:'Today 9:31 AM',title:'Text received',body:'Hi Dana, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.'},
   {id:'t0m',type:'call',user:null,who:'Kara Mitchell',time:'Today 8:14 AM',title:'Missed call',body:'Rang this browser and was not answered.'},
-  {id:'t0s',type:'sms_out',user:'diego',who:'Diego Ortiz',time:'Today 8:20 AM',title:'Text sent',body:'Hi Kara, Diego here, covering for Taylor this morning. Saw your call. She will ring you before 10 about the closing date.'},
+  {id:'t0s',type:'sms_out',user:'marco',who:'Marco Ortiz',time:'Today 8:20 AM',title:'Text sent',body:'Hi Kara, Marco here, covering for Dana this morning. Saw your call. She will ring you before 10 about the closing date.'},
   {id:'t2e',type:'email',user:null,who:'kara.mitchell@gmail.com',time:'Yesterday 6:02 PM',title:'Email received',body:'',
-    email:{subject:'Re: Your cash offer for 1803 Cypress Lane',from:'kara.mitchell@gmail.com',fromName:'Kara Mitchell',to:['taylor@acmehomes.com','diego@acmehomes.com'],inbound:true,
-      body:'Hi Taylor,\r\n\r\nThank you for sending this over so quickly. My brother and I read through the offer tonight and we are both comfortable with the price, but we would need a closing date after\r\nSeptember 15 so the kids can finish their first weeks of school.\r\n\r\nIs that something you can do? Also, can we leave the old washer and dryer in the garage?\r\n\r\nThanks,\r\nKara\r\n\r\nSent from my iPhone\r\n\r\nOn Mon, Sep 21, 2026 at 3:40 PM Taylor Reed <taylor@acmehomes.com> wrote:\r\n> Kara, here is the written offer we discussed: clozr.link/o/8f2k.\r\n> No obligation, happy to walk through it whenever.'}},
-  {id:'t3',type:'offer',user:'taylor',who:'Taylor Reed',time:'Yesterday 4:15 PM',title:'Offer viewed by seller · 3rd time',body:'Offer link opened from mobile. Time on page 2m 40s.'},
-  {id:'t4',type:'compr',user:'taylor',who:'COMPR',time:'Yesterday 3:58 PM',title:'Underwriting report generated',body:'ARV $318,000 · Confidence 92 · Rehab $48,200 – $57,600 · MAO (Wholesale) $181,400'},
-  {id:'t4e',type:'email',user:'taylor',who:'Taylor Reed',time:'Yesterday 3:52 PM',title:'Email sent',body:'',
-    email:{subject:'Your cash offer for 1803 Cypress Lane',from:'taylor@acmehomes.com',fromName:'',to:['kara.mitchell@gmail.com'],inbound:false,receipt:{opens:4,clicks:1,first_opened_at:new Date(Date.now() - 22 * 3600_000).toISOString()},
-      body:'Hi Kara,\r\n\r\nAs promised, here is our written cash offer for 1803 Cypress Lane: $186,000, as-is, no repairs, no commissions, and we cover the closing costs.\r\n\r\nYou pick the closing date. Reply here or call me with any questions.\r\n\r\nTaylor Reed\r\nAcme Homes'}},
-  {id:'t5',type:'sms_out',user:'taylor',who:'Taylor Reed',time:'Yesterday 3:40 PM',title:'Outbound SMS',body:`Kara, here is the written offer we discussed: ${DEMO_RECORD_SIGN_URL} No obligation. Happy to walk through it whenever.`},
-  {id:'t6',type:'stage',user:'taylor',who:'Taylor Reed',time:'Yesterday 2:12 PM',title:'Stage changed · Contacted → Qualified',body:'Motivation confirmed. Decision makers identified.'},
-  {id:'t7',type:'note',user:'taylor',who:'Taylor Reed',time:'Yesterday 2:10 PM',title:'Note',body:'Brother is co-heir; lives in Phoenix. Kara handles everything but wants him on the final call. Prefers text before calls.'},
-  {id:'t8',type:'email',user:'taylor',who:'Taylor Reed',time:'Aug 23 · 10:04 AM',title:'Email sent',body:'Intro packet sent. Opened twice.',
-    email:{subject:'How our process works',from:'taylor@acmehomes.com',fromName:'',to:['kara.mitchell@gmail.com'],inbound:false,
-      body:'<!DOCTYPE html><html><body><div style="font-family:Arial,Helvetica,sans-serif;max-width:560px"><div style="background:#0A8560;color:#ffffff;padding:16px 20px;font-size:18px;font-weight:700">How our process works</div><div style="padding:16px 20px;color:#18181b;font-size:14px;line-height:1.5"><p>Hi Kara,</p><p>Thanks for taking the time to talk today. Here is how selling to us works, start to finish.</p><table style="width:100%;border-collapse:collapse"><tr><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7"><b>1. Walkthrough</b></td><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7">About 20 minutes at the house</td></tr><tr><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7"><b>2. Written offer</b></td><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7">A cash offer within 24 hours</td></tr><tr><td style="padding:8px 8px"><b>3. Your closing date</b></td><td style="padding:8px 8px">As soon as 10 days, on the day you pick</td></tr></table><p>No repairs, no cleaning, no commissions.</p><p><a href="https://example.com/how-we-buy">Read the one-page overview</a></p><p style="color:#71717a">Taylor Reed · Acquisitions · Acme Homes · (210) 555-0100</p></div></div></body></html>'}},
+    email:{subject:'Re: Your cash offer for 1803 Cypress Lane',from:'kara.mitchell@gmail.com',fromName:'Kara Mitchell',to:['dana@acmehomes.com','marco@acmehomes.com'],inbound:true,
+      body:'Hi Dana,\r\n\r\nThank you for sending this over so quickly. My brother and I read through the offer tonight and we are both comfortable with the price, but we would need a closing date after\r\nSeptember 15 so the kids can finish their first weeks of school.\r\n\r\nIs that something you can do? Also, can we leave the old washer and dryer in the garage?\r\n\r\nThanks,\r\nKara\r\n\r\nSent from my iPhone\r\n\r\nOn Mon, Sep 21, 2026 at 3:40 PM Dana Ruiz <dana@acmehomes.com> wrote:\r\n> Kara, here is the written offer we discussed: clozr.link/o/8f2k.\r\n> No obligation, happy to walk through it whenever.'}},
+  {id:'t3',type:'offer',user:'dana',who:'Dana Ruiz',time:'Yesterday 4:15 PM',title:'Offer viewed by seller · 3rd time',body:'Offer link opened from mobile. Time on page 2m 40s.'},
+  {id:'t3i',type:'instant_offer',user:null,who:'Website',time:'Yesterday 4:02 PM',title:'Instant offer made: $181,400',
+    body:'Status: Offer made\nOffer: $181,400\nRange: $176,000 to $188,000\nRole: Homeowner\nCame in by: Website chat\nProperty: 1803 Cypress Lane, San Antonio, TX 78209\n\n## Answers\nWhy selling: Relocating for work, wants it done before the move\nCondition: Dated, original kitchen and baths\nTimeline: Before Sept 30\nLives there: Owner occupied\nWants: $235,000\nOwes: $118,400\nKnown issues: Roof is 19 years old, one AC unit out\nRecent updates: Water heater in 2023\nListed with an agent: No\n\n## Links\nOffer page: https://yourcompany.com/offer/?t=sample\nCompr report: https://underwriting.example.com/r/sample\nPhotos: https://yourcompany.com/snap/?t=sample\n\n## Conversation\nAcme Homes: Hi, I can get you a cash offer in about two minutes. What is the address?\nSeller: 1803 Cypress Lane in San Antonio\nAcme Homes: Got it, a 3 bed, 2 bath built in 1984. Is that right?\nSeller: Yes. We are moving for work and need it sold before the end of September.\nAcme Homes: Understood. What shape is the kitchen in?\nSeller: Original. The roof is old too.'},
+  {id:'t4',type:'compr',user:'dana',who:'COMPR',time:'Yesterday 3:58 PM',title:'Underwriting report generated',body:'ARV $318,000 · Confidence 92 · Rehab $48,200 – $57,600 · MAO (Wholesale) $181,400'},
+  {id:'t4e',type:'email',user:'dana',who:'Dana Ruiz',time:'Yesterday 3:52 PM',title:'Email sent',body:'',
+    email:{subject:'Your cash offer for 1803 Cypress Lane',from:'dana@acmehomes.com',fromName:'',to:['kara.mitchell@gmail.com'],inbound:false,receipt:{opens:4,clicks:1,first_opened_at:new Date(Date.now() - 22 * 3600_000).toISOString()},
+      body:'Hi Kara,\r\n\r\nAs promised, here is our written cash offer for 1803 Cypress Lane: $186,000, as-is, no repairs, no commissions, and we cover the closing costs.\r\n\r\nYou pick the closing date. Reply here or call me with any questions.\r\n\r\nDana Ruiz\r\nAcme Homes'}},
+  {id:'t5',type:'sms_out',user:'dana',who:'Dana Ruiz',time:'Yesterday 3:40 PM',title:'Outbound SMS',body:`Kara, here is the written offer we discussed: ${DEMO_RECORD_SIGN_URL} No obligation. Happy to walk through it whenever.`},
+  {id:'t6',type:'stage',user:'dana',who:'Dana Ruiz',time:'Yesterday 2:12 PM',title:'Stage changed · Contacted → Qualified',body:'Motivation confirmed. Decision makers identified.'},
+  {id:'t7',type:'note',user:'dana',who:'Dana Ruiz',time:'Yesterday 2:10 PM',title:'Note',body:'Brother is co-heir; lives in Phoenix. Kara handles everything but wants him on the final call. Prefers text before calls.'},
+  {id:'t8',type:'email',user:'dana',who:'Dana Ruiz',time:'Aug 23 · 10:04 AM',title:'Email sent',body:'Intro packet sent. Opened twice.',
+    email:{subject:'How our process works',from:'dana@acmehomes.com',fromName:'',to:['kara.mitchell@gmail.com'],inbound:false,
+      body:'<!DOCTYPE html><html><body><div style="font-family:Arial,Helvetica,sans-serif;max-width:560px"><div style="background:#0A8560;color:#ffffff;padding:16px 20px;font-size:18px;font-weight:700">How our process works</div><div style="padding:16px 20px;color:#18181b;font-size:14px;line-height:1.5"><p>Hi Kara,</p><p>Thanks for taking the time to talk today. Here is how selling to us works, start to finish.</p><table style="width:100%;border-collapse:collapse"><tr><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7"><b>1. Walkthrough</b></td><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7">About 20 minutes at the house</td></tr><tr><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7"><b>2. Written offer</b></td><td style="padding:8px 8px;border-bottom:1px solid #e4e4e7">A cash offer within 24 hours</td></tr><tr><td style="padding:8px 8px"><b>3. Your closing date</b></td><td style="padding:8px 8px">As soon as 10 days, on the day you pick</td></tr></table><p>No repairs, no cleaning, no commissions.</p><p><a href="https://example.com/how-we-buy">Read the one-page overview</a></p><p style="color:#71717a">Dana Ruiz · Acquisitions · Acme Homes · (210) 555-0100</p></div></div></body></html>'}},
   {id:'t9',type:'task',user:'system',who:'Automation',time:'Aug 22 · 8:52 AM',title:'Action plan started · Google PPC Speed-to-Lead',body:'SMS sent 0:00 · Call task created 0:00 · Second SMS 15:00'},
-  {id:'t10',type:'lead',user:'system',who:'Lead Intake',time:'Aug 22 · 8:51 AM',title:'Lead created · Google PPC',body:'Form: "Sell my house fast San Antonio". Assigned to Taylor Reed by round-robin.'},
+  {id:'t10',type:'lead',user:'system',who:'Lead Intake',time:'Aug 22 · 8:51 AM',title:'Lead created · Google PPC',body:'Form: "Sell my house fast San Antonio". Assigned to Dana Ruiz by round-robin.'},
 ];
 
 const comps = [
@@ -202,27 +204,27 @@ const propertyIntel = [
 ];
 
 const inbox = [
-  {id:'i1',personId:'p1',channel:'sms',preview:'Hi Taylor, I looked over the numbers again. Can you call me this morning?',time:'9:31 AM',unread:2,assigned:'taylor'},
-  {id:'i2',personId:'p2',channel:'sms',preview:'Got the offer. Thinking it over with my wife tonight.',time:'8:56 AM',unread:1,assigned:'diego'},
+  {id:'i1',personId:'p1',channel:'sms',preview:'Hi Dana, I looked over the numbers again. Can you call me this morning?',time:'9:31 AM',unread:2,assigned:'dana'},
+  {id:'i2',personId:'p2',channel:'sms',preview:'Got the offer. Thinking it over with my wife tonight.',time:'8:56 AM',unread:1,assigned:'marco'},
   {id:'i3',personId:'p8',channel:'email',preview:'Northvale Title: Closing disclosure ready for review — Pine Terrace',time:'7:02 AM',unread:1,assigned:'casey'},
   {id:'i4',buyerId:'b1',channel:'sms',preview:'Can we get in Willow tomorrow at 2:30? Bringing my GC.',time:'Yesterday',unread:0,assigned:'morgan'},
-  {id:'i5',personId:'p4',channel:'email',preview:'Re: Repair breakdown — can you itemize the foundation piece?',time:'Yesterday',unread:0,assigned:'taylor'},
-  {id:'i6',personId:'p12',channel:'voicemail',preview:'Voicemail · 0:48 · "Confirming Saturday at 10, call me back"',time:'Yesterday',unread:1,assigned:'taylor'},
-  {id:'i7',personId:'p11',channel:'sms',preview:'Not ready yet but keep me posted on values in Plano.',time:'Aug 30',unread:0,assigned:'diego'},
+  {id:'i5',personId:'p4',channel:'email',preview:'Re: Repair breakdown — can you itemize the foundation piece?',time:'Yesterday',unread:0,assigned:'dana'},
+  {id:'i6',personId:'p12',channel:'voicemail',preview:'Voicemail · 0:48 · "Confirming Saturday at 10, call me back"',time:'Yesterday',unread:1,assigned:'dana'},
+  {id:'i7',personId:'p11',channel:'sms',preview:'Not ready yet but keep me posted on values in Plano.',time:'Aug 30',unread:0,assigned:'marco'},
   {id:'i8',buyerId:'b3',channel:'call',preview:'Missed call · 2 attempts',time:'Aug 30',unread:1,assigned:'alex'},
 ];
 
 const tasks = [
-  {id:'k1',title:'Call seller — discuss revised offer',personId:'p1',type:'Call',due:'Today 1:30 PM',assigned:'taylor',priority:'High',done:false,bucket:'today'},
-  {id:'k2',title:'Follow up 1803 Cypress — offer opened 3×',personId:'p2',type:'Follow-up',due:'Overdue · 2h',assigned:'diego',priority:'High',done:false,bucket:'overdue'},
+  {id:'k1',title:'Call seller — discuss revised offer',personId:'p1',type:'Call',due:'Today 1:30 PM',assigned:'dana',priority:'High',done:false,bucket:'today'},
+  {id:'k2',title:'Follow up 1803 Cypress — offer opened 3×',personId:'p2',type:'Follow-up',due:'Overdue · 2h',assigned:'marco',priority:'High',done:false,bucket:'overdue'},
   {id:'k3',title:'First call — new Facebook lead',personId:'p3',type:'Call',due:'Now',assigned:null,priority:'Urgent',done:false,bucket:'today'},
   {id:'k4',title:'Confirm walkthrough with Harbor Capital',personId:'p6',type:'Dispo',due:'Today 4:00 PM',assigned:'morgan',priority:'Medium',done:false,bucket:'today'},
   {id:'k5',title:'Collect buyer EMD — Pine Terrace',personId:'p8',type:'TC',due:'Overdue · 6h',assigned:'casey',priority:'Urgent',done:false,bucket:'overdue'},
-  {id:'k6',title:'Send itemized repair breakdown',personId:'p4',type:'Email',due:'Tomorrow 10:00 AM',assigned:'taylor',priority:'Medium',done:false,bucket:'upcoming'},
+  {id:'k6',title:'Send itemized repair breakdown',personId:'p4',type:'Email',due:'Tomorrow 10:00 AM',assigned:'dana',priority:'Medium',done:false,bucket:'upcoming'},
   {id:'k7',title:'Inspection access — coordinate with Andrea',personId:'p5',type:'TC',due:'Aug 26',assigned:'casey',priority:'Medium',done:false,bucket:'upcoming'},
   {id:'k8',title:'Review 2 offers — Easton Avenue',personId:'p9',type:'Dispo',due:'Today 5:00 PM',assigned:'alex',priority:'High',done:false,bucket:'today'},
-  {id:'k9',title:'Walkthrough — Brookhollow Dr',personId:'p12',type:'Appointment',due:'Sat 10:00 AM',assigned:'taylor',priority:'Medium',done:false,bucket:'upcoming'},
-  {id:'k10',title:'Send intro packet',personId:'p11',type:'Email',due:'Yesterday',assigned:'diego',priority:'Low',done:true,bucket:'completed'},
+  {id:'k9',title:'Walkthrough — Brookhollow Dr',personId:'p12',type:'Appointment',due:'Sat 10:00 AM',assigned:'dana',priority:'Medium',done:false,bucket:'upcoming'},
+  {id:'k10',title:'Send intro packet',personId:'p11',type:'Email',due:'Yesterday',assigned:'marco',priority:'Low',done:true,bucket:'completed'},
   {id:'k11',title:'Order title — Willow Street',personId:'p6',type:'TC',due:'Aug 29',assigned:'casey',priority:'Medium',done:true,bucket:'completed'},
 ];
 
@@ -236,7 +238,7 @@ const notifications = [
   {id:'n7',cat:'TC',text:'Closing moved — Cedar Way now Sept 6',time:'Yesterday',unread:false,link:{screen:'tc',id:'p10'}},
   {id:'n8',cat:'System',text:'Contract executed — Benton Court',time:'Aug 30',unread:false,link:{screen:'person',id:'p5'}},
   {id:'n9',cat:'Call',text:'Missed call from Kara Mitchell',time:'Today 8:14 AM',unread:true,link:{screen:'person',id:'p1',tab:'Calls'}},
-  {id:'n10',cat:'SMS',text:'Text from Kara Mitchell — Hi Taylor, I looked over the numbers again.',time:'Today 9:31 AM',unread:true,link:{screen:'person',id:'p1',tab:'Texts'}},
+  {id:'n10',cat:'SMS',text:'Text from Kara Mitchell — Hi Dana, I looked over the numbers again.',time:'Today 9:31 AM',unread:true,link:{screen:'person',id:'p1',tab:'Texts'}},
 ];
 
 const offers = [
@@ -279,7 +281,7 @@ const tcFeed = [
   {who:'Chris Anderson · Harbor Capital',role:'Buyer',time:'Yesterday 5:40 PM',text:'"Wire going out first thing tomorrow." — EMD not yet received.'},
   {who:'Morgan Lane',role:'Dispo',time:'Yesterday 3:05 PM',text:'Assignment executed. Buyer: Harbor Capital · $238,500 · Assignment fee $24,500.'},
   {who:'Patricia Hale',role:'Seller',time:'Yesterday 1:22 PM',text:'Confirmed access code for inspection. Property vacant.'},
-  {who:'Diego Ortiz',role:'Acquisitions',time:'Aug 27',text:'Purchase contract executed at $214,000. EMD $2,500 to Northvale.'},
+  {who:'Marco Ortiz',role:'Acquisitions',time:'Aug 27',text:'Purchase contract executed at $214,000. EMD $2,500 to Northvale.'},
 ];
 
 // Action plans — multi-step follow-up sequences a seller can be enrolled in.
@@ -365,12 +367,12 @@ const reporting = {
   funnel:[['Lead → Contact','62%',62],['Contact → Offer','31%',31],['Offer → Contract','18%',18],['Contract → Close','84%',84]],
   activity:[['Calls','2,418'],['Talk time','196h 12m'],['Appointments','64'],['Follow-up attempts','4.8 avg']],
   leaderboard:[
-    {rep:'taylor',calls:684,talk:'58h 40m',contacts:312,offers:41,contracts:9,revenue:'$198,400',conv:'22.0%'},
-    {rep:'diego',calls:611,talk:'51h 05m',contacts:284,offers:36,contracts:7,revenue:'$164,900',conv:'19.4%'},
+    {rep:'dana',calls:684,talk:'58h 40m',contacts:312,offers:41,contracts:9,revenue:'$198,400',conv:'22.0%'},
+    {rep:'marco',calls:611,talk:'51h 05m',contacts:284,offers:36,contracts:7,revenue:'$164,900',conv:'19.4%'},
     {rep:'sam',calls:212,talk:'18h 22m',contacts:96,offers:11,contracts:2,revenue:'$41,500',conv:'18.2%'},
     {rep:'morgan',calls:402,talk:'33h 10m',contacts:190,offers:0,contracts:6,revenue:'$131,200',conv:'—'},
     {rep:'alex',calls:366,talk:'29h 48m',contacts:171,offers:0,contracts:4,revenue:'$88,600',conv:'—'},
-    {rep:'avery',calls:355,talk:'23h 29m',contacts:150,offers:0,contracts:3,revenue:'$63,200',conv:'—'},
+    {rep:'kay',calls:355,talk:'23h 29m',contacts:150,offers:0,contracts:3,revenue:'$63,200',conv:'—'},
   ],
   sources:[['Google PPC',38,'$118'],['Direct Mail',22,'$196'],['Facebook PPC',18,'$104'],['Cold Call',10,'$61'],['Referral',7,'$0'],['Website',5,'$88']],
   monthly:[42,55,48,61,70,66,74,82,79,88,91,96],
@@ -380,7 +382,7 @@ const automation = {
   trigger:'New Lead Created',
   conditions:['Source = Google PPC','Market = San Antonio'],
   steps:[
-    {when:'Immediately',type:'Text',text:'Send SMS · "Hi {first}, this is Taylor with Acme Homes — got your request about {address}…"'},
+    {when:'Immediately',type:'Text',text:'Send SMS · "Hi {first}, this is Dana with Acme Homes — got your request about {address}…"'},
     {when:'Immediately',type:'Call Task',text:'Create call task · assigned round-robin (Acquisitions)'},
     {when:'After 3 minutes',type:'Branch',text:'If no outbound call → Notify Manager (Sam) via Slack'},
     {when:'After 15 minutes',type:'Text',text:'If no contact → second SMS'},
@@ -407,38 +409,38 @@ const calendar = [
 // "minutes ago" (ascending = older), which is what the record timelines sort on.
 const communications = [
   // p1 · Kara Mitchell · 123 Oakview Drive
-  {id:'c1',personId:'p1',channel:'call',dir:'out',party:'Kara Mitchell',user:'taylor',ts:42,time:'Today 9:42 AM',preview:'Outbound call · 4m 12s — walked the revised numbers and the Sept 30 timeline.',dur:'4m 12s'},
-  {id:'c2',personId:'p1',channel:'sms',dir:'in',party:'Kara Mitchell',user:null,ts:53,time:'Today 9:31 AM',preview:'Hi Taylor, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.'},
-  {id:'c3',personId:'p1',channel:'sms',dir:'out',party:'Kara Mitchell',user:'taylor',ts:1010,time:'Yesterday 3:40 PM',preview:`Kara, here is the written offer we discussed: ${DEMO_RECORD_SIGN_URL} No obligation. Happy to walk through it whenever.`},
-  {id:'c4',personId:'p1',channel:'email',dir:'out',party:'Kara Mitchell',user:'taylor',ts:2900,time:'Aug 23 · 10:04 AM',preview:'"How our process works" — intro packet sent. Opened twice.'},
-  {id:'c5',personId:'p1',channel:'call',dir:'out',party:'Kara Mitchell',user:'taylor',ts:3100,time:'Aug 22 · 9:20 AM',preview:'First contact · 6m 48s — confirmed motivation (relocation) and co-heir brother in Phoenix.',dur:'6m 48s'},
+  {id:'c1',personId:'p1',channel:'call',dir:'out',party:'Kara Mitchell',user:'dana',ts:42,time:'Today 9:42 AM',preview:'Outbound call · 4m 12s — walked the revised numbers and the Sept 30 timeline.',dur:'4m 12s'},
+  {id:'c2',personId:'p1',channel:'sms',dir:'in',party:'Kara Mitchell',user:null,ts:53,time:'Today 9:31 AM',preview:'Hi Dana, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.'},
+  {id:'c3',personId:'p1',channel:'sms',dir:'out',party:'Kara Mitchell',user:'dana',ts:1010,time:'Yesterday 3:40 PM',preview:`Kara, here is the written offer we discussed: ${DEMO_RECORD_SIGN_URL} No obligation. Happy to walk through it whenever.`},
+  {id:'c4',personId:'p1',channel:'email',dir:'out',party:'Kara Mitchell',user:'dana',ts:2900,time:'Aug 23 · 10:04 AM',preview:'"How our process works" — intro packet sent. Opened twice.'},
+  {id:'c5',personId:'p1',channel:'call',dir:'out',party:'Kara Mitchell',user:'dana',ts:3100,time:'Aug 22 · 9:20 AM',preview:'First contact · 6m 48s — confirmed motivation (relocation) and co-heir brother in Phoenix.',dur:'6m 48s'},
 
   // p2 · Ronald Moore · 1803 Cypress Lane
   {id:'c6',personId:'p2',channel:'sms',dir:'in',party:'Ronald Moore',user:null,ts:180,time:'Today 8:56 AM',preview:'Got the offer. Thinking it over with my wife tonight.'},
-  {id:'c7',personId:'p2',channel:'email',dir:'out',party:'Ronald Moore',user:'diego',ts:1500,time:'Yesterday 11:02 AM',preview:'Offer summary — $186,000, close in 21 days, we cover all closing costs.'},
-  {id:'c8',personId:'p2',channel:'call',dir:'out',party:'Ronald Moore',user:'diego',ts:2880,time:'Sept 2 · 2:14 PM',preview:'Outbound call · 8m 03s — tenant situation and turnover costs.',dur:'8m 03s'},
+  {id:'c7',personId:'p2',channel:'email',dir:'out',party:'Ronald Moore',user:'marco',ts:1500,time:'Yesterday 11:02 AM',preview:'Offer summary — $186,000, close in 21 days, we cover all closing costs.'},
+  {id:'c8',personId:'p2',channel:'call',dir:'out',party:'Ronald Moore',user:'marco',ts:2880,time:'Sept 2 · 2:14 PM',preview:'Outbound call · 8m 03s — tenant situation and turnover costs.',dur:'8m 03s'},
 
   // p4 · Derek Ross · 81 Meadow Lane
   {id:'c9',personId:'p4',channel:'email',dir:'in',party:'Derek Ross',user:null,ts:1400,time:'Yesterday 12:20 PM',preview:'Re: Repair breakdown — can you itemize the foundation piece?'},
-  {id:'c10',personId:'p4',channel:'email',dir:'out',party:'Derek Ross',user:'taylor',ts:1600,time:'Yesterday 9:40 AM',preview:'Repair breakdown attached — $29,500 total, foundation is the largest line.'},
-  {id:'c11',personId:'p4',channel:'call',dir:'out',party:'Derek Ross',user:'taylor',ts:4300,time:'Sept 1 · 4:05 PM',preview:'Outbound call · 11m 20s — attorney needs to sign off before Sept 20.',dur:'11m 20s'},
+  {id:'c10',personId:'p4',channel:'email',dir:'out',party:'Derek Ross',user:'dana',ts:1600,time:'Yesterday 9:40 AM',preview:'Repair breakdown attached — $29,500 total, foundation is the largest line.'},
+  {id:'c11',personId:'p4',channel:'call',dir:'out',party:'Derek Ross',user:'dana',ts:4300,time:'Sept 1 · 4:05 PM',preview:'Outbound call · 11m 20s — attorney needs to sign off before Sept 20.',dur:'11m 20s'},
 
   // p5 · Andrea Lopez · 44 Benton Court
-  {id:'c12',personId:'p5',channel:'call',dir:'in',party:'Andrea Lopez',user:'diego',ts:95,time:'Today 8:18 AM',preview:'Inbound call · 3m 41s — confirming inspection access for Aug 26.',dur:'3m 41s'},
+  {id:'c12',personId:'p5',channel:'call',dir:'in',party:'Andrea Lopez',user:'marco',ts:95,time:'Today 8:18 AM',preview:'Inbound call · 3m 41s — confirming inspection access for Aug 26.',dur:'3m 41s'},
   {id:'c13',personId:'p5',channel:'email',dir:'out',party:'Andrea Lopez',user:'casey',ts:1450,time:'Yesterday 10:15 AM',preview:'Probate letters testamentary received by title. Closing still Sept 12.'},
 
   // p6 · Patricia Hale · 2207 Willow Street (dispo + TC record)
-  {id:'c14',personId:'p6',channel:'sms',dir:'out',party:'Patricia Hale',user:'diego',ts:1200,time:'Yesterday 2:10 PM',preview:'Patricia — inspection is done, no surprises. Still on track for Sept 22.'},
-  {id:'c15',personId:'p6',channel:'call',dir:'in',party:'Patricia Hale',user:'diego',ts:1330,time:'Yesterday 1:22 PM',preview:'Inbound call · 2m 05s — confirmed access code for inspection, property vacant.',dur:'2m 05s'},
+  {id:'c14',personId:'p6',channel:'sms',dir:'out',party:'Patricia Hale',user:'marco',ts:1200,time:'Yesterday 2:10 PM',preview:'Patricia — inspection is done, no surprises. Still on track for Sept 22.'},
+  {id:'c15',personId:'p6',channel:'call',dir:'in',party:'Patricia Hale',user:'marco',ts:1330,time:'Yesterday 1:22 PM',preview:'Inbound call · 2m 05s — confirmed access code for inspection, property vacant.',dur:'2m 05s'},
   {id:'c16',personId:'p6',buyerId:'b1',channel:'sms',dir:'in',party:'Chris Anderson · Harbor Capital',user:null,ts:1440,time:'Yesterday 11:30 AM',preview:'Can we get in Willow tomorrow at 2:30? Bringing my GC.'},
   {id:'c17',personId:'p6',channel:'email',dir:'in',party:'Northvale Title',user:null,ts:130,time:'Today 10:12 AM',preview:'Commitment issued. Schedule B exception #6 (utility easement) flagged for review.'},
   {id:'c18',personId:'p6',channel:'email',dir:'out',party:'Patricia Hale',user:'casey',ts:170,time:'Today 9:12 AM',preview:'Assignment addendum sent for your initials — page 8 is the only one outstanding.'},
   {id:'c19',personId:'p6',buyerId:'b1',channel:'call',dir:'out',party:'Chris Anderson · Harbor Capital',user:'morgan',ts:1580,time:'Yesterday 3:05 PM',preview:'Outbound call · 5m 12s — assignment executed at $238,500, fee $24,500.',dur:'5m 12s'},
-  {id:'c20',personId:'p6',channel:'call',dir:'out',party:'Patricia Hale',user:'diego',ts:11500,time:'Aug 27 · 1:40 PM',preview:'Outbound call · 9m 30s — purchase contract executed at $214,000.',dur:'9m 30s'},
+  {id:'c20',personId:'p6',channel:'call',dir:'out',party:'Patricia Hale',user:'marco',ts:11500,time:'Aug 27 · 1:40 PM',preview:'Outbound call · 9m 30s — purchase contract executed at $214,000.',dur:'9m 30s'},
 
   // p7 · Gary Whitfield · 615 Lake Ridge Drive
-  {id:'c21',personId:'p7',channel:'voicemail',dir:'out',party:'Gary Whitfield',user:'taylor',ts:2900,time:'Sept 2 · 9:15 AM',preview:'Voicemail left — offer expires Tuesday, asked for a callback.'},
-  {id:'c22',personId:'p7',channel:'email',dir:'out',party:'Gary Whitfield',user:'taylor',ts:5800,time:'Aug 31 · 3:22 PM',preview:'Offer $188,000 — good through Tuesday Sept 9.'},
+  {id:'c21',personId:'p7',channel:'voicemail',dir:'out',party:'Gary Whitfield',user:'dana',ts:2900,time:'Sept 2 · 9:15 AM',preview:'Voicemail left — offer expires Tuesday, asked for a callback.'},
+  {id:'c22',personId:'p7',channel:'email',dir:'out',party:'Gary Whitfield',user:'dana',ts:5800,time:'Aug 31 · 3:22 PM',preview:'Offer $188,000 — good through Tuesday Sept 9.'},
 
   // p8 · Linda Barnes · 388 Pine Terrace (TC record)
   {id:'c23',personId:'p8',channel:'email',dir:'in',party:'Northvale Title',user:null,ts:170,time:'Today 7:02 AM',preview:'Closing disclosure ready for review — Pine Terrace.'},
@@ -447,7 +449,7 @@ const communications = [
   {id:'c26',personId:'p8',channel:'email',dir:'out',party:'Linda Barnes',user:'casey',ts:7200,time:'Aug 30 · 10:00 AM',preview:'Settlement statement draft attached for your review.'},
 
   // p9 · Miguel Santos · 1520 Easton Avenue
-  {id:'c27',personId:'p9',channel:'call',dir:'out',party:'Miguel Santos',user:'taylor',ts:1500,time:'Yesterday 10:30 AM',preview:'Outbound call · 7m 02s — 2 offers in, reviewing today.',dur:'7m 02s'},
+  {id:'c27',personId:'p9',channel:'call',dir:'out',party:'Miguel Santos',user:'dana',ts:1500,time:'Yesterday 10:30 AM',preview:'Outbound call · 7m 02s — 2 offers in, reviewing today.',dur:'7m 02s'},
   {id:'c28',personId:'p9',channel:'sms',dir:'in',party:'Miguel Santos',user:null,ts:2950,time:'Sept 2 · 8:40 AM',preview:'Taxes are due end of month, need this closed by the 18th.'},
 
   // p10 · Marvin Cole · 910 Cedar Way
@@ -456,17 +458,17 @@ const communications = [
 
   // p11 · Teresa Vance · 7302 Sagebrush Ct
   {id:'c31',personId:'p11',channel:'sms',dir:'in',party:'Teresa Vance',user:null,ts:300,time:'Today 7:05 AM',preview:'Not ready yet but keep me posted on values in Plano.'},
-  {id:'c32',personId:'p11',channel:'call',dir:'out',party:'Teresa Vance',user:'diego',ts:4400,time:'Sept 1 · 3:15 PM',preview:'Outbound call · 4m 40s — exploring options, 6 month timeline.',dur:'4m 40s'},
+  {id:'c32',personId:'p11',channel:'call',dir:'out',party:'Teresa Vance',user:'marco',ts:4400,time:'Sept 1 · 3:15 PM',preview:'Outbound call · 4m 40s — exploring options, 6 month timeline.',dur:'4m 40s'},
 
   // p12 · Harold Kim · 9021 Brookhollow Dr
   {id:'c33',personId:'p12',channel:'voicemail',dir:'in',party:'Harold Kim',user:null,ts:1350,time:'Yesterday 1:05 PM',preview:'Voicemail · 0:48 — "Confirming Saturday at 10, call me back."'},
-  {id:'c34',personId:'p12',channel:'call',dir:'out',party:'Harold Kim',user:'taylor',ts:1300,time:'Yesterday 2:00 PM',preview:'Outbound call · 5m 55s — walkthrough set for Saturday 10:00.',dur:'5m 55s'},
+  {id:'c34',personId:'p12',channel:'call',dir:'out',party:'Harold Kim',user:'dana',ts:1300,time:'Yesterday 2:00 PM',preview:'Outbound call · 5m 55s — walkthrough set for Saturday 10:00.',dur:'5m 55s'},
 
   // p13 · Denise Carter · 318 Harvest Moon
-  {id:'c35',personId:'p13',channel:'call',dir:'out',party:'Denise Carter',user:'diego',ts:4300,time:'Sept 1 · 11:10 AM',preview:'Outbound call · 3m 10s — not urgent, 12 month horizon. Long-term nurture.',dur:'3m 10s'},
+  {id:'c35',personId:'p13',channel:'call',dir:'out',party:'Denise Carter',user:'marco',ts:4300,time:'Sept 1 · 11:10 AM',preview:'Outbound call · 3m 10s — not urgent, 12 month horizon. Long-term nurture.',dur:'3m 10s'},
 
   // p14 · Bruce Tanner · 5518 Ridgecrest Rd
-  {id:'c36',personId:'p14',channel:'call',dir:'out',party:'Bruce Tanner',user:'taylor',ts:17000,time:'Aug 23 · 2:30 PM',preview:'Outbound call · 2m 05s — listed with an agent, closing the file.',dur:'2m 05s'},
+  {id:'c36',personId:'p14',channel:'call',dir:'out',party:'Bruce Tanner',user:'dana',ts:17000,time:'Aug 23 · 2:30 PM',preview:'Outbound call · 2m 05s — listed with an agent, closing the file.',dur:'2m 05s'},
 ];
 
 // TC checklists — the Acme Homes contract-to-close templates, one per deal type.

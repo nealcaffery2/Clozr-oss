@@ -166,7 +166,7 @@ eq('reroute: already there', reroute(book, { deal_id: 4, routed_by: 'rule' }, st
 {
   // A wholesaler partner on many houses; the house the thread is about was archived that morning.
   const apache = deal(21, 17, '2919 apache ave');
-  const dunn = deal(22, 17, '2666 Quail Run rd');
+  const dunn = deal(22, 17, '2666 quail meadow rd');
   const depot = deal(23, 2360, '311 depot st');
   const partner: Book = {
     ...book,
@@ -184,7 +184,7 @@ eq('reroute: already there', reroute(book, { deal_id: 4, routed_by: 'rule' }, st
     linkFor(partner, ['casey@yourcompany.com', 'chris@yourcompany.com', 'sam@yourcompany.com', 'morgan@yourcompany.com'], 'Properties from Connor', false, 'New ones: 311 Depot Street, 40 Elm Way, 9 Lake Rd'),
     emptyLink());
   eq('team-only note with the street in the subject still files', linkFor(partner, ['casey@yourcompany.com', 'chris@yourcompany.com'], 'Comps for 311 Depot St').deal_id, 23);
-  eq('partner email naming one of their houses files there', linkFor(partner, ['buyerhomes@gmail.com'], 'Re: 2666 Quail Run Rd photos').deal_id, 22);
+  eq('partner email naming one of their houses files there', linkFor(partner, ['buyerhomes@gmail.com'], 'Re: 2666 Quail Meadow Rd photos').deal_id, 22);
 }
 eq('names a street: suffix after the number', namesStreet('Re: 1317 E 3RD Street, Jacksonville'), true);
 eq('names a street: no suffix is not one', namesStreet('Re: 3 bed 2 bath, offer'), false);

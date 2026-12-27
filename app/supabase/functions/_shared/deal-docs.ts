@@ -80,7 +80,7 @@ export function isJunkAttachment(fileName: string, contentType: string, bytes: n
  * under contract with the seller. A file named "Purchase Assignment" goes out
  * to buyers to sign and comes back from deals that fell through, so on its own
  * it put houses with no buyer at Buyer Under Contract (1317 E 3rd St, 405
- * Birchwood Ave, 8523 N Juniper St three times), each moved back by hand.
+ * Example Ave, 8523 N Sample St three times), each moved back by hand.
  */
 export function stageFromDoc(stage: string | null, type: DocType, toSeller: boolean, hasBuyer = false): string | null {
   const cur = stage ?? 'Prospect';

@@ -10,14 +10,14 @@ const buyer = (p: Partial<CampaignBuyer>): CampaignBuyer => ({
   buyerType: null, notes: null, source: null, lastActivityAt: null, ...p,
 });
 const data: CampaignData = {
-  deal: { id: 9, sellerId: 1, price: 200000, updatedAt: '2026-09-01', address: '1 Main St', city: 'Dallas', zip: '75211', lat: 32.75, lng: -96.9, sqft: 1500, beds: 3, baths: 2, propertyType: 'Single Family' },
+  deal: { id: 9, sellerId: 1, price: 200000, contract: 180000, marketedPrice: 200000, updatedAt: '2026-09-01', address: '1 Main St', city: 'Dallas', state: 'TX', zip: '75211', lat: 32.75, lng: -96.9, sqft: 1500, beds: 3, baths: 2, propertyType: 'Single Family' },
   buyers: [
     buyer({}),
     buyer({ id: 2, name: 'Pat Lee', phone: null, notes: 'Past purchase: 5 Elm' }),
     buyer({ id: 3, name: 'Blocked', blacklisted: true }),
     buyer({ id: 4, name: 'Sam Roe', wantsFollowUps: false }),
     buyer({ id: 5, name: 'Found', status: 'Prospect', tags: ['buyer-prospect'], source: 'genius' }),
-    buyer({ id: 6, name: 'Riley Agent', tags: ['realtors'], buyerType: 'realtors', cities: ['Dallas'], markets: ['Dallas'] }),
+    buyer({ id: 6, name: 'Riley Agent', tags: ['realtors'], buyerType: 'realtors', cities: ['Dallas'], markets: ['Dallas, TX'] }),
     buyer({ id: 7, name: 'Window Shopper', tags: ['secret-blacklist'] }),
   ],
   matches: [], offers: [], runs: [], inbound: [], photos: [], templates: [], gmail: [],

@@ -37,7 +37,7 @@ import { fillOnly } from '../_shared/flat.ts';
 import { marketSigninUrl, signinEmail, signinText } from '../_shared/market-signin.ts';
 import { sendResend, transactionalFrom } from '../_shared/resend.ts';
 import { signingResendEnv } from '../_shared/workspace-email.ts';
-import { hideStreet, isBuyerPhoto, lockCard, mentionsStreet, toMarketCard } from '../_shared/marketplace-public.ts';
+import { buyerPhotoSet, buyerPrice, hideStreet, isBuyerPhoto, lockCard, mediaKind, mentionsStreet, toMarketCard, type MarketMedia } from '../_shared/marketplace-public.ts';
 import { ALLOW_HEADERS, HARDENING, clientIp, corsFor, jsonWith, rateLimit, serverError, tooMany } from '../_shared/security.ts';
 
 type Any = any;
@@ -48,9 +48,11 @@ const unb64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replac
 
 // ------------------------------------------------------------ the link token
 
+let signingKey: Promise<CryptoKey> | undefined;
+
 async function hmac(data: string): Promise<Uint8Array> {
   const secret = Deno.env.get('LISTING_SECRET') || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-  const key = await crypto.subtle.importKey('raw', enc.encode(`clozr.listing.v1:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const key = await (signingKey ??= crypto.subtle.importKey('raw', enc.encode(`clozr.listing.v1:${secret}`), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']));
   return new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(data)));
 }
 
@@ -107,6 +109,37 @@ export async function readAccessToken(token: unknown): Promise<AccessClaim | nul
   } catch { return null; }
 }
 
+/**
+ * Full-inventory share link: a rep mints it from the dispo tab and pastes it
+ * anywhere. Whoever holds it sees full marketplace cards (street address, every
+ * photo, COMPR report) until it expires. It names no buyer, so it can never
+ * send an offer or an inquiry; those still need the buyers list. Signed under
+ * its own prefix so it can't be replayed as an access or campaign token.
+ */
+export type ShareClaim = { w: number; e: number };
+export const SHARE_DAYS = 14;
+
+export async function shareToken(w: number, days = SHARE_DAYS): Promise<string> {
+  const body = b64url(enc.encode(JSON.stringify({ w, e: Math.floor(Date.now() / 1000) + days * 86400 })));
+  return `${body}.${b64url((await hmac(`share:${body}`)).slice(0, 18))}`;
+}
+
+export async function readShareToken(token: unknown): Promise<ShareClaim | null> {
+  if (typeof token !== 'string' || token.length > 400) return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const want = b64url((await hmac(`share:${body}`)).slice(0, 18));
+  if (want.length !== sig.length) return null;
+  let diff = 0;
+  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);
+  if (diff) return null;
+  try {
+    const c = JSON.parse(new TextDecoder().decode(unb64url(body))) as ShareClaim;
+    if (!Number.isFinite(c.w) || !Number.isFinite(c.e)) return null;
+    return c.e * 1000 > Date.now() ? c : null;
+  } catch { return null; }
+}
+
 const phoneKey = (raw: unknown): string | null => {
   const d = String(raw ?? '').replace(/\D/g, '');
   if (d.length === 10) return '+1' + d;
@@ -159,7 +192,8 @@ function page(o: {
   const title = headline || (link.show_address ? prop?.line1 : null) || (place ? `Investment property in ${place}` : 'Investment property');
   const rawDesc = String(link.description || deal.marketing_description || '');
   const description = hidden ? hideStreet(rawDesc, prop?.line1, place || 'this area') : rawDesc;
-  const price = money(deal.asking_price ?? deal.marketed_price ?? deal.offer_amount);
+  // Marketed price, else contract + $20K; never the bare contract (buyerPrice).
+  const price = money(buyerPrice(deal.marketed_price, deal.offer_amount));
   const arv = deal.arv_low && deal.arv_high
     ? `${money(deal.arv_low)} – ${money(deal.arv_high)}`
     : money(deal.arv);
@@ -458,7 +492,36 @@ const notFound = () =>
 <p style="color:#7c746a;margin:0">The link may have expired, or the deal may already be spoken for. Reply to the message you received and the rep will help.</p>
 </div>`, 404);
 
+/** Every row of a query, 1000 at a time (the API's cap per request). */
+async function allRows(page: (from: number, to: number) => PromiseLike<{ data: Any[] | null }>, max = 20000): Promise<{ data: Any[] }> {
+  const out: Any[] = [];
+  for (let from = 0; from < max; from += 1000) {
+    const { data } = await page(from, from + 999);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return { data: out };
+}
+
+/**
+ * A Google ID token (Sign in with Google) checked with Google: issued to our
+ * client id, not expired, email verified. Null on anything else.
+ */
+async function googleIdentity(credential: unknown): Promise<{ email: string; name: string } | null> {
+  const clientId = Deno.env.get('GOOGLE_CLIENT_ID');
+  if (!clientId || typeof credential !== 'string' || credential.length > 4096) return null;
+  const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(credential), { signal: AbortSignal.timeout(8000) }).catch(() => null);
+  if (!r?.ok) return null;
+  const t = await r.json().catch(() => null) as Record<string, string> | null;
+  if (!t || t.aud !== clientId || !['accounts.google.com', 'https://accounts.google.com'].includes(t.iss)) return null;
+  if (String(t.email_verified) !== 'true' || !t.email || Number(t.exp) * 1000 < Date.now()) return null;
+  return { email: t.email.trim().toLowerCase(), name: String(t.name || '').trim() };
+}
+
 const MARKET_STAGES = new Set(['Ready To Market', 'Under Contract Seller', 'Buyer Under Contract']);
+const SAMPLE_DEAL = 'https://www.yourcompany.com/marketplace/deal';
+/** The public marketplace lists only deals a buyer can still get. A buyer under contract is spoken for, so it leaves the feed (a rep's direct link still opens it). */
+const FEED_STAGES = new Set(['Ready To Market', 'Under Contract Seller']);
 
 /**
  * The workspace whose deals the public marketplace shows: MARKETPLACE_WORKSPACE_ID
@@ -528,7 +591,7 @@ Deno.serve(async (req) => {
       if (!link) return json({ ok: true });
 
       const claim = await readListingToken(b.t ?? null);
-      const buyerId = claim && claim.d === link.deal_id ? claim.b : null;
+      const buyerId = claim && claim.d === Number(link.deal_id) && claim.w === Number(link.workspace_id) ? claim.b : null;
 
       await admin.rpc('dispo_public_view', {
         p_link_id: link.id,
@@ -556,7 +619,7 @@ Deno.serve(async (req) => {
       if (!link.allow_offers) return json({ error: 'This listing is not taking offers.' }, 400);
 
       const linkClaim = await readListingToken(b.t ?? null);
-      const buyerId = linkClaim && linkClaim.d === link.deal_id
+      const buyerId = linkClaim && linkClaim.d === Number(link.deal_id) && linkClaim.w === Number(link.workspace_id)
         ? linkClaim.b
         : market && market.w === Number(link.workspace_id) ? market.b : null;
       if (!buyerId) {
@@ -573,7 +636,7 @@ Deno.serve(async (req) => {
       if (b.financing) terms.financing = String(b.financing).slice(0, 120);
       if (b.close_days) terms.close_days = String(b.close_days).slice(0, 20);
       if (b.emd) terms.emd = String(b.emd).slice(0, 40);
-      if (market) terms.via = 'marketplace';
+      if (market || b.via === 'marketplace') terms.via = 'marketplace';
 
       const { data, error } = await admin.rpc('dispo_public_offer', {
         p_link_id: link.id,
@@ -628,11 +691,10 @@ Deno.serve(async (req) => {
       }
       buyerIds = Array.from(new Set(buyerIds)).slice(0, 2000);
 
-      const links: Record<string, string> = {};
-      for (const id of buyerIds) {
+      const links = Object.fromEntries(await Promise.all(buyerIds.map(async (id) => {
         const t = await listingToken({ w: Number(link.workspace_id), d: dealId, b: id });
-        links[String(id)] = `${base}/${link.slug}?t=${encodeURIComponent(t)}`;
-      }
+        return [String(id), `${base}/${link.slug}?t=${encodeURIComponent(t)}`];
+      })));
 
       return json({ ok: true, slug: link.slug, url: `${base}/${link.slug}`, links });
     }
@@ -720,6 +782,50 @@ Deno.serve(async (req) => {
       });
     }
 
+    // -------------------------------------------------- Google sign-in
+    // "Continue with Google" on yourcompany.com. Google proves the email, so
+    // this both joins the buyers list (name and email from Google) and signs
+    // the buyer in at once. The client id is public; the site asks for it here.
+    if (path === 'google-config' && req.method === 'GET') {
+      return json({ clientId: Deno.env.get('GOOGLE_CLIENT_ID') ?? null });
+    }
+    if (path === 'google' && req.method === 'POST') {
+      const limit = await rateLimit(admin, `listing:google:${ip}`, 30, 3600);
+      if (!limit.allowed) return tooMany(cors, limit);
+      const b = await req.json().catch(() => ({})) as Any;
+      const g = await googleIdentity(b.credential);
+      if (!g) return json({ error: 'Google sign-in did not go through. Try again.' }, 401);
+      const workspaceId = await marketplaceWorkspaceId(admin);
+      if (!workspaceId) return json({ error: 'marketplace is not available' }, 400);
+      const { data: found } = await admin.from('buyers').select('id, name, blacklisted_at')
+        .eq('workspace_id', workspaceId).ilike('email', g.email).order('id').limit(1);
+      let buyer = (found ?? [])[0] as { id: number; name?: string | null; blacklisted_at?: string | null } | undefined;
+      if (buyer?.blacklisted_at) return json({ error: 'This account cannot sign in. Call (830) 555-0178.' }, 403);
+      let created = false;
+      if (!buyer) {
+        const { data, error } = await admin.rpc('buyers_list_opt_in', {
+          p_workspace_id: workspaceId, p_name: (g.name || g.email.split('@')[0]).slice(0, 120), p_email: g.email.slice(0, 200),
+          p_phone: null, p_markets: [], p_strategy: null, p_sms_ok: false, p_deal_id: null,
+        });
+        if (error) throw error;
+        const row = data as { buyer_id?: number; created?: boolean } | null;
+        if (!Number.isFinite(Number(row?.buyer_id))) return json({ error: 'We could not add you to the list right now.' }, 503);
+        buyer = { id: Number(row!.buyer_id), name: g.name };
+        created = !!row?.created;
+        // Same tags as the website form (buyers-list), plus where they came from.
+        const { data: cur } = await admin.from('buyers').select('tags, source').eq('id', buyer.id).maybeSingle();
+        const tags = [...new Set([...((cur?.tags as string[] | null) ?? []), 'buyers-list', 'google-signup'])];
+        await admin.from('buyers').update({ tags, ...(cur?.source ? {} : { source: 'website-google' }) }).eq('id', buyer.id).eq('workspace_id', workspaceId);
+        await admin.from('activity').insert({ workspace_id: workspaceId, entity_type: 'buyer', entity_id: buyer.id, kind: 'engagement', title: 'Joined the buyers list with Google', body: 'From yourcompany.com' });
+      }
+      return json({
+        ok: true, created, buyer_id: buyer.id,
+        access: await accessToken(Number(workspaceId), Number(buyer.id)),
+        name: String(buyer.name || g.name || '').split(/\s+/)[0],
+        email: g.email,
+      });
+    }
+
     // -------------------------------------------------- marketplace log-in
     // A buyer who already joined types the email or phone they joined with,
     // and the access link goes to that email or phone. The token is never
@@ -742,7 +848,10 @@ Deno.serve(async (req) => {
       // A cap per buyer as well as per IP, so nobody can flood one inbox or phone with links.
       const perBuyer = await rateLimit(admin, `listing:access-send:${buyer.id}`, 5, 3600);
       if (!perBuyer.allowed) return tooMany(cors, perBuyer);
-      const link = marketSigninUrl(appUrl(), await accessToken(Number(workspaceId), Number(buyer.id)), buyer.name);
+      // Asked from yourcompany.com/marketplace: the link lands back there
+      // (same /marketplace#access= shape), not in the app's marketplace.
+      const home = b.from === 'site' ? 'https://www.yourcompany.com' : appUrl();
+      const link = marketSigninUrl(home, await accessToken(Number(workspaceId), Number(buyer.id)), buyer.name);
       // The channel they typed first; the other one on file if that cannot go.
       const order: ('email' | 'text')[] = email ? ['email', 'text'] : ['text', 'email'];
       for (const via of order) {
@@ -792,49 +901,96 @@ Deno.serve(async (req) => {
       return json({ ok: true });
     }
 
+    // -------------------------------------------------- inventory share link
+    if (path === 'share' && req.method === 'POST') {
+      const auth = req.headers.get('authorization') ?? '';
+      if (!/^Bearer\s+\S+/i.test(auth)) return json({ error: 'sign in first' }, 401);
+      const asUser = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_ANON_KEY')!, {
+        auth: { persistSession: false },
+        global: { headers: { Authorization: auth } },
+      });
+      const { data: who } = await asUser.auth.getUser();
+      if (!who?.user) return json({ error: 'sign in first' }, 401);
+      const workspaceId = await marketplaceWorkspaceId(admin);
+      if (!workspaceId) return json({ error: 'no marketplace workspace' }, 400);
+      const { data: member } = await admin.from('workspace_members').select('role')
+        .eq('workspace_id', workspaceId).eq('user_id', who.user.id).maybeSingle();
+      if (!member) return json({ error: 'Only the Acme Homes team can share the inventory.' }, 403);
+      const limit = await rateLimit(admin, `listing:share:${who.user.id}`, 60, 3600);
+      if (!limit.allowed) return tooMany(cors, limit);
+      const b = await req.json().catch(() => ({})) as Any;
+      const days = Math.min(60, Math.max(1, Math.round(Number(b.days) || SHARE_DAYS)));
+      const token = await shareToken(Number(workspaceId), days);
+      return json({ ok: true, token, days, expires_at: new Date(Date.now() + days * 86400_000).toISOString() });
+    }
+
     // -------------------------------------------------- marketplace
     if ((path === 'market' || path === 'market.json') && req.method === 'GET') {
       // Every lookup that does not need the one before it runs beside it: the
       // feed used to make six round trips in a row (rate limit, workspace,
       // links, deals, properties, photos), which is most of the wait before
       // the first card paints.
-      const [limit, workspaceId, claim] = await Promise.all([
-        rateLimit(admin, `listing:market:${ip}`, 60, 3600),
+      const [limit, workspaceId, claim, share, listingClaim] = await Promise.all([
+        // yourcompany.com/marketplace, /deal and /inventory each read this from
+        // the browser, so one office or carrier IP can pass 60 page loads an hour.
+        rateLimit(admin, `listing:market:${ip}`, 300, 3600),
         marketplaceWorkspaceId(admin),
         path === 'market.json' ? readAccessToken(url.searchParams.get('access')) : Promise.resolve(null),
+        path === 'market.json' ? readShareToken(url.searchParams.get('share')) : Promise.resolve(null),
+        path === 'market.json' ? readListingToken(url.searchParams.get('t')) : Promise.resolve(null),
       ]);
       if (!limit.allowed) return tooMany(cors, limit);
       if (!workspaceId) return path === 'market.json' ? json({ ok: true, member: false, deals: [] }) : Response.redirect(`${appUrl()}/marketplace`, 302);
-      const { data: links } = await admin.from('deal_public_links')
+      const id = Number(url.searchParams.get('deal'));
+      const requested = Number.isSafeInteger(id) && id > 0 ? id : null;
+      const trackedId = listingClaim && listingClaim.w === Number(workspaceId) && listingClaim.d === requested ? requested : null;
+      const feedLinks = () => admin.from('deal_public_links')
         .select('id, workspace_id, deal_id, slug, headline, description, show_address, allow_offers, view_count, created_at')
-        .eq('workspace_id', workspaceId).eq('active', true).eq('on_marketplace', true).order('updated_at', { ascending: false }).limit(80);
+        .eq('workspace_id', workspaceId).eq('active', true).eq('on_marketplace', true)
+        .or(`expires_at.is.null,expires_at.gt.${new Date().toISOString()}`);
+      const [{ data: recent }, { data: selected }] = await Promise.all([
+        feedLinks().order('updated_at', { ascending: false }).limit(80),
+        requested === null ? Promise.resolve({ data: null }) : feedLinks().eq('deal_id', requested).order('updated_at', { ascending: false }).limit(1).maybeSingle(),
+      ]);
+      const links = recent ?? [];
+      if (selected && !links.some((l: Any) => l.deal_id === selected.deal_id)) links.push(selected);
       const ids = (links ?? []).map((l: Any) => l.deal_id);
       // Photos are fetched for every linked deal alongside the deals themselves;
       // the few on a deal that left the market are dropped below. Capped: a
-      // COMPR set can hold 100 photos a deal and a card shows at most 24.
-      const [{ data: deals }, { data: photos }] = ids.length
+      // COMPR set can hold 100 photos a deal and a deal shows at most MARKET_PHOTOS.
+      const [{ data: deals }, { data: photos }, { data: mediaRows }] = ids.length
         ? await Promise.all([
           admin.from('deals').select('id, workspace_id, property_id, stage, asking_price, marketed_price, offer_amount, arv, rehab, hero_image_url, buyer_report_url, compr_cma_url, marketing_headline, marketing_description, underwrite_condition, occupancy_at_close, occupancy_notes, updated_at')
             .in('id', ids),
-          admin.from('deal_files').select('deal_id, url')
+          // Paged: the API returns at most 1000 rows a request, and one big
+          // deal's photos past that cut were silently missing.
+          allRows((from, to) => admin.from('deal_files').select('deal_id, url, name')
             .in('deal_id', ids).eq('kind', 'photo').eq('visible_to_buyers', true).not('url', 'is', null)
-            .order('is_cover', { ascending: false }).order('position', { ascending: true }).limit(4000),
+            .order('is_cover', { ascending: false }).order('position', { ascending: true }).order('id', { ascending: true }).range(from, to)),
+          // Video and 3D tour links a rep marked visible to buyers.
+          admin.from('deal_files').select('deal_id, url, name, content_type')
+            .in('deal_id', ids).in('kind', ['link', 'video', 'file']).eq('visible_to_buyers', true).not('url', 'is', null)
+            .order('position', { ascending: true }).limit(500),
         ])
-        : [{ data: [] }, { data: [] }];
-      const live = new Map((deals ?? []).filter((d: Any) => MARKET_STAGES.has(d.stage)).map((d: Any) => [d.id, d]));
+        : [{ data: [] }, { data: [] }, { data: [] }];
+      const mediaBy = new Map<number, MarketMedia[]>();
+      for (const f of mediaRows ?? []) {
+        const type = mediaKind(f.url, f.content_type);
+        if (!type) continue;
+        const list = mediaBy.get(f.deal_id) ?? [];
+        if (list.length < 12) list.push({ type, url: String(f.url).trim(), name: f.name ? String(f.name).slice(0, 80) : null });
+        mediaBy.set(f.deal_id, list);
+      }
+      const live = new Map((deals ?? []).filter((d: Any) => FEED_STAGES.has(d.stage)).map((d: Any) => [d.id, d]));
       const shown = (links ?? []).filter((l: Any) => live.has(l.deal_id));
       const propIds = [...new Set(shown.map((l: Any) => live.get(l.deal_id)?.property_id).filter(Boolean))];
       const { data: props } = propIds.length
         ? await admin.from('properties').select('id, line1, city, state, zip, county, beds, baths, sqft, lot_sqft, year_built, property_type, condition, lat, lng').in('id', propIds)
         : { data: [] };
       const propBy = new Map((props ?? []).map((p: Any) => [p.id, p]));
-      const photoBy = new Map<number, string[]>();
-      for (const p of photos ?? []) {
-        if (!isBuyerPhoto(p.url)) continue;
-        const list = photoBy.get(p.deal_id) ?? [];
-        if (list.length < 24 && !list.includes(p.url)) list.push(p.url);
-        photoBy.set(p.deal_id, list);
-      }
+      const rowsBy = new Map<number, { url: string; name?: string | null }[]>();
+      for (const p of photos ?? []) rowsBy.set(p.deal_id, [...(rowsBy.get(p.deal_id) ?? []), p]);
+      const photoBy = new Map<number, string[]>([...rowsBy].map(([id, rows]) => [id, buyerPhotoSet(rows)]));
       const cards = shown.map((l: Any) => {
         const d = live.get(l.deal_id);
         const p = d?.property_id ? propBy.get(d.property_id) : null;
@@ -875,12 +1031,24 @@ Deno.serve(async (req) => {
           listedAt: l.created_at || null,
           views: l.view_count,
           allowOffers: l.allow_offers !== false,
+          media: mediaBy.get(l.deal_id) ?? [],
         });
       });
       if (path === 'market.json') {
         // Signed-up buyers get the whole card; everyone else gets the teaser.
         const member = !!claim && claim.w === Number(workspaceId);
-        return json({ ok: true, member, deals: member ? cards : cards.map(lockCard), join: `${base}/join` });
+        // A rep's inventory link shows the full card too, but names no buyer.
+        const shared = !member && !!share && share.w === Number(workspaceId);
+        // The feed is public and carries no cookies, so any site may read it
+        // (yourcompany.com/marketplace and /inventory call it from the
+        // browser) even once ALLOWED_ORIGINS locks the rest of CLOZR down.
+        const tracked = trackedId !== null && selected && live.has(trackedId) ? selected : null;
+        return jsonWith({ ...cors, 'Access-Control-Allow-Origin': '*' })({
+          ok: true, member, shared, sharedUntil: shared ? new Date(share!.e * 1000).toISOString() : null,
+          trackedSlug: tracked?.slug ?? null,
+          deals: member || shared ? cards : cards.map((card) => tracked && card.deal_id === tracked.deal_id ? card : lockCard(card)),
+          join: `${base}/join`,
+        });
       }
       // The marketplace lives in the app now, behind the buyers-list sign-up.
       return Response.redirect(`${appUrl()}/marketplace`, 302);
@@ -902,7 +1070,19 @@ Deno.serve(async (req) => {
       const link = await linkBySlug(admin, path);
       if (!link) return notFound();
       const claim = await readListingToken(url.searchParams.get('t'));
-      const token = claim && claim.d === link.deal_id ? url.searchParams.get('t') : null;
+      const token = claim && claim.d === Number(link.deal_id) && claim.w === Number(link.workspace_id) ? url.searchParams.get('t') : null;
+      if (url.searchParams.get('marketplace') === '1' && link.on_marketplace) {
+        const [ws, { data: deal }] = await Promise.all([
+          marketplaceWorkspaceId(admin),
+          admin.from('deals').select('stage').eq('id', link.deal_id).maybeSingle(),
+        ]);
+        if (ws !== null && Number(link.workspace_id) === Number(ws) && deal && FEED_STAGES.has(deal.stage)) {
+          const destination = new URL(SAMPLE_DEAL);
+          destination.searchParams.set('id', String(link.deal_id));
+          if (token) destination.hash = new URLSearchParams({ t: token }).toString();
+          return json({ marketplace: destination.toString() });
+        }
+      }
       // CORS on the page too: the app's /deal route fetches this HTML from the
       // buyer's browser so the link a buyer gets is on the app's domain.
       const page = await renderDealPage(admin, link, token, base, false);
@@ -977,13 +1157,15 @@ async function renderDealPage(admin: Any, link: Any, token: string | null, base:
     : { data: null };
 
   const { data: photos } = await admin.from('deal_files')
-    .select('url, caption, is_cover, position')
+    .select('url, caption, name, is_cover, position')
     .eq('deal_id', link.deal_id).eq('kind', 'photo').eq('visible_to_buyers', true)
-    .order('is_cover', { ascending: false }).order('position', { ascending: true }).limit(40);
+    .order('is_cover', { ascending: false }).order('position', { ascending: true }).limit(200);
+  // Same one-set rule as the marketplace: our uploads, else COMPR's copies.
+  const keep = new Set(buyerPhotoSet((photos ?? []) as { url: string; name?: string | null }[], 40));
 
   return html(page({
     deal, prop, link,
-    photos: (photos ?? []).filter((p: Any) => typeof p.url === 'string' && /^https:\/\//.test(p.url)),
+    photos: (photos ?? []).filter((p: Any) => typeof p.url === 'string' && /^https:\/\//.test(p.url) && keep.has(p.url)),
     token,
     canOffer: !!link.allow_offers && !!token,
     base,

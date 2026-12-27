@@ -25,6 +25,7 @@ export function Bubble({
   receipt,
   faded = false,
   maxWidth = '72%',
+  msgId,
 }: {
   mine: boolean;
   /** Only the last bubble in a run gets a tail. */
@@ -36,6 +37,8 @@ export function Bubble({
   /** Still sending: drawn at 60% until the carrier takes it. */
   faded?: boolean;
   maxWidth?: string;
+  /** The message's id, for a notification to scroll to it and flash it (lib/msg-focus). */
+  msgId?: string;
 }) {
   const fill = mine ? 'var(--sms-out, #0b6fe6)' : 'var(--sms-in, #e9e9eb)';
   const color = mine ? 'var(--sms-out-text, #fff)' : 'var(--sms-in-text, #18181b)';
@@ -47,7 +50,7 @@ export function Bubble({
       // iOS spacing: 2px inside a run from one side, 10px where the run ends (the tailed bubble).
       style={{ alignSelf: mine ? 'flex-end' : 'flex-start', alignItems: mine ? 'flex-end' : 'flex-start', maxWidth, marginBottom: tail ? 10 : 2, opacity: faded ? 0.6 : 1 }}
     >
-      <div className={mine ? 'relative bubble bubble-out' : 'relative bubble bubble-in'} style={{ padding: '8px 13px', borderRadius: 18, background: fill, color, font: '400 16px/1.3 var(--sans)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+      <div data-msg={msgId} className={mine ? 'relative bubble bubble-out' : 'relative bubble bubble-in'} style={{ padding: '8px 13px', borderRadius: 18, background: fill, color, font: '400 16px/1.3 var(--sans)', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {children}
         {tail && (
           <>
@@ -79,7 +82,7 @@ export function Bubble({
         )}
       </div>
       {receipt && (
-        <span className="flex flex-col gap-[3px]" style={{ alignItems: mine ? 'flex-end' : 'flex-start', padding: mine ? '3px 4px 0 0' : '3px 0 0 4px', font: '500 11px/1.15 var(--sans)', color: 'var(--muted-2)', textAlign: mine ? 'right' : 'left' }}>
+        <span className="flex flex-col gap-[3px]" style={{ alignItems: mine ? 'flex-end' : 'flex-start', padding: mine ? '3px 4px 0 0' : '3px 0 0 4px', font: '500 11.5px/1.15 var(--sans)', color: 'var(--muted-2)', textAlign: mine ? 'right' : 'left' }}>
           {receipt}
         </span>
       )}
@@ -121,9 +124,11 @@ export function SmsReceiptLine({ receipt, onRetry, retrying = false }: { receipt
 }
 
 /** "Today 9:41 AM", "Yesterday 9:41 AM", "Mon, Sep 8 9:41 AM" — the iOS thread stamp. */
+const STAMP_TIME = new Intl.DateTimeFormat([], { hour: 'numeric', minute: '2-digit' });
 export function stampLabel(iso: string): string {
   const d = new Date(iso);
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  if (Number.isNaN(d.getTime())) return 'Invalid Date';
+  const time = STAMP_TIME.format(d);
   const day = new Date(d); day.setHours(0, 0, 0, 0);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((today.getTime() - day.getTime()) / 86_400_000);
@@ -138,7 +143,7 @@ export const needsStamp = (prev: string | null | undefined, at: string) => !prev
 /** The small centred grey stamp between groups. */
 export function TimeSeparator({ at }: { at: string }) {
   return (
-    <div className="self-center" style={{ margin: '10px 0 6px', font: '500 11px/1 var(--sans)', color: 'var(--muted-2)' }}>
+    <div className="self-center" style={{ margin: '10px 0 6px', font: '500 11.5px/1 var(--sans)', color: 'var(--muted-2)' }}>
       {stampLabel(at)}
     </div>
   );

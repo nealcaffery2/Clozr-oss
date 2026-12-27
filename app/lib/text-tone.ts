@@ -17,7 +17,7 @@ const TONES: Record<string, string> = {
   '#ca8a04': 'var(--tx-amber, #b45309)',
   '#c79111': 'var(--tx-amber, #b45309)',
   'var(--caution)': 'var(--tx-amber, #b45309)',
-  // oranges (Deal Machine, the warm heat band, the old --orange)
+  // oranges (the warm heat band, the old --orange)
   '#ea580c': 'var(--tx-orange, #c2410c)',
   '#f97316': 'var(--tx-orange, #c2410c)',
   '#ff7a45': 'var(--tx-orange, #c2410c)',

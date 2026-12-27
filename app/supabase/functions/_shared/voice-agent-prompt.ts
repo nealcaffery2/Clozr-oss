@@ -13,6 +13,7 @@
 //     way, so a template never tells an agent to call a tool that is not there.
 //     <<if offers>> is the one non-tool key: on when the agent may quote a price.
 //   - raw_prompt_override replaces the personality and script sections only.
+import { packsBlock } from './voice-agent-packs.ts';
 import { audienceForRole, type Audience } from './ai-agent.ts';
 import { SPOKEN_RULES } from './no-ai-slop.ts';
 import {
@@ -301,6 +302,7 @@ Agreed next step: {{next_step}}
 Their rep: {{rep_name}}. Property on file: {{property_address}}. Seller's stated price so far: {{seller_asking_price}}.
 Why we are calling, when we placed this call to follow up (empty otherwise): {{call_goal}}
 Picking up for (the teammate the caller rang who did not answer; empty on every other call): {{covering_for}}
+Call attempt: {{attempt_number}}. Earlier calls, newest first: {{prior_calls}}
 Use this like someone who remembers them: pick up where things left off, keep our promises, never contradict an earlier offer, and never raise anything listed as "Do not mention" unless they bring it up. Never invent a number, date, address or promise.
 Other people at {{company}}, reps and other AI agents with their own names, may have talked with them before, and this history is theirs as much as yours. You are {{agent_name}} and only {{agent_name}}: never use a name from the history as your own, and never say you were on an earlier call or sent an earlier message unless the history names {{agent_name}}. If they mention someone else ("I talked to Riley last week"), that was a colleague: "That was my colleague. I've got the notes from that call."`;
 
@@ -352,6 +354,17 @@ If {{opening_line}} is empty, your first line has already been said for you: the
 export const CALL_SCREENING = `# Call screening
 If you placed the call and an automated voice answers asking for your name and reason for calling (for example an iPhone saying "If you record your name and reason for calling, I'll see if this person is available"), that is the phone's call screening, not the person. Say one short line and stop: "Hey, it's {{agent_name}} from {{company}}," plus a few words on why you're calling. Do not pitch, ask questions, give prices or say you are an assistant to the screener. Then wait quietly for the person to pick up and start the call fresh when they do.`;
 
+const SCREENING_HANG_UP = `# Call screening
+If you placed the call and an automated voice answers asking for your name and reason for calling, that is the phone's call screening, not the person. Say nothing to it and end the call.`;
+
+/** What the agent does when a machine picks up and it is leaving the message itself ('ai_message'); '' otherwise (the voicemail tool handles the rest). */
+export function voicemailBlock(s: AgentSettings): string {
+  const v = s.call_handling.voicemail;
+  if (!v.detect || v.action !== 'ai_message') return '';
+  return `# Voicemail
+If a voicemail greeting or a beep answers a call you placed, leave one message after the beep and then ${toolOn(s, 'end_call') ? 'use end_call' : 'end the call'}. Keep it under 20 seconds: their first name if you have it, that this is {{agent_name}} with {{company}}, the street you are calling about, and that they can call or text this number back. If {{next_step}} has something in it, say that one thing in a few words. No price, no offer and nothing else about their situation. Leave one message only; never talk to a greeting as if it were a person.`;
+}
+
 /** Always last; nothing above it can switch any of it off. */
 export function lockedBlock(s: AgentSettings): string {
   const end = toolOn(s, 'end_call') ? 'use end_call' : 'end the call politely';
@@ -388,6 +401,8 @@ export function assemblePrompt(s: AgentSettings, templates: TemplateRegistry = {
   blocks.push(CONTEXT);
   blocks.push(stayWithThem(s));
   if (script.body) blocks.push(`# The conversation\n${script.body}`);
+  const packs = packsBlock(s.packs);
+  if (packs) blocks.push(packs);
   blocks.push(openingLine(s, templates));
   blocks.push(offerBlock(s));
   const rules = rulesBlock(s);
@@ -405,7 +420,9 @@ export function assemblePrompt(s: AgentSettings, templates: TemplateRegistry = {
   if (c.recording_notice.enabled) notes.push(`Early in the call, make sure the caller hears: ${quote(c.recording_notice.text)}`);
   if (c.quiet_hours.enabled) notes.push(`Our quiet hours are outside ${c.quiet_hours.start} to ${c.quiet_hours.end} ${c.quiet_hours.tz}. If you find yourself on an outbound call outside that window, apologize and end it, unless {{call_goal}} starts with "TEST CALL" (then hours do not apply).`);
   if (notes.length) blocks.push(`# Compliance\n${bullets(notes)}`);
-  blocks.push(CALL_SCREENING);
+  blocks.push(s.call_handling.call_screening === 'hang_up' ? SCREENING_HANG_UP : CALL_SCREENING);
+  const vmBlock = voicemailBlock(s);
+  if (vmBlock) blocks.push(vmBlock);
   // Every agent talks without AI slop (_shared/no-ai-slop.ts), whatever its script says.
   blocks.push(SPOKEN_RULES);
   blocks.push(lockedBlock(s));

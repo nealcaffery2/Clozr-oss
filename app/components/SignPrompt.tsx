@@ -3,7 +3,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { type MineToSign, myContractsToSign } from '@/lib/contracts';
+import { CONTRACT_SENT, type MineToSign, myContractsToSign } from '@/lib/contracts';
 import { everyWhileVisible } from '@/lib/visible-timer';
 
 const poppedKey = (workspaceId: number) => `clozr-sign-popped:${workspaceId}`;
@@ -46,6 +46,23 @@ export function SignPrompt({ workspaceId, email }: { workspaceId: number; email:
     return () => { window.clearTimeout(start); stop(); window.removeEventListener('focus', read); };
   }, [load]);
 
+  // Sent from this screen by someone who also signs it: open the document, no prompt first.
+  useEffect(() => {
+    let live = true;
+    const onSent = (e: Event) => {
+      const contractId = (e as CustomEvent<number>).detail;
+      void myContractsToSign(workspaceId, email).then((rows) => {
+        if (!live) return;
+        setQueue(rows);
+        const mine = rows.find((r) => r.contractId === contractId);
+        if (mine) open(mine);
+      });
+    };
+    window.addEventListener(CONTRACT_SENT, onSent);
+    return () => { live = false; window.removeEventListener(CONTRACT_SENT, onSent); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- open() only touches setters and workspaceId
+  }, [workspaceId, email]);
+
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
       if (e.origin !== window.location.origin) return;
@@ -78,12 +95,13 @@ export function SignPrompt({ workspaceId, email }: { workspaceId: number; email:
     if (!popup && !signing) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        e.stopPropagation(); // the composer underneath closes on Escape too
         if (signing) { setSigning(null); void load(); }
         else later();
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
   }, [popup, signing, load]);
 
   function open(item: MineToSign) {
@@ -117,7 +135,7 @@ export function SignPrompt({ workspaceId, email }: { workspaceId: number; email:
             <button type="button" aria-label="Close" onClick={later} style={{ position: 'absolute', top: '12px', right: '12px', width: '32px', height: '32px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '8px', background: 'var(--surface, #fff)', color: 'var(--meta, #71717a)', fontSize: '20px', lineHeight: 1, cursor: 'pointer' }}>×</button>
             <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--tx-mint, #0a8560)' }}>New contract</div>
             <h2 style={{ margin: '6px 0 0', fontSize: '20px', letterSpacing: '-0.02em', paddingRight: '36px' }}>{popup.name}</h2>
-            <p style={{ margin: '8px 0 0', fontSize: '14px', color: 'var(--muted, #52525b)', lineHeight: 1.45 }}>This is waiting on you as {popup.label}. Sign it here — no email, no code.</p>
+            <p style={{ margin: '8px 0 0', fontSize: '14px', color: 'var(--muted, #52525b)', lineHeight: 1.45 }}>This is waiting on you as {popup.label}. Sign it here, no email or code needed.</p>
             <button type="button" onClick={() => open(popup)} style={{ marginTop: '16px', width: '100%', height: '48px', border: 0, borderRadius: '12px', background: '#0A8560', color: '#fff', fontSize: '16px', fontWeight: 700, cursor: 'pointer' }}>Sign now</button>
             <button type="button" onClick={later} style={{ marginTop: '8px', width: '100%', height: '36px', border: 0, background: 'none', color: 'var(--meta, #71717a)', fontSize: '13px', cursor: 'pointer' }}>Later</button>
           </div>
@@ -130,7 +148,7 @@ export function SignPrompt({ workspaceId, email }: { workspaceId: number; email:
             <span style={{ fontWeight: 700, flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>Sign · {signing.name}</span>
             <button type="button" onClick={() => { setSigning(null); void load(); }} style={{ height: '32px', padding: '0 12px', borderRadius: '8px', border: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)', cursor: 'pointer', fontWeight: 600 }}>Close</button>
           </div>
-          <iframe title={`Sign ${signing.name}`} src={signing.url} style={{ flex: 1, width: '100%', border: 0, background: 'var(--canvas, #fafafa)' }} />
+          <iframe title={`Sign ${signing.name}`} src={signing.url} onLoad={(e) => e.currentTarget.contentWindow?.focus()} style={{ flex: 1, width: '100%', border: 0, background: 'var(--canvas, #fafafa)' }} />
         </div>
       ) : null}
     </>

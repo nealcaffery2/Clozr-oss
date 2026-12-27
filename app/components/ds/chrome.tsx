@@ -5,6 +5,7 @@
 'use client';
 
 import React from 'react';
+import { Check as CheckIcon, ChevronDown } from '@/lib/icons';
 
 /** Inter first (via --font-inter), the system sans as the fallback. */
 export const SANS = "var(--font-sans)";
@@ -198,20 +199,7 @@ export function Chevron({
 }) {
   const rot = { down: 0, up: 180, left: 90, right: -90 }[dir];
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke={color}
-      strokeWidth="2.25"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-      style={{ transform: `rotate(${rot}deg)`, flex: 'none', display: 'block', ...style }}
-    >
-      <path d="M6 9l6 6 6-6" />
-    </svg>
+    <ChevronDown aria-hidden size={size} color={color} style={{ transform: `rotate(${rot}deg)`, flex: 'none', display: 'block', ...style }} />
   );
 }
 
@@ -235,8 +223,6 @@ export const iconBtn: React.CSSProperties = {
 export function MenuCheck({ on }: { on: boolean }) {
   if (!on) return null;
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none' }}>
-      <polyline points="20 6 9 17 4 12" />
-    </svg>
+    <CheckIcon aria-hidden size={14} style={{ flex: 'none' }} />
   );
 }

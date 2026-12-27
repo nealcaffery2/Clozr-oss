@@ -15,12 +15,11 @@
  */
 import { WRITING_RULE } from '../_shared/no-ai-slop.ts';
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { UNTRUSTED_RULE, corsFor, fence, jsonWith, rateLimit, serverError, tooMany } from '../_shared/security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, toolRule } from '../_shared/models.ts';
 import { recordUsage } from '../_shared/ai-usage.ts';
-import { COMPR_TEMPLATE_SYSTEM } from '../_shared/compr-plan-ai.ts';
 
 function anthropicHeaders(): { defaultHeaders?: Record<string, string> } {
   const ws = Deno.env.get('ANTHROPIC_WORKSPACE_ID');
@@ -103,16 +102,13 @@ Deno.serve(async (req) => {
   const rl = await rateLimit(admin, `draft-template:${who.user.id}`, 40, 3600);
   if (!rl.allowed) return tooMany(CORS, rl);
 
-  // A Compr workspace sells software to investors: its templates never get the seller brief.
-  const { data: ws } = await admin.from('workspaces').select('buyer_profile:settings->>buyer_profile').eq('id', workspaceId).maybeSingle();
-  const brief = (ws as { buyer_profile?: unknown } | null)?.buyer_profile === 'compr' ? `${COMPR_TEMPLATE_SYSTEM}${UNTRUSTED_RULE}${WRITING_RULE}` : SYSTEM;
 
   try {
     const client = new Anthropic({ apiKey, ...anthropicHeaders() });
     const res = await client.messages.create({
       model: CLAUDE_MODEL, thinking: CLAUDE_THINKING,
       max_tokens: 2500,
-      system: toolRule('template') + brief,
+      system: toolRule('template') + SYSTEM,
       tools: [TOOL],
       tool_choice: { type: 'auto' },
       messages: [{

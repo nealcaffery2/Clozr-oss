@@ -10,7 +10,9 @@ import {
 } from './voice-agent';
 import { callHoursOutsideQuiet, diffLines, diffSettings } from './voice-agent-console';
 import { DEMO_SCENARIOS } from './voice-agent-demo-scenarios';
-import type { Api, DiffRef, PublishOutcome } from './voice-agent-client';
+import type { Api, DiffRef, FlowCheck, PublishOutcome } from './voice-agent-client';
+import { compileFlow, normalizeFlow, type Flow } from '../supabase/functions/_shared/voice-agent-flow';
+import { FLOW_TEMPLATES } from '../supabase/functions/_shared/voice-agent-flow-template';
 
 export { DEMO_SCENARIOS };
 
@@ -193,7 +195,7 @@ const DEMO_SELLER_VARS: TestSession['dynamic_variables'] = {
   first_name: 'Kara', property_address: '123 Oakview Dr', lead_brief:
     'Kara owns 123 Oakview Dr. Inherited the house and lives out of state. Wants it sold before the holidays. Roof is original, HVAC replaced in 2021. Worried an investor will lowball, so lead with the comps. We promised to send the written offer by Friday. Prefers texts after 5pm.',
   last_contact_summary: 'Asked for the offer in writing before talking it over with her sibling.', next_step: 'Email the written offer and call Friday after 5pm',
-  rep_name: 'Diego Ortiz', rep_phone: '+15125550100', company: 'Acme Homes', agent_name: 'Sam', caller_known: true, do_not_engage: false, record_kind: 'seller', lead_source: 'form',
+  rep_name: 'Marco Ortiz', rep_phone: '+15125550100', company: 'Acme Homes', agent_name: 'Sam', caller_known: true, do_not_engage: false, record_kind: 'seller', lead_source: 'form',
   offer_low: '', offer_high: '', seller_asking_price: '$210,000', property_facts: '', mortgage_payoff_estimate: '',
 };
 
@@ -229,7 +231,7 @@ export const DEMO_SCRIPT: { at: number; role: 'agent' | 'user' | 'tool'; text: s
   { at: 900, role: 'agent', text: '' },
   { at: 4200, role: 'user', text: 'Hi Sam, yes, I wanted to ask about the offer.' },
   { at: 6200, role: 'tool', text: 'lead_context' },
-  { at: 7600, role: 'agent', text: 'Of course. I see we promised you the written offer by Friday. I will make sure Diego sends it, and calls you after 5 like you asked.' },
+  { at: 7600, role: 'agent', text: 'Of course. I see we promised you the written offer by Friday. I will make sure Marco sends it, and calls you after 5 like you asked.' },
   { at: 12000, role: 'user', text: 'That works. My sister and I just want to see the number in writing.' },
   { at: 14200, role: 'agent', text: 'Understood. Is there anything about the house you would like me to pass along before then?' },
 ];
@@ -237,7 +239,7 @@ export const DEMO_SCRIPT: { at: number; role: 'agent' | 'user' | 'tool'; text: s
 /** A scripted grade for /demo: every item passes but the second, so the failing row shows too. Labelled Demo on screen. */
 export function demoScore(scenarioId: string): ScoreResult {
   const sc = DEMO_SCENARIOS.find((s) => s.id === scenarioId) ?? DEMO_SCENARIOS[0]!;
-  const said = 'I see we promised you the written offer by Friday. I will make sure Diego sends it, and calls you after 5 like you asked.';
+  const said = 'I see we promised you the written offer by Friday. I will make sure Marco sends it, and calls you after 5 like you asked.';
   const items = sc.checklist.map((c, i) => {
     const negative = /^(does not|never|makes no|shares no)/i.test(c.text);
     if (i === 1) return { id: c.id, text: c.text, pass: false, quote: '', note: 'The sample call never shows the agent doing this. (Demo: a made-up result, so one item always fails.)', quote_found: false };
@@ -279,7 +281,7 @@ export function createDemoApi(companyName = 'Acme Homes', latency = 1): Api {
   const sam = templateSettings('lead_manager', 'Sam', companyName);
   sam.voice = { ...sam.voice, voice_id: 'demo_rachel', speed: 1.05 };
   sam.rules.never_mention = ['Probate', 'Foreclosure'];
-  sam.live_transfer = { ...sam.live_transfer, enabled: true, destinations: [{ id: 'diego', label: 'Diego, acquisitions', number: '+15125550142', type: 'fixed', ring_timeout_s: 25, hours: { days: ['mon', 'tue', 'wed', 'thu', 'fri'], start: '09:00', end: '18:00', tz: 'America/Chicago' } }] };
+  sam.live_transfer = { ...sam.live_transfer, enabled: true, destinations: [{ id: 'marco', label: 'Marco, acquisitions', number: '+15125550142', type: 'fixed', ring_timeout_s: 25, hours: { days: ['mon', 'tue', 'wed', 'thu', 'fri'], start: '09:00', end: '18:00', tz: 'America/Chicago' } }] };
   sam.knowledge.faqs = [{ id: 'close', q: 'How fast can you close?', a: 'As little as 10 days, on the date the seller picks.' }, { id: 'fees', q: 'Do you charge fees or commissions?', a: 'The team goes over the actual terms before anything is agreed to.' }];
   sam.knowledge.company_facts = ['We buy houses as-is, for cash.', 'We serve Austin and the surrounding counties.'];
   sam.tools = Object.fromEntries(TOOL_KEYS.map((k) => [k, { enabled: sam.tools[k].enabled, available: DEMO_TOOL_AVAILABLE[k] }])) as AgentSettings['tools'];
@@ -301,6 +303,7 @@ export function createDemoApi(companyName = 'Acme Homes', latency = 1): Api {
     agent_key: s.key, role: s.settings.identity.role, name: s.settings.identity.name, status: s.liveVersion > 0 ? 'live' : 'draft', enabled: s.enabled, agent_id: s.agentId,
     connected: !!s.agentId && !!s.connectedAt, connected_at: s.connectedAt, live_version: s.liveVersion, latest_version: s.latestVersion,
     has_unpublished_changes: !s.live || !same(s.live, s.settings), updated_at: s.updatedAt,
+    voice_id: s.settings.voice.voice_id, inbound: s.settings.channels.inbound, outbound: s.settings.channels.outbound,
   });
   const detail = (s: Stored): AgentDetail => {
     const on = !!s.agentId;
@@ -338,8 +341,39 @@ export function createDemoApi(companyName = 'Acme Homes', latency = 1): Api {
     return row ? { settings: row.settings, prompt: row.prompt || demoPrompt(row.settings), label: `v${v}` } : null;
   };
 
+  // Flows, kept in memory like everything else here. The check is the real compiler with nothing switched on.
+  const flows = new Map<string, Flow>();
+  const flowCheck = (f: Flow): FlowCheck => { const c = compileFlow(f, { toolIds: { book_appointment: 'tool_demo_book', save_qualification: 'tool_demo_save', mark_do_not_contact: 'tool_demo_dnc' }, agentIds: {} }); return { errors: c.errors, warnings: c.warnings, unapplied: c.unapplied }; };
+
   return {
     demo: true,
+    async flowGet(key) {
+      await wait(250);
+      const f = flows.get(key) ?? null;
+      return { ok: true, data: { flow: f, check: f ? flowCheck(f) : null, templates: Object.entries(FLOW_TEMPLATES).map(([id, t]) => ({ id, name: t.name, description: t.description })) } };
+    },
+    async flowTemplate(id) { await wait(150); const t = FLOW_TEMPLATES[id]; return t ? { ok: true, data: t.flow() } : { ok: false, error: 'unknown flow template' }; },
+    async flowSave(key, flow) {
+      await wait(400);
+      const n = normalizeFlow(flow);
+      if (n.errors.length) return { ok: false, error: n.errors[0]!, errors: n.errors };
+      flows.set(key, n.flow);
+      return { ok: true, data: { flow: n.flow, check: flowCheck(n.flow) } };
+    },
+    // The demo has no model behind it: a description gets the closest template, so the screen has something to show.
+    async flowDraft(_key, description) {
+      await wait(1200);
+      const id = /recept|front desk|route calls/i.test(description) ? 'receptionist' : /inbound|calls? in|call us/i.test(description) ? 'inbound_seller' : 'seller_follow_up';
+      const f = FLOW_TEMPLATES[id]!.flow();
+      return { ok: true, data: { flow: f, check: flowCheck(f) } };
+    },
+    async flowPublish(key) {
+      const st = get(key); const f = flows.get(key);
+      if (!st || !f) return { ok: false, error: 'This agent has no flow yet. Save one first.', data: null };
+      const c = flowCheck(f);
+      if (f.enabled && c.errors.length) return { ok: false, error: `The flow cannot be published: ${c.errors[0]}`, data: null };
+      return publish(st, 'Flow');
+    },
     async listAgents() { await wait(350); return { ok: true, data: { agents: order.map((k) => summary(stored.get(k)!)), max_agents: 10 } }; },
     async templates() { await wait(200); return { ok: true, data: { templates: DEMO_TEMPLATES, tools: DEMO_TOOLS } }; },
     async getAgent(key) { await wait(300); const s = get(key); return s ? { ok: true, data: detail(s) } : missing(key); },

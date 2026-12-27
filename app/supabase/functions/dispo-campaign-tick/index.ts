@@ -9,6 +9,8 @@
  * then sent at once. A workspace's texts and AI calls stay one at a time.
  *
  * For each due message:
+ *   - a text Talkr refuses (suppressed: landline or an old STOP) cancels only
+ *     that buyer's texts; their emails still go
  *   - skipped when the campaign is paused/cancelled, the buyer opted out or was
  *     stopped, or it is a follow-up and the buyer has since replied or offered,
  *     or another campaign for the same deal already sent this buyer a message
@@ -68,6 +70,8 @@ import { sendHotAlerts } from './hot-alerts.ts';
 import { alertSendFailure } from '../_shared/send-alert.ts';
 import { appPath } from '../_shared/app-paths.ts';
 import { intoWindow } from '../_shared/dispo-rules.ts';
+import { isRealtor, realtorMarketBlock, type RealtorBuyer } from '../_shared/dispo-realtor-market.ts';
+import { dispoSendBlock } from '../_shared/dispo-price.ts';
 import { withOptOut } from '../_shared/sms-compliance.ts';
 import { needsOptOutLine, optOutFacts } from '../_shared/opt-out-first-touch.ts';
 import { lastLineTo, loadLines, pickBlastLine, type Line } from '../plan-tick/lines.ts';
@@ -80,12 +84,38 @@ import { textingBinding } from '../_shared/talkr-connect.ts';
 import { carrierCheck, carrierReport } from '../../../lib/carrier-safe.ts';
 import { mapLimit } from '../_shared/postmaster.ts';
 import { once, runWaves } from './pool.ts';
+import { markLandline } from '../_shared/buyer-cell.ts';
+import { BAD_NUMBER, phoneBlocked } from '../_shared/contact-gate.ts';
+import { telnyxSetting } from '../_shared/telnyx-settings.ts';
+import { readTelnyxAvailable } from '../_shared/telnyx-balance-read.ts';
+import { notifyDispoFunds } from '../_shared/dispo-funds-notify.ts';
+import {
+  classifySend, createBalanceCache, floorFrom, rowAfter, shouldPauseForBalance,
+} from '../../../lib/dispo-funds.ts';
 
 type Any = any;
 const json = jsonWith({});
 const TALKR_DEFAULT_URL = 'https://talkr.example.com';
 const MAX_PER_TICK = 60;
+// One Telnyx balance read per warm isolate, about a minute. A miss is not cached.
+const fundsCache = createBalanceCache();
 const esc = (v: string) => v.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c] as string));
+
+type DealPrice = { offer: number | null; marketed: number | null; error?: string };
+
+/** One read of the contract and the marketed price per deal, for this tick. */
+async function dealPrice(admin: SupabaseClient, cache: Map<number, Promise<DealPrice>>, dealId: number): Promise<DealPrice> {
+  let pending = cache.get(dealId);
+  if (!pending) {
+    pending = (async () => {
+      const { data, error } = await admin.from('deals').select('offer_amount, marketed_price').eq('id', dealId).maybeSingle();
+      if (error) return { offer: null, marketed: null, error: error.message };
+      return { offer: (data?.offer_amount as number | null) ?? null, marketed: (data?.marketed_price as number | null) ?? null };
+    })();
+    cache.set(dealId, pending);
+  }
+  return pending;
+}
 
 async function talkr(base: string, token: string, path: string, init: RequestInit = {}): Promise<{ ok: boolean; status: number; body: Any }> {
   try {
@@ -106,11 +136,40 @@ Deno.serve(async (req) => {
   // different issues of the service key; accept exactly either one (migration 193).
   if (!bearer || (bearer !== serviceKey && (await admin.rpc('is_cron_key', { p_key: bearer })).data !== true)) return json({ error: 'service role only' }, 403);
   const started = Date.now();
-  const tally = { sent: 0, skipped: 0, rescheduled: 0, failed: 0, held: 0, replies: 0 };
+  const tally = { sent: 0, skipped: 0, rescheduled: 0, failed: 0, held: 0, blocked: 0, replies: 0 };
+  const floor = floorFrom({ get: (k) => Deno.env.get(k) });
+  // Set once the account cannot pay. Later texts and voicemails in this tick go back to queued.
+  let fundsOut = false;
+  const availableNow = async (): Promise<number | null> => {
+    const hit = fundsCache.read(Date.now());
+    if (hit !== undefined) return hit;
+    try {
+      const key = await telnyxSetting(admin, 'TELNYX_API_KEY');
+      if (!key) return null;
+      const n = await readTelnyxAvailable(key);
+      if (n == null) return null;
+      fundsCache.write(Date.now(), n);
+      return n;
+    } catch (e) {
+      console.error('telnyx balance', e instanceof Error ? e.message : 'unread');
+      return null;
+    }
+  };
 
   const { data: due } = await admin.from('dispo_campaign_messages')
-    .select('id, workspace_id, campaign_id, recipient_id, buyer_id, channel, kind, subject, body, body_html, media_urls, send_at, only_if_no_reply, attempts')
-    .eq('status', 'queued').lte('send_at', new Date().toISOString()).order('send_at').limit(MAX_PER_TICK);
+    .select('id, workspace_id, campaign_id, recipient_id, buyer_id, channel, kind, subject, body, body_html, media_urls, send_at, only_if_no_reply, attempts, campaign:dispo_campaigns!inner(status)')
+    .eq('status', 'queued').neq('campaign.status', 'paused').lte('send_at', new Date().toISOString()).order('send_at').limit(MAX_PER_TICK);
+
+  const buyerIds = [...new Set((due ?? []).flatMap((m) => m.buyer_id == null ? [] : [m.buyer_id]))];
+  const geoProfiles = buyerIds.length
+    ? await admin.from('buyers').select('id, tags, buyer_type, source, markets, criteria').in('id', buyerIds)
+    : { data: [], error: null };
+  const profiles = new Map((geoProfiles.data ?? []).map((b) => [b.id, { ...b, buyerType: b.buyer_type } as RealtorBuyer]));
+  const marketOf = once(async (dealId: number) => {
+    const deal = await admin.from('deals').select('property_id').eq('id', dealId).maybeSingle();
+    if (deal.error || !deal.data?.property_id) return { data: null, error: deal.error };
+    return await admin.from('properties').select('city, state, zip').eq('id', deal.data.property_id).maybeSingle();
+  });
 
   // Per-tick caches hold the promise, so sends running side by side read once.
   const recipients = new Map<number, Any>();
@@ -128,7 +187,7 @@ Deno.serve(async (req) => {
   const outreach: { ws: number; item: OutreachItem | null }[] = [];
 
   // The read itself, so a failed read holds the message instead of failing it as gone.
-  const campaignOf = once(async (id: number) => await admin.from('dispo_campaigns').select('*').eq('id', id).maybeSingle());
+  let campaigns = new Map<number, Any>();
   // null when the read failed: texting then waits, as when not connected.
   const settingsOf = once(async (ws: number) => {
     const { data, error } = await admin.from('workspaces').select('settings').eq('id', ws).maybeSingle();
@@ -181,6 +240,28 @@ Deno.serve(async (req) => {
     tally.held++;
     await mark(m.id, { status: 'queued', send_at: new Date(Date.now() + 15 * 60_000).toISOString(), last_error: why, attempts: (m.attempts ?? 0) + 1 });
   };
+  // The send was refused, or the balance is under the floor. The row goes back
+  // to queued (it was not sent). A 'sending' row whose outcome we do not know
+  // is left for the kick to fail, and is never queued from here.
+  const stopForFunds = async (m: Any, c: Any) => {
+    fundsOut = true;
+    if (c?.status === 'running') {
+      const { data, error } = await admin.from('dispo_campaigns')
+        .update({ status: 'paused', pause_reason: 'insufficient_funds' })
+        .eq('id', c.id).eq('status', 'running').select('id');
+      if (error) console.error('dispo funds pause', c.id, error.message);
+      else if (data?.length) {
+        c.status = 'paused';
+        c.pause_reason = 'insufficient_funds';
+        await notifyDispoFunds(admin, 'pause', { id: c.id, workspace_id: c.workspace_id, deal_id: c.deal_id });
+      }
+    }
+    const patch = rowAfter('pause', { status: m.status ?? 'sending', providerId: m.provider_id ?? null });
+    if (patch !== 'leave') {
+      await mark(m.id, { status: patch.status, send_at: new Date(Date.now() + 15 * 60_000).toISOString(), last_error: patch.last_error });
+    }
+    tally.held++;
+  };
   // VIP head start with nobody in it. The plan holds everyone else back
   // (settings.vipFirst) when a VIP or A-list buyer is on the list, but Talkr's
   // opt-outs are only learned here, at send time. When the one who went first
@@ -208,14 +289,24 @@ Deno.serve(async (req) => {
   const resendPool = once(async (ws: number) => ensureRepBlastSenders(admin, ws, await resendEnv(ws)));
   const gmailPool = once((ws: number) => gmailBulkPool(admin, ws));
 
+  const dealPrices = new Map<number, Promise<DealPrice>>();
   const sendOne = async (m: Any, gate: Awaited<ReturnType<typeof loadBlocked>>) => {
-    const cq = await campaignOf(m.campaign_id);
-    if (cq.error) { await reschedule(m, new Date(Date.now() + 5 * 60_000), `could not read the campaign: ${cq.error.message}`); return; }
-    const c = cq.data as Any;
+    const c = campaigns.get(m.campaign_id);
     const r = recipients.get(m.recipient_id);
     if (!c || !r) { await mark(m.id, { status: 'failed', last_error: 'campaign or recipient is gone' }); tally.failed++; return; }
-    if (c.status === 'paused') { await mark(m.id, { status: 'queued', send_at: new Date(Date.now() + 15 * 60_000).toISOString(), last_error: 'campaign paused' }); tally.held++; return; }
+    if (c.status === 'paused') { await mark(m.id, { status: 'queued', last_error: 'campaign paused' }); tally.held++; return; }
+    if ((m.channel === 'sms' || m.channel === 'rvm') && fundsOut) { await stopForFunds(m, c); return; }
     if (c.status === 'cancelled') { await mark(m.id, { status: 'cancelled', last_error: 'campaign cancelled' }); tally.skipped++; return; }
+    if (m.buyer_id != null && geoProfiles.error) {
+      await reschedule(m, new Date(Date.now() + 5 * 60_000), 'could not verify the campaign market'); return;
+    }
+    const profile = profiles.get(m.buyer_id);
+    if (profile && isRealtor(profile)) {
+      const market = await marketOf(Number(c.deal_id));
+      if (market.error) { await reschedule(m, new Date(Date.now() + 5 * 60_000), 'could not verify the campaign market'); return; }
+      const reason = realtorMarketBlock(profile, market.data ?? {});
+      if (reason) { await mark(m.id, { status: 'skipped', last_error: reason }); tally.skipped++; return; }
+    }
     if (['opted_out', 'stopped'].includes(r.status)) { await mark(m.id, { status: 'skipped', last_error: `buyer ${r.status.replace('_', ' ')}` }); tally.skipped++; return; }
     if (m.only_if_no_reply && (r.replied_at || r.offered_at || !['active'].includes(r.status))) {
       await mark(m.id, { status: 'skipped', last_error: r.offered_at ? 'buyer made an offer' : 'buyer replied' }); tally.skipped++; return;
@@ -263,6 +354,16 @@ Deno.serve(async (req) => {
       }
     }
     if ((m.attempts ?? 0) >= 30) { await mark(m.id, { status: 'failed', last_error: 'gave up after 30 attempts' }); tally.failed++; return; }
+    // The contract floor, read again at send time. A funds pause (migration 495)
+    // leaves the row queued; this is what stops it when the campaign resumes.
+    // A failed read waits. A price that does not clear is marked blocked and
+    // is not sent.
+    {
+      const prices = await dealPrice(admin, dealPrices, Number(c.deal_id));
+      if (prices.error) { await reschedule(m, new Date(Date.now() + 5 * 60_000), `could not read the deal price: ${prices.error}`); return; }
+      const why = dispoSendBlock({ marketedPrice: prices.marketed, contract: prices.offer, subject: m.subject, body: m.body, bodyHtml: m.body_html });
+      if (why) { await mark(m.id, { status: 'blocked', last_error: why }); tally.blocked++; return; }
+    }
     const tz = c.timezone || 'America/Chicago';
     const nextMorning = () => intoWindow(new Date(Date.now() + 11 * 3_600_000), tz);
 
@@ -386,7 +487,9 @@ Deno.serve(async (req) => {
     // time, so the RVM tick drops it with the campaign's recording or the
     // script spoken. The drop's own callbacks and results stay on rvm_drops.
     if (m.channel === 'rvm') {
+      if (fundsOut || shouldPauseForBalance(await availableNow(), floor)) { await stopForFunds(m, c); return; }
       if (!r.phone) { await mark(m.id, { status: 'failed', last_error: 'buyer has no phone' }); tally.failed++; return; }
+      if (await phoneBlocked(admin, m.workspace_id, r.phone, { buyer_id: m.buyer_id })) { await mark(m.id, { status: 'skipped', last_error: BAD_NUMBER }); tally.skipped++; return; }
       const clip = c.settings?.brief?.rvmRecording ?? null;
       const { data: drop, error } = await admin.from('rvm_drops').insert({
         workspace_id: m.workspace_id, buyer_id: m.buyer_id, phone_e164: r.phone, script: String(m.body ?? '').slice(0, 4500),
@@ -428,12 +531,14 @@ Deno.serve(async (req) => {
 
     // SMS. Email above is workspace-scoped and keeps sending. Talkr texts
     // require this workspace's binding, then a token org that matches it.
+    if (fundsOut || shouldPauseForBalance(await availableNow(), floor)) { await stopForFunds(m, c); return; }
     const smsBinding = await talkrBinding(m.workspace_id);
     if (!smsBinding) { await hold(m, TALKR_NOT_CONNECTED); return; }
     const token = await tokenFor(c.created_by);
     if (!token) { await hold(m, 'waiting for a browser send: server texting is not configured (TALKR_PARTNER_JWT_SECRET)'); return; }
     if (!gateTalkrWrite({ binding: smsBinding, observedOrgId: await observedOrg(m.workspace_id, token) }).ok) { await hold(m, TALKR_NOT_CONNECTED); return; }
     if (!r.phone) { await mark(m.id, { status: 'failed', last_error: 'buyer has no phone' }); tally.failed++; return; }
+    if (await phoneBlocked(admin, m.workspace_id, r.phone, { buyer_id: m.buyer_id })) { await mark(m.id, { status: 'skipped', last_error: BAD_NUMBER }); tally.skipped++; return; }
     const base = await talkrBase(m.workspace_id);
     // The opt-out line only on a stranger's first text from us: never to a VIP,
     // a vetted buyer, anyone who has written back, or anyone texted before.
@@ -471,11 +576,20 @@ Deno.serve(async (req) => {
     }
     if (line && res.ok) line.sent++;
     if (!res.ok) {
+      if (classifySend(res.status, res.body) === 'pause') { await stopForFunds(m, c); return; }
       const code = String(res.body?.error ?? '');
+      // Talkr says 'suppressed' for a number that texted STOP and for one the
+      // carrier refused (40001, mostly landlines) alike. Either way only texts
+      // stop: the buyer stays active and still gets the emails. A STOP reply
+      // to this campaign is what opts the buyer out (dispo_after_inbound).
       if (code === 'suppressed') {
-        await mark(m.id, { status: 'skipped', last_error: 'number opted out of texts' });
-        await admin.from('dispo_campaign_recipients').update({ status: 'opted_out' }).eq('id', r.id);
-        await admin.from('dispo_campaign_messages').update({ status: 'cancelled', last_error: 'number opted out of texts' }).eq('recipient_id', r.id).eq('channel', 'sms').eq('status', 'queued');
+        // Talkr #118 says which: not_textable is the carrier refusing it. Marked
+        // landline, the hourly find_cells looks for a cell for this buyer.
+        const landline = res.body?.reason === 'not_textable';
+        const why = landline ? 'landline: this number cannot receive texts' : res.body?.reason === 'stop' ? 'this number texted STOP before' : 'Talkr will not text this number (landline or past STOP)';
+        if (landline) await markLandline(admin, m.workspace_id, r.phone);
+        await mark(m.id, { status: 'skipped', last_error: why });
+        await admin.from('dispo_campaign_messages').update({ status: 'cancelled', last_error: why }).eq('recipient_id', r.id).eq('channel', 'sms').eq('status', 'queued');
         await endEmptyHeadStart(c, r.id, tz);
         tally.skipped++; return;
       }
@@ -507,6 +621,9 @@ Deno.serve(async (req) => {
     // Both reads come after the wave's claims and live for the wave (the
     // recipients, like before, for the tick).
     prepare: async (won) => {
+      if (!fundsOut && won.some((m) => m.channel === 'sms' || m.channel === 'rvm')) {
+        if (shouldPauseForBalance(await availableNow(), floor)) fundsOut = true;
+      }
       const need = [...new Set(won.map((m) => m.recipient_id as number))].filter((id) => !recipients.has(id));
       if (need.length) {
         const { data, error } = await admin.from('dispo_campaign_recipients').select('*').in('id', need);
@@ -517,6 +634,14 @@ Deno.serve(async (req) => {
         for (const id of need) recipients.set(id, null);
         for (const r of (data ?? []) as Any[]) recipients.set(r.id, r);
       }
+      // Read fresh after each wave's claims so a pause stops the remaining waves.
+      const ids = [...new Set(won.map((m) => m.campaign_id as number))];
+      const { data: fresh, error: campaignError } = await admin.from('dispo_campaigns').select('*').in('id', ids);
+      if (campaignError) {
+        for (const m of won) await reschedule(m, new Date(Date.now() + 5 * 60_000), `could not read the campaign: ${campaignError.message}`);
+        return null;
+      }
+      campaigns = new Map((fresh ?? []).map((c) => [c.id, c]));
       // Two campaigns for one deal (8 and 9 on 2026-10-21) must not both reach
       // a buyer: the deal's other campaigns' sent rows for this wave's buyers.
       // A deal with one campaign reads nothing more, and a campaign launched
@@ -524,8 +649,8 @@ Deno.serve(async (req) => {
       // Both reads are on existing indexes (dispo_campaigns_deal_idx, dispo_messages_buyer_idx).
       // ponytail: a twin claimed by an overlapping tick (status sending) is not seen; count sending rows if that ever shows up.
       const dealOf = new Map<number, number>();
-      for (const id of new Set(won.map((m) => m.campaign_id as number))) {
-        const c = (await campaignOf(id)).data as Any;
+      for (const id of ids) {
+        const c = campaigns.get(id);
         if (c?.deal_id != null && !c.settings?.sendRepeats) dealOf.set(id, Number(c.deal_id));
       }
       const deals = [...new Set(dealOf.values())];

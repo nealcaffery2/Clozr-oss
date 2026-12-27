@@ -5,7 +5,7 @@
 'use client';
 
 import React from 'react';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/lib/icons';
 import { LIMITS, type Destination, type DestinationType, type TransferFallback } from '@/lib/voice-agent';
 import { daysSummary, fieldId, hoursSummary, moveItem, removeAt, uniqueId } from '@/lib/voice-agent-console';
 import { AreaField, Badge, Banner, ChoiceCards, Empty, Field, HoursEditor, ItemControls, LINE, RangeField, Section, Segmented, SettingRow, Switch, TextField, ghost, grid, linkBtn, INK, MUTED } from '../kit';

@@ -4,11 +4,17 @@
 
 import { textTone } from '@/lib/text-tone';
 import React, { useEffect, useState } from 'react';
+import { Button } from '@/components/ds/Button';
+import { Badge, type BadgeTone } from '@/components/ds/Text';
+import {
+  ActiveChips, BarInput, BarSelect, ChipRow, CommandBar, FilterGroup, FilterPanel, FiltersButton, SegCounts, SortHeader, ToggleChip,
+  type ActiveChip, type SortDir,
+} from '@/components/ds/FilterBar';
+import './transaction-coordination.css';
 import { BackLink } from '@/components/ds/BackLink';
 import { ScreenHeader } from '@/components/ds/Screen';
 import { SectionLabel } from '@/components/ds/Text';
 import type { ClozrView } from '@/app/clozr/view';
-import { AiButton } from '@/components/AiButton';
 import { DealTeam } from '@/components/DealTeam';
 import { DealFiles } from '@/components/DealFiles';
 import { LaneHeard } from '@/components/LaneHeard';
@@ -18,6 +24,7 @@ import { isTypingTarget } from '@/lib/people-keys';
 import { useComposerText } from '@/app/clozr/composerStore';
 import { DealSmartSummary } from '@/app/components/record/DealSmartSummary';
 import { demoDealMemory } from '@/lib/deal-memory';
+import { Camera, Check, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Plus } from '@/lib/icons';
 
 const arrowBtn = (on: boolean): React.CSSProperties => ({
   width: '32px', height: '32px', borderRadius: '8px', border: '1px solid var(--c-btn-line)',
@@ -28,6 +35,34 @@ const arrowBtn = (on: boolean): React.CSSProperties => ({
 
 /** Levels arrive in capitals ("CRITICAL", "yellow"); they read in sentence case (DESIGN.md §1). */
 const sentence = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1).toLowerCase() : s);
+
+// The closing checklist's filters. Everything is derived from what an item
+// carries (name, party, date text, done, blocker level); nothing new is stored.
+type TcItem = ClozrView['tcItems'][number];
+type Seg = 'all' | 'open' | 'done';
+type SortKey = 'item' | 'party' | 'due' | 'status';
+type Flag = 'critical' | 'warning';
+type Dated = 'any' | 'dated' | 'none';
+const isOverdue = (it: TcItem) => !it.done && /overdue/i.test(it.date);
+const isBlocking = (it: TcItem) => !it.done && !!it.blocker;
+const noDate = (it: TcItem) => !it.date || /^(n\/a|none|clear|—|-)/i.test(it.date.trim());
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// ponytail: the date text has no year ("Sept 22", "D7"), so a file running Dec into Jan sorts Jan first; sort on an ISO date once items carry one.
+function dueKey(it: TcItem, i: number) {
+  if (/overdue/i.test(it.date)) return -1;
+  const m = /([a-z]{3})[a-z]*\.?\s+(\d{1,2})\b/i.exec(it.date);
+  if (m && MONTHS.includes(m[1].toLowerCase())) return 1000 + MONTHS.indexOf(m[1].toLowerCase()) * 32 + Number(m[2]);
+  const d = /^D(\d+)/.exec(it.date.trim());
+  if (d) return 1000 + Number(d[1]);
+  return 100000 + i;
+}
+function statusOf(it: TcItem): { label: string; tone: BadgeTone; rank: number } {
+  if (it.done) return { label: 'Done', tone: 'ok', rank: 4 };
+  if (isOverdue(it)) return { label: 'Overdue', tone: 'danger', rank: 0 };
+  if (it.blocker === 'critical') return { label: 'Critical', tone: 'danger', rank: 1 };
+  if (it.blocker === 'warning') return { label: 'Warning', tone: 'warn', rank: 2 };
+  return { label: 'Open', tone: 'neutral', rank: 3 };
+}
 export function TransactionCoordination({ V }: { V: ClozrView }) {
   // The note line's contents (composerStore): a keystroke used to rebuild the whole view model.
   const composerText = useComposerText();
@@ -52,34 +87,115 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
   // /demo: the sample summary, with the TC's question (double close or assignment, $7,500 or $5,000) in it.
   const [demoTc] = useState(() => demoDealMemory({ dealId: 0, address: V.TP.addr }));
   const place = nav ? `${nav.index + 1} of ${nav.count} · ${nav.stage}` : V.TP.addr;
+
+  const [q, setQ] = useState('');
+  const [party, setParty] = useState('all');
+  const [overdueOnly, setOverdueOnly] = useState(false);
+  const [blockingOnly, setBlockingOnly] = useState(false);
+  const [flags, setFlags] = useState<Flag[]>([]);
+  const [dated, setDated] = useState<Dated>('any');
+  const [seg, setSeg] = useState<Seg>('all');
+  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir } | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  // Stepping to another file (arrows or V.stepTc) starts its checklist unfiltered, so a party from the last file never empties this one.
+  const fileKey = V.tcFile?.dealId ?? V.TP.addr;
+  const [seenFile, setSeenFile] = useState(fileKey);
+  if (seenFile !== fileKey) {
+    setSeenFile(fileKey);
+    setQ(''); setParty('all'); setOverdueOnly(false); setBlockingOnly(false); setFlags([]); setDated('any'); setSeg('all'); setSort(null);
+  }
+
+  const items = (V.tcItems || []).map((it, i) => ({ it, i }));
+  type Row = (typeof items)[number];
+  const parties = [...new Set(items.map((r) => r.it.owner).filter(Boolean))];
+  const term = q.trim().toLowerCase();
+  const base = items.filter(({ it }) =>
+    (!term || `${it.k} ${it.owner} ${it.date}`.toLowerCase().includes(term))
+    && (party === 'all' || it.owner === party)
+    && (!overdueOnly || isOverdue(it))
+    && (!blockingOnly || isBlocking(it))
+    && (!flags.length || flags.includes(it.blocker as Flag))
+    && (dated === 'any' || (dated === 'none') === noDate(it)));
+  const openN = base.filter((r) => !r.it.done).length;
+  const shownRaw = base.filter((r) => seg === 'all' || (seg === 'done') === r.it.done);
+  const cmp: Record<SortKey, (a: Row, b: Row) => number> = {
+    item: (a, b) => a.it.k.localeCompare(b.it.k),
+    party: (a, b) => a.it.owner.localeCompare(b.it.owner),
+    due: (a, b) => dueKey(a.it, a.i) - dueKey(b.it, b.i),
+    status: (a, b) => statusOf(a.it).rank - statusOf(b.it).rank,
+  };
+  const shown = sort ? [...shownRaw].sort((a, b) => (cmp[sort.key](a, b) || a.i - b.i) * (sort.dir === 'ascending' ? 1 : -1)) : shownRaw;
+  const sortBy = (key: SortKey) => setSort((s) => (s?.key !== key ? { key, dir: 'ascending' } : s.dir === 'ascending' ? { key, dir: 'descending' } : null));
+  const dirOf = (key: SortKey) => (sort?.key === key ? sort.dir : null);
+  const toggleFlag = (f: Flag) => setFlags((fs) => (fs.includes(f) ? fs.filter((x) => x !== f) : [...fs, f]));
+  const panelCount = flags.length + (dated !== 'any' ? 1 : 0);
+  const clearAll = () => { setQ(''); setParty('all'); setOverdueOnly(false); setBlockingOnly(false); setFlags([]); setDated('any'); };
+  const active: ActiveChip[] = [
+    ...(term ? [{ key: 'q', label: `Find: ${q.trim()}`, name: 'the find', onRemove: () => setQ('') }] : []),
+    ...(party !== 'all' ? [{ key: 'party', label: party, name: `party ${party}`, onRemove: () => setParty('all') }] : []),
+    ...(overdueOnly ? [{ key: 'overdue', label: 'Overdue', name: 'Overdue', onRemove: () => setOverdueOnly(false) }] : []),
+    ...(blockingOnly ? [{ key: 'blocking', label: 'Blocking', name: 'Blocking', onRemove: () => setBlockingOnly(false) }] : []),
+    ...flags.map((f) => ({ key: 'flag-' + f, label: sentence(f), name: `${f} flag`, onRemove: () => toggleFlag(f) })),
+    ...(dated !== 'any' ? [{ key: 'dated', label: dated === 'dated' ? 'Has a date' : 'No date needed', name: 'the date filter', onRemove: () => setDated('any') }] : []),
+  ];
+  // Steps number in the order they show, so a file without a transaction does not skip a number.
+  let step = 0;
+  const next = () => ++step;
+  const isMobile = !!V.isMobile;
+
+  const bar = (
+    <div style={{ display: 'grid', gap: '8px', minWidth: 0 }}>
+      <CommandBar label="Filter the closing checklist">
+        <BarInput label="Find a checklist item or party" value={q} onChange={setQ} placeholder="Find a checklist item, party or date…" />
+        {parties.length > 1 ? (
+          <BarSelect label="Party" value={party} onChange={setParty}
+            options={[{ value: 'all', label: 'All' }, ...parties.map((p) => ({ value: p, label: p }))]} />
+        ) : null}
+        <FiltersButton open={panelOpen} count={panelCount} controls="tc-filters" onToggle={() => setPanelOpen((o) => !o)} />
+        <Button kind="primary" onClick={V.laneTc} icon={<Mark label="Lane" size={14} />}>Ask Lane</Button>
+      </CommandBar>
+      <FilterPanel id="tc-filters" open={panelOpen} onDone={() => setPanelOpen(false)} onReset={panelCount ? () => { setFlags([]); setDated('any'); } : undefined}>
+        <FilterGroup label="Flag">
+          <ToggleChip on={flags.includes('critical')} onClick={() => toggleFlag('critical')} count={items.filter((r) => r.it.blocker === 'critical').length}>Critical</ToggleChip>
+          <ToggleChip on={flags.includes('warning')} onClick={() => toggleFlag('warning')} count={items.filter((r) => r.it.blocker === 'warning').length}>Warning</ToggleChip>
+        </FilterGroup>
+        <FilterGroup label="Date">
+          <ToggleChip on={dated === 'dated'} onClick={() => setDated((d) => (d === 'dated' ? 'any' : 'dated'))} count={items.filter((r) => !noDate(r.it)).length}>Has a date</ToggleChip>
+          <ToggleChip on={dated === 'none'} onClick={() => setDated((d) => (d === 'none' ? 'any' : 'none'))} count={items.filter((r) => noDate(r.it)).length}>No date needed</ToggleChip>
+        </FilterGroup>
+      </FilterPanel>
+      <ChipRow label="Quick filters">
+        <ToggleChip on={overdueOnly} onClick={() => setOverdueOnly((o) => !o)} count={items.filter((r) => isOverdue(r.it)).length}>Overdue</ToggleChip>
+        <ToggleChip on={blockingOnly} onClick={() => setBlockingOnly((o) => !o)} count={items.filter((r) => isBlocking(r.it)).length}>Blocking</ToggleChip>
+        <ActiveChips chips={active} onClear={clearAll} />
+      </ChipRow>
+    </div>
+  );
   return (
     <section data-screen-label="Transaction coordination" style={{flex: "1", minWidth: "0", display: "flex", flexDirection: "column"}}>
       {/* The address is the title, once; the old breadcrumb and the hero both repeated it. */}
       <ScreenHeader before={<span data-testid="tc-back" style={{flex: "none"}}><BackLink to={V.tcBackLink} /></span>} title={V.TP.addr} meta="Transaction coordination" actions={<>
           <div role="group" aria-label="Move between deals" style={{display: "inline-flex", alignItems: "center", gap: "4px"}}>
             <button type="button" data-testid="tc-prev-stage" aria-label="Previous stage" disabled={!nav?.canPrevStage} onClick={() => V.stepTc('stage', -1)} style={arrowBtn(!!nav?.canPrevStage)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m18 15-6-6-6 6" /></svg>
+              <ChevronUp aria-hidden size={14} />
             </button>
             <button type="button" data-testid="tc-prev-deal" aria-label="Previous deal in this stage" disabled={!nav?.canPrevDeal} onClick={() => V.stepTc('deal', -1)} style={arrowBtn(!!nav?.canPrevDeal)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6" /></svg>
+              <ChevronLeft aria-hidden size={14} />
             </button>
             <span data-testid="tc-place" style={{fontSize: "12px", color: "var(--muted, #52525b)", fontVariantNumeric: "tabular-nums", padding: "0 6px", whiteSpace: "nowrap"}}>{place}</span>
             <button type="button" data-testid="tc-next-deal" aria-label="Next deal in this stage" disabled={!nav?.canNextDeal} onClick={() => V.stepTc('deal', 1)} style={arrowBtn(!!nav?.canNextDeal)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6" /></svg>
+              <ChevronRight aria-hidden size={14} />
             </button>
             <button type="button" data-testid="tc-next-stage" aria-label="Next stage" disabled={!nav?.canNextStage} onClick={() => V.stepTc('stage', 1)} style={arrowBtn(!!nav?.canNextStage)}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+              <ChevronDown aria-hidden size={14} />
             </button>
           </div>
           {V.tcFile?.dealId && V.tcFile.canWrite ? (
-          <button type="button" data-testid="header-order-photos" onClick={() => setOrderReq((n) => n + 1)}
-            title="Order iVueit photos of this house. A local Vuer shoots it and the photos land under Files & photos."
-            style={{ height: '28px', padding: '0 11px', borderRadius: '8px', border: '1px solid #0A8560', background: '#0A8560', fontSize: '12px', fontWeight: 600, color: '#fff', cursor: 'pointer', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" /><circle cx="12" cy="13" r="3" /></svg>
-            Order photos
-          </button>
+          <Button size={28} data-testid="header-order-photos" onClick={() => setOrderReq((n) => n + 1)} icon={<Camera aria-hidden size={14} />}
+            title="Order iVueit photos of this house. A local Vuer shoots it and the photos land under Files & photos.">
+            Order Photos
+          </Button>
         ) : null}
-          <AiButton kind="lane" onClick={V.laneTc} />
       </>} />
       <div style={{background: "var(--surface, #fff)", borderBottom: "1px solid var(--divider, #e4e4e7)", padding: "12px var(--gutter) 14px"}}>
         <div style={{display: "flex", alignItems: "center", gap: "18px", flexWrap: "wrap"}}>
@@ -135,7 +251,10 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
           </div>
         </div>
       </div>
-      <div style={{flex: "1", minHeight: "0", overflow: "auto", padding: "16px var(--gutter) 40px"}}>
+      {isMobile ? null : <div style={{ padding: '10px var(--gutter)', borderBottom: '1px solid var(--divider, #e4e4e7)', background: 'var(--page, #f2f4f8)' }}>{bar}</div>}
+      {/* On a desk the right edge keeps clear of the help dock's column (DESIGN.md §4), so the checklist's dates never sit under it. */}
+      <div style={{flex: "1", minHeight: "0", overflow: "auto", padding: isMobile ? "12px var(--gutter) 40px" : "16px calc(var(--gutter) + 64px) 40px var(--gutter)"}}>
+        {isMobile ? <div style={{ marginBottom: '14px' }}>{bar}</div> : null}
         {/* The file A to Z, the order a transaction runs in: what stands in the way,
             today's moves, the contract-to-close checklist, who is on it and what
             they owe, then the documents and everything said on the deal. */}
@@ -145,11 +264,11 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
         ) : !V.isLiveData ? (
           <DealSmartSummary key="demo" workspaceId={null} dealId={null} demo={demoTc} />
         ) : null}
-        <TcStep n={1} title="Where it stands" note="Anything blocking the close comes first.">
-        <div style={{display: "grid", gridTemplateColumns: V.isMobile ? "1fr" : "repeat(3,minmax(0,1fr))", gap: "10px"}}>
+        <TcStep n={next()} title="Where it stands" note="Anything blocking the close comes first.">
+        <div style={{display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 280px), 1fr))", gap: "10px"}}>
           {(V.tcBlockers || []).map((b, b__i) => (
             <React.Fragment key={b__i}>
-            <div style={{display: "grid", gridTemplateColumns: "auto 1fr", gap: "12px", alignItems: "start", padding: "12px 14px", borderRadius: "10px", background: b.bg}}>
+            <div style={{display: "grid", gridTemplateColumns: "auto minmax(0,1fr)", gap: "12px", alignItems: "start", padding: "12px 14px", borderRadius: "10px", background: b.bg, minWidth: 0, overflowWrap: "anywhere"}}>
               <span style={{display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", fontWeight: "600", color: textTone(b.color), marginTop: "2px"}}>
                 <Mark label={b.level} />
                 {sentence(b.level)}
@@ -158,7 +277,7 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
                 <span style={{display: "block", fontWeight: "600", fontSize: "13px", color: "var(--ink, #18181b)"}}>
                   {b.text}
                 </span>
-                <span style={{display: "block", fontSize: "11.5px", color: "var(--muted, #52525b)", marginTop: "2px"}}>
+                <span style={{display: "block", fontSize: "12.5px", color: "var(--muted, #52525b)", marginTop: "2px"}}>
                   {b.who}
                 </span>
               </span>
@@ -169,7 +288,7 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
           {(V.tcBlockers || []).length ? null : <div style={{fontSize: "12.5px", color: "var(--meta, #71717a)"}}>Nothing is blocking this file.</div>}
         </TcStep>
         {V.tcFile?.txId || V.tcDrive ? (
-        <TcStep n={2} title="Today" note="What Lane heard and needs a yes on, what is due and what slipped.">
+        <TcStep n={next()} title="Today" note="What Lane heard and needs a yes on, what is due and what slipped.">
         {V.tcFile?.txId ? (
           <LaneHeard transactionId={V.tcFile.txId} workspaceId={V.tcFile.workspaceId} me={V.tcFile.me} canWrite={V.tcFile.canWrite}
             onChanged={V.reloadCrm} onToast={V.showToast} />
@@ -189,10 +308,10 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
               </span>
               <div style={{flex: "1"}}></div>
               <button className="dc2" onClick={V.tcDrive.askSweep} style={{height: "28px", padding: "0 10px", borderRadius: "7px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", fontSize: "12px", cursor: "pointer", color: "var(--ink, #18181b)"}}>
-                Morning sweep
+                Morning Sweep
               </button>
               <button className="dc2" onClick={V.tcDrive.askPost} style={{height: "28px", padding: "0 10px", borderRadius: "7px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", fontSize: "12px", cursor: "pointer", color: "var(--ink, #18181b)"}}>
-                Status post
+                Status Post
               </button>
             </div>
             {(V.tcDrive.hasTriggers) ? (
@@ -205,8 +324,8 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
                     </span>
                     <span>
                       <span style={{display: "block", fontWeight: "600", fontSize: "13px", color: "var(--ink, #18181b)"}}>{t.signal}</span>
-                      <span style={{display: "block", fontSize: "12px", color: "var(--muted, #52525b)", marginTop: "2px"}}>{t.action}{t.escalate ? ` Escalate: ${t.escalate}.` : ''}</span>
-                      <span style={{display: "block", fontSize: "10.5px", color: "var(--meta, #71717a)", marginTop: "3px"}}>{t.ref}</span>
+                      <span style={{display: "block", fontSize: "12.5px", color: "var(--muted, #52525b)", marginTop: "2px"}}>{t.action}{t.escalate ? ` Escalate: ${t.escalate}.` : ''}</span>
+                      <span style={{display: "block", fontSize: "11.5px", color: "var(--meta, #71717a)", marginTop: "3px"}}>{t.ref}</span>
                     </span>
                   </div>
                 ))}
@@ -245,42 +364,70 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
         ) : null}
         </TcStep>
         ) : null}
-        <TcStep n={3} title="Contract to close" note="The checklist, top to bottom. Click an item to tick it off.">
+        <TcStep n={next()} title="Contract to close" note="The checklist, top to bottom. Click an item to tick it off.">
           <div style={{background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", overflow: "hidden"}}>
-            <div style={{display: "flex", alignItems: "center", justifyContent: "space-between", padding: "12px 16px", borderBottom: "1px solid var(--divider-2, #f0f0f1)"}}>
-              <span style={{fontWeight: "600", fontSize: "14px"}}>
-                Closing checklist
+            <div style={{display: "flex", alignItems: "center", gap: "8px 12px", flexWrap: "wrap", padding: "10px 16px", borderBottom: "1px solid var(--divider-2, #f0f0f1)"}}>
+              <span style={{fontWeight: "600", fontSize: "13.5px"}}>Closing checklist</span>
+              <span role="status" style={{fontSize: "12px", color: "var(--muted, #52525b)", fontVariantNumeric: "tabular-nums"}}>
+                {shown.length === items.length ? '' : `${shown.length} of `}{items.length} {items.length === 1 ? 'item' : 'items'}
               </span>
-              <span style={{fontSize: "12px", color: "var(--meta, #71717a)"}}>
-                click to toggle · owner · due
-              </span>
+              <div style={{flex: "1"}}></div>
+              {items.length ? (
+                <SegCounts label="Status" value={seg} onChange={setSeg} items={[
+                  { key: 'all', label: 'All', count: base.length },
+                  { key: 'open', label: 'Open', count: openN },
+                  { key: 'done', label: 'Done', count: base.length - openN },
+                ]} />
+              ) : null}
             </div>
-            <div style={{display: "grid", gridTemplateColumns: "1fr"}}>
-              {(V.tcItems || []).map((it, it__i) => (
-                <React.Fragment key={it__i}>
-                <button className="dc4" onClick={it.toggle} style={{display: "grid", gridTemplateColumns: "18px 1fr auto", gap: "10px", alignItems: "center", textAlign: "left", padding: "10px 16px", border: "0", borderBottom: "1px solid var(--divider-2, #f0f0f1)", borderRight: "1px solid var(--divider-2, #f0f0f1)", background: "none", cursor: "pointer"}}>
-                  <span style={{width: "18px", height: "18px", borderRadius: "5px", display: "grid", placeItems: "center", background: it.bg, border: `1.5px solid ${it.border}`}}>
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="var(--on-dark, #fff)" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  </span>
-                  <span>
-                    <span style={{display: "block", fontSize: "13px", fontWeight: "500", color: it.textColor, textDecoration: it.deco}}>
-                      {it.k}
-                    </span>
-                    <span style={{display: "block", fontSize: "11px", color: "var(--meta, #71717a)"}}>
-                      {it.owner}
-                    </span>
-                  </span>
-                  <span style={{display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "11.5px", color: "var(--meta, #71717a)", whiteSpace: "nowrap"}}>
-                    <span style={{ color: it.blockerColor, display: 'inline-flex' }}><Mark label="due" /></span>
-                    {it.date}
-                  </span>
-                </button>
-                </React.Fragment>
-              ))}
-            </div>
-            {V.tcItems.length ? null : (
+            {items.length ? (
+              <table className="tc-cl">
+                <thead>
+                  <tr>
+                    <SortHeader label="Item" dir={dirOf('item')} onSort={() => sortBy('item')} />
+                    {isMobile ? null : <SortHeader label="Party" dir={dirOf('party')} onSort={() => sortBy('party')} style={{ width: '22%' }} />}
+                    <SortHeader label="Due" dir={dirOf('due')} onSort={() => sortBy('due')} style={{ width: isMobile ? '36%' : '18%' }} />
+                    {isMobile ? null : <SortHeader label="Status" dir={dirOf('status')} onSort={() => sortBy('status')} style={{ width: '112px' }} />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {shown.map(({ it, i }) => {
+                    const st = statusOf(it);
+                    // The whole row ticks the item, as before; the checkbox button is the keyboard path (its click bubbles to the row).
+                    return (
+                      <tr key={i} className="dc4" onClick={it.toggle}>
+                        <td>
+                          <button type="button" role="checkbox" aria-checked={it.done} className="tc-cl__tick">
+                            <span className="tc-cl__box" style={{background: it.bg, border: `1.5px solid ${it.border}`}}>
+                              <Check aria-hidden size={11} color="var(--on-dark, #fff)" />
+                            </span>
+                            <span style={{minWidth: 0}}>
+                              <span style={{display: "block", fontSize: "13px", fontWeight: "500", color: it.textColor, textDecoration: it.deco}}>{it.k}</span>
+                              {isMobile ? <span style={{display: "block", fontSize: "11.5px", color: "var(--meta, #71717a)"}}>{it.owner}</span> : null}
+                            </span>
+                          </button>
+                        </td>
+                        {isMobile ? null : <td className="tc-cl__meta">{it.owner}</td>}
+                        <td className="tc-cl__meta">
+                          <span style={{display: "inline-flex", alignItems: "center", gap: "6px"}}>
+                            <span style={{ color: it.blockerColor, display: 'inline-flex' }}><Mark label="due" /></span>
+                            {it.date}
+                          </span>
+                        </td>
+                        {isMobile ? null : <td><Badge tone={st.tone}>{st.label}</Badge></td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            ) : null}
+            {items.length && !shown.length ? (
+              <div style={{padding: "16px", fontSize: "12.5px", color: "var(--muted, #52525b)", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap"}}>
+                No checklist items match these filters.
+                <button type="button" className="ds-fb-link" onClick={() => { clearAll(); setSeg('all'); }}>Show All Items</button>
+              </div>
+            ) : null}
+            {items.length ? null : (
               <div style={{padding: "18px 16px", fontSize: "12.5px", color: "var(--meta, #71717a)"}}>
                 No contract-to-close checklist on this file yet. Open the deal under contract and the checklist lands here.
               </div>
@@ -288,12 +435,12 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
           </div>
         </TcStep>
         {V.tcFile?.txId ? (
-          <TcStep n={4} title="Title commitment" note="Schedule C, item by item: green cleared, yellow working, red blocking.">
+          <TcStep n={next()} title="Title commitment" note="Schedule C, item by item: green cleared, yellow working, red blocking.">
             <ScheduleC txId={V.tcFile.txId} canWrite={V.tcFile.canWrite} readOnlyReason="Read-only seat" />
           </TcStep>
         ) : null}
         <div style={{display: "grid", gridTemplateColumns: V.isMobile ? "1fr" : "minmax(0,1fr) minmax(0,1fr)", gap: "14px", alignItems: "start"}}>
-        <TcStep n={V.tcFile?.txId ? 5 : 4} title="People on the deal" note="Seller, buyer, title, agents and our team. Click a name to open their record.">
+        <TcStep n={next()} title="People on the deal" note="Seller, buyer, title, agents and our team. Click a name to open their record.">
             <div style={{background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", padding: "14px 16px"}}>
               {V.tcFile?.dealId ? (
                 // Live: the deal team is the one list of who is on this deal, editable, with call / text / email.
@@ -313,11 +460,11 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
               )}
             </div>
         </TcStep>
-        <TcStep n={V.tcFile?.txId ? 6 : 5} title="Tasks" note="What is still owed on this file.">
+        <TcStep n={next()} title="Tasks" note="What is still owed on this file.">
             <div style={{background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", padding: "12px 16px"}}>
               <div style={{display: "flex", alignItems: "center", justifyContent: "space-between"}}>
                 <span style={{fontWeight: "600", fontSize: "14px"}}>Open tasks</span>
-                <button onClick={V.addTcTask} style={{fontSize: "11.5px", color: "var(--tx-mint, #0a8560)", background: "none", border: "0", cursor: "pointer"}}>+ Add</button>
+                <Button size={28} onClick={V.addTcTask} icon={<Plus aria-hidden size={13} />}>Add Task</Button>
               </div>
               {(V.tcTasks || []).map((t) => (
                 <label key={t.id} style={{display: "grid", gridTemplateColumns: "16px 1fr auto", gap: "8px", padding: "8px 0", borderBottom: "1px solid var(--divider-2, #f0f0f1)", cursor: "pointer", alignItems: "start"}}>
@@ -330,7 +477,7 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
             </div>
         </TcStep>
         </div>
-        <TcStep n={V.tcFile?.txId ? 7 : 6} title="Documents" note="Contracts, addenda, title and closing papers.">
+        <TcStep n={next()} title="Documents" note="Contracts, addenda, title and closing papers.">
             {V.tcFile?.dealId ? (
               <div>
                 <DealFiles
@@ -344,7 +491,7 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
               </div>
             ) : null}
         </TcStep>
-        <TcStep n={V.tcFile?.txId ? 8 : 7} title="Transaction history" note="Calls, texts, email and notes on this deal, newest first.">
+        <TcStep n={next()} title="Transaction history" note="Calls, texts, email and notes on this deal, newest first.">
             <div style={{background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", overflow: "hidden"}}>
               <div style={{padding: "12px 16px", borderBottom: "1px solid var(--divider-2, #f0f0f1)"}}>
                 <div style={{fontWeight: "600", fontSize: "14px"}}>Transaction activity</div>
@@ -390,9 +537,7 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
                   <span style={{fontSize: "11.5px", fontWeight: 500, color: "var(--meta, #71717a)"}}>Note on this deal&rsquo;s file</span>
                   <input className="dc21" value={composerText} onChange={V.setBuyerMsg} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); V.sendTcMsg(); } }} style={{height: "32px", padding: "0 10px", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "8px", fontSize: "12.5px", outline: "0", background: "var(--canvas, #fafafa)"}} />
                 </label>
-                <button type="button" className="dc10" onClick={V.sendTcMsg} style={{height: "32px", padding: "0 12px", borderRadius: "8px", border: "1px solid var(--c-primary)", background: "var(--c-primary)", color: "#fff", fontSize: "12px", fontWeight: "600", cursor: "pointer"}}>
-                  Save note
-                </button>
+                <Button kind="solid" onClick={V.sendTcMsg}>Save Note</Button>
               </div>
             </div>
         </TcStep>
@@ -405,10 +550,10 @@ export function TransactionCoordination({ V }: { V: ClozrView }) {
 function TcStep({ n, title, note, children }: { n: number; title: string; note?: string; children: React.ReactNode }) {
   return (
     <section aria-label={title} style={{ marginBottom: '18px', minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'baseline', gap: '10px', margin: '0 0 8px 2px' }}>
-        <span aria-hidden style={{ width: '22px', height: '22px', borderRadius: '999px', background: '#0A8560', color: '#fff', fontSize: '11.5px', fontWeight: 800, display: 'inline-grid', placeItems: 'center', flex: 'none', alignSelf: 'center' }}>{n}</span>
-        <h2 style={{ margin: 0, fontSize: '14.5px', fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--ink, #18181b)' }}>{title}</h2>
-        {note ? <span style={{ fontSize: '12px', color: 'var(--meta, #71717a)' }}>{note}</span> : null}
+      <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '4px 10px', margin: '0 0 8px 2px' }}>
+        <span aria-hidden style={{ width: '22px', height: '22px', borderRadius: '999px', background: 'var(--page-deep, #e9edf3)', color: 'var(--ink-3, #3f3f46)', fontSize: '11.5px', fontWeight: 650, fontVariantNumeric: 'tabular-nums', display: 'inline-grid', placeItems: 'center', flex: 'none', alignSelf: 'center' }}>{n}</span>
+        <h2 style={{ margin: 0, fontSize: '15px', fontWeight: 650, letterSpacing: '-0.01em', color: 'var(--ink, #18181b)' }}>{title}</h2>
+        {note ? <span style={{ fontSize: '12.5px', color: 'var(--muted, #52525b)' }}>{note}</span> : null}
       </div>
       {children}
     </section>

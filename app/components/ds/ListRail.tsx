@@ -5,13 +5,14 @@
 // screen on this device.
 
 import React, { useState } from 'react';
+import { PanelLeft } from '@/lib/icons';
 
 const KEY = (screen: string) => `clozr.${screen}.rail`;
 
 /** Whether the screen's list rail is open; defaults open. */
 export function useRailOpen(screen: string): [boolean, () => void] {
   const [open, setOpen] = useState(() => {
-    // Open until this user folds it away (Sam, 2026-10-19); a saved choice still wins.
+    // Open until this user folds it away; a saved choice still wins.
     try { return typeof window === 'undefined' || window.localStorage.getItem(KEY(screen)) !== '0'; } catch { return true; }
   });
   const toggle = () => setOpen((was) => {
@@ -27,11 +28,7 @@ export function RailToggle({ open, onToggle }: { open: boolean; onToggle: () => 
   const label = open ? 'Hide lists' : 'Show lists';
   return (
     <button type="button" className="dc2 cz-rail-toggle" onClick={onToggle} aria-label={label} aria-expanded={open} title={label}>
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <rect x="3" y="3" width="18" height="18" rx="2" />
-        <path d="M9 3v18" />
-        {open ? <path d="m16 15-3-3 3-3" /> : <path d="m14 9 3 3-3 3" />}
-      </svg>
+      <PanelLeft size={16} aria-hidden />
     </button>
   );
 }

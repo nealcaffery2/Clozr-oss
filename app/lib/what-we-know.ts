@@ -91,8 +91,8 @@ export function whatWeKnowFields(p: KnowPerson, deal?: { arv?: number | null; re
   const motivation = text(p.motivation);
   const asking = text(p.asking);
   const timeline = text(p.timeline);
-  add('dd', 'Condition', 'condition', condition, 'text', dd(condition));
-  add('dd', 'Motivation', 'motivation', motivation, 'text', dd(motivation));
+  add('dd', 'Condition', 'condition', condition, 'textarea', dd(condition));
+  add('dd', 'Motivation', 'motivation', motivation, 'textarea', dd(motivation));
   add('dd', 'Asking price', 'asking_price', asking, 'money', dd(asking));
   add('dd', 'Timeline', 'timeline', timeline, 'text', dd(timeline));
 
@@ -103,7 +103,7 @@ export function whatWeKnowFields(p: KnowPerson, deal?: { arv?: number | null; re
   add('property', 'Bathrooms', 'property.baths', fact(p.property.baths ? String(p.property.baths) : '—', intake(p, 'baths')), 'number');
   const sqftIn = intake(p, 'sqft');
   add('property', 'Sqft', 'property.sqft', fact(p.property.sqft ? p.property.sqft.toLocaleString('en-US') : '—', typeof sqftIn === 'number' ? sqftIn.toLocaleString('en-US') : sqftIn), 'number');
-  add('property', 'Occupied', 'occupancy', text(p.occupancy));
+  add('seller', 'Occupied', 'occupancy', text(p.occupancy));
 
   // The deal's numbers: one source, the deal (COMPR). A form that sent its own
   // ARV before there was a deal still shows it, marked as the form's.

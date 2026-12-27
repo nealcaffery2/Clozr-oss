@@ -130,6 +130,17 @@ textarea::placeholder {
   }
 }
 
+/* A new-text banner rises into the bottom corner (app/clozr/SmsBanners.tsx). */
+.sms-banner { animation: clozrToastIn .22s cubic-bezier(.23, 1, .32, 1); }
+/* ...and slides back out the way it came when its time is up or it is closed. */
+@keyframes clozrCardOut { to { opacity: 0; translate: 16px 0; scale: .98; } }
+.sms-banner.is-leaving { animation: clozrCardOut .2s cubic-bezier(.4, 0, 1, 1) forwards; pointer-events: none; }
+@media (hover: hover) and (pointer: fine) {
+  .sms-banner > button:last-child { transition: filter 120ms ease; }
+  .sms-banner > button:last-child:hover { filter: brightness(.975); }
+}
+@media (prefers-reduced-motion: reduce) { .sms-banner, .sms-banner.is-leaving { animation: none; } }
+
 @keyframes clozrRec {
   0%,
   100% {
@@ -216,6 +227,16 @@ textarea::placeholder {
 .clozr-shell {
   height: 100vh;
   height: 100dvh;
+}
+
+/* The workspace stays in the viewport while its screens and panes scroll. */
+@media screen {
+  .clozr-shell {
+    overflow: clip;
+  }
+  .clozr-shell > div > main {
+    overflow-y: auto;
+  }
 }
 
 /* iOS zooms the page into any focused field under 16px and never zooms back,
@@ -539,3 +560,11 @@ html[data-phone='up'] .clozr-viewas {
     font-size: 16px !important;
   }
 }
+
+/* A reply notification's message in the Inbox (lib/msg-focus): a ring that holds
+   about two seconds, then fades as the class comes off. A plain style, not an
+   animation: with reduced motion on, animations are cut to nothing and the ring
+   never showed; there it holds the same and leaves without the fade. */
+[data-msg] { transition: box-shadow .9s ease-out; scroll-margin-top: 56px; }
+.msg-flash { box-shadow: 0 0 0 3px var(--tx-amber, #f59e0b), 0 0 0 9px color-mix(in srgb, var(--tx-amber, #f59e0b) 28%, transparent); transition: none; }
+.em-msg.msg-flash { border-radius: 12px; }

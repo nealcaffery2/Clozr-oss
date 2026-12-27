@@ -12,7 +12,7 @@
 //                   the session. A practice call is never filed as a
 //                   communications row, so it never counts as a real call.
 
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { CLAUDE_MODEL, CLAUDE_THINKING, toolRule } from './models.ts';
 import { recordUsage } from './ai-usage.ts';

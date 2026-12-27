@@ -4,24 +4,27 @@
    numbers: 4px grid, radius 8 on controls, ring elevation, 120ms hovers. */
 
 /* ---- Rail ------------------------------------------------------------- */
+/* The rail is navigation, so it sits recessed on the tinted --rail surface;
+   the selected list is the one white tab on it. The table is the raised card
+   on the cool --page well, so the three layers read apart without borders. */
 .pp-rail {
   width: 208px; flex: none; display: flex; flex-direction: column; min-height: 0;
-  background: var(--surface, #fff); border-right: 1px solid var(--divider, #e4e4e7);
+  background: var(--rail, #ebeff5); border-right: 1px solid var(--rail-line, #d9dfe8);
 }
 .pp-rail-head {
   display: flex; align-items: center; gap: 6px; flex: none;
-  height: 44px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--divider-2, #f0f0f1);
+  height: 44px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--rail-line, #d9dfe8);
 }
 .pp-rail-title { flex: 1; font-size: 13px; font-weight: 650; color: var(--ink, #18181b); display: inline-flex; align-items: center; gap: 7px; }
 .pp-rail-title svg { color: var(--muted, #52525b); }
 .pp-rail-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 6px; }
 .pp-rail-foot {
   flex: none; display: flex; align-items: center; gap: 4px;
-  padding: 6px; border-top: 1px solid var(--divider-2, #f0f0f1);
+  padding: 6px; border-top: 1px solid var(--rail-line, #d9dfe8);
 }
 .pp-rail-h {
   display: flex; align-items: center; justify-content: space-between; gap: 4px;
-  margin: 10px 0 2px; padding: 0 6px; font-size: 11.5px; font-weight: 500; color: var(--muted, #52525b);
+  margin: 14px 0 4px; padding: 0 6px; font-size: 11.5px; font-weight: 600; color: var(--muted-2, #62626c);
 }
 .pp-rail-h:first-child { margin-top: 0; }
 .pp-rail-row {
@@ -33,16 +36,20 @@
 .pp-rail-row .pp-rail-ic { flex: none; display: inline-flex; color: var(--muted, #52525b); width: 14px; justify-content: center; }
 .pp-rail-row .pp-rail-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pp-rail-row .pp-rail-count { flex: none; font-size: 11px; color: var(--muted, #52525b); font-variant-numeric: tabular-nums; }
-.pp-rail-row[aria-current="page"] { background: var(--c-accent, #0a8560); color: #fff; font-weight: 600; }
-.pp-rail-row[aria-current="page"] .pp-rail-ic { color: var(--on-dark, #fff); }
-.pp-rail-row[aria-current="page"] .pp-rail-count { background: var(--surface, #fff); color: var(--c-accent-2, #08694c); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-weight: 600; }
+.pp-rail-row .pp-rail-count { color: var(--muted-2, #62626c); }
+@media (hover: hover) and (pointer: fine) {
+  .pp-rail-row:not(:disabled):not([aria-current="page"]):hover { background: rgb(255 255 255 / .55); color: var(--ink, #18181b); transition: background-color 120ms ease; }
+}
+.pp-rail-row[aria-current="page"] { background: var(--surface, #fff); color: var(--ink, #18181b); font-weight: 600; box-shadow: var(--shadow-ring); }
+.pp-rail-row[aria-current="page"] .pp-rail-ic { color: var(--c-accent, #0a8560); }
+.pp-rail-row[aria-current="page"] .pp-rail-count { background: var(--c-accent-soft, #e7f5ef); color: var(--c-accent-2, #08694c); border-radius: 999px; min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-weight: 600; }
 .pp-rail-row.is-over { outline: 1px dashed var(--subtle, #a1a1aa); outline-offset: -1px; }
 .pp-rail-row:disabled { color: var(--subtle, #a1a1aa); cursor: not-allowed; }
 .pp-rail-row:focus-visible, .pp-icon:focus-visible, .pp-btn:focus-visible, .pp-chip:focus-visible, .pp-th-btn:focus-visible, .pp-link:focus-visible {
   outline: 2px solid var(--c-accent, #0a8560); outline-offset: 2px;
 }
 .pp-rail-note { margin-left: 6px; font-size: 10.5px; font-weight: 500; color: var(--muted, #52525b); }
-.pp-rail-row[aria-current="page"] .pp-rail-note { color: inherit; opacity: .85; }
+.pp-rail-row[aria-current="page"] .pp-rail-note { color: var(--muted, #52525b); }
 .pp-rail-item { display: flex; align-items: center; gap: 2px; }
 .pp-rail-item .pp-rail-row { flex: 1; min-width: 0; }
 
@@ -80,9 +87,10 @@
 .pp-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12.5px; }
 .pp-table th {
   position: sticky; top: 0; z-index: 2; height: 36px; padding: 0 10px; text-align: left; white-space: nowrap;
-  background: var(--surface, #fff); border-bottom: 1px solid var(--divider, #e4e4e7);
-  font-size: 12px; font-weight: 500; color: var(--muted, #52525b);
+  background: color-mix(in srgb, var(--page, #f2f4f8) 65%, var(--surface, #fff)); border-bottom: 1px solid var(--divider, #e4e4e7);
+  font-size: 12px; font-weight: 600; color: var(--ink-3, #3f3f46);
 }
+.pp-table-card { background: var(--surface, #fff); border-radius: 12px; overflow: clip; box-shadow: var(--shadow-ring); }
 .pp-table th.is-sorted { color: var(--c-accent-2, #08694c); }
 .pp-th { display: inline-flex; align-items: center; gap: 2px; }
 .pp-th-btn { background: none; border: 0; padding: 0 2px; margin: 0 -2px; border-radius: 4px; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
@@ -158,3 +166,19 @@
 }
 :is(.pp-icon, .pp-btn, .pp-chip):not(:disabled):active { transform: scale(.97); }
 @media (prefers-reduced-motion: reduce) { .pp-icon, .pp-btn, .pp-chip, .pp-rail-row, .pp-quick-box, .pp-row { transition: none; } }
+
+/* Copy buttons in a row wait for the row's hover or focus, so the table reads as data, not a wall of icons. */
+@media (hover: hover) and (pointer: fine) {
+  .pp-row .pp-copy { opacity: 0; transition: opacity 120ms ease; }
+  .pp-row:hover .pp-copy, .pp-row:focus-within .pp-copy { opacity: 1; }
+}
+
+/* Grouped vendor cards: Set location / Set title wait for the row's hover or focus. */
+@media (hover: hover) and (pointer: fine) {
+  .vg-row .vg-edit { opacity: 0; transition: opacity 120ms ease; }
+  .vg-row:hover .vg-edit, .vg-row:focus-within .vg-edit { opacity: 1; }
+}
+
+/* A list with nobody in it reads quieter, so the ones with people stand out. Still clickable. */
+.pp-rail-row.is-empty .pp-rail-label, .pp-rail-row.is-empty .pp-rail-count { color: var(--meta, #71717a); font-weight: 400; }
+.pp-rail-row.is-empty .pp-rail-ic { opacity: .5; }

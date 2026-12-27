@@ -7,7 +7,7 @@
 // ghost chip offers the label the last text suggests, accepted in one click.
 
 import React from 'react';
-import { ChevronDown, Plus, Sparkles } from 'lucide-react';
+import { ChevronDown, Plus, Sparkles } from '@/lib/icons';
 import { type Disposition, DISPOSITIONS, DISPOSITION_TONE, isDisposition } from '@/lib/inbox-folders';
 import { NO_HEAT, heat, tempText } from '@/lib/heat';
 import { Menu } from './Menu';

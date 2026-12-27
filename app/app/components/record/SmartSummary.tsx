@@ -10,7 +10,7 @@
 // 110) grants the app no insert or update, so there is no column to write.
 
 import React, { useState } from 'react';
-import { ChevronDown, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from 'lucide-react';
+import { ChevronDown, RefreshCw, Sparkles, ThumbsDown, ThumbsUp } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
 import { useLeadMemory } from './LeadMemoryCard';
 import { demoLeadMemory } from '@/lib/lead-memory-client';

@@ -27,6 +27,7 @@ import { HARDENING, clientIp, rateLimit, serverError, tooMany } from '../_shared
 import { smsAutoReply } from '../_shared/sms-auto-reply.ts';
 import { storeOverflow } from '../_shared/voice-agent-overflow.ts';
 import { hmacHex, safeEqual } from './hmac.ts';
+import { markLandline } from '../_shared/buyer-cell.ts';
 
 const json = (b: unknown, s = 200) =>
   new Response(JSON.stringify(b), { status: s, headers: { ...HARDENING, 'Content-Type': 'application/json' } });
@@ -183,6 +184,17 @@ function toEnvelope(ev: TalkrEvent, deliveryId: string) {
   };
 }
 
+/** Talkr's failure_class and error_code on a call or message event, and a call's disposition label. */
+export function failureFields(ev: TalkrEvent): { failure_class?: string; error_code?: string; disposition?: string } | null {
+  const d = ev.data ?? {};
+  const out = {
+    failure_class: pick(d, ['failure_class', 'failureClass', 'message.failure_class', 'call.failure_class']),
+    error_code: pick(d, ['error_code', 'errorCode', 'message.error_code', 'call.error_code']),
+    disposition: pick(d, ['disposition_label', 'disposition.name', 'disposition.label', 'call.disposition_label']),
+  };
+  return out.failure_class || out.error_code || out.disposition ? out : null;
+}
+
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'POST only' }, 405);
 
@@ -240,10 +252,12 @@ Deno.serve(async (req) => {
   // overflow, docs/voice-agent.md "Picking up for reps"). Not a communication: the agent's
   // own post-call files the call. Stored before we answer, because the forwarded call hits
   // /personalize within seconds of Talkr hearing back from us.
+  // The answer may name another AI line (overflow_to): a buyer goes to the buyer agent,
+  // a seller or vendor to acquisitions, whatever line Talkr had as the default.
   if (ev.type === 'call.overflow') {
-    const note = await storeOverflow(db, workspaceId, (ev.data ?? {}) as Record<string, string>);
+    const { note, overflow_to } = await storeOverflow(db, workspaceId, (ev.data ?? {}) as Record<string, string>);
     if (note) console.error(`talkr-webhook overflow event=${ev.id} ${note}`);
-    return json({ ok: !note, stored: !note }, note ? 500 : 200);
+    return json({ ok: !note, stored: !note, ...(overflow_to ? { overflow_to } : {}) }, note ? 500 : 200);
   }
 
   const { data, error } = await db.rpc('ingest_apply', {
@@ -255,6 +269,39 @@ Deno.serve(async (req) => {
     // A non-2xx makes Talkr retry with backoff, which is what we want for a
     // transient failure — its queue gives us 8 attempts before dead-lettering.
     return serverError({}, `talkr ingest_apply failed event=${ev.id} type=${ev.type}`, error);
+  }
+
+  // The carrier refused the number for good (Talkr #118: not_textable, mostly
+  // landlines). Whoever sent the text, every buyer and seller with that number
+  // gets it marked landline, and find_cells looks for a buyer's cell.
+  if (ev.type === 'message.failed' && (ev.data as Record<string, unknown> | undefined)?.not_textable === true) {
+    const to = pick(ev.data ?? {}, ['to_number', 'to', 'toNumber']);
+    if (to) await markLandline(db, workspaceId, to);
+  }
+
+  // Why a call or text failed, and a call's disposition, onto the row
+  // (migration 475). ingest_apply files only the envelope's columns; these
+  // drive communications_bad_number, which marks a dead or wrong number.
+  // A later event of the same call that says 'none' never erases a failure.
+  const outcome = failureFields(ev);
+  if (outcome) {
+    const env = toEnvelope(ev, deliveryId);
+    const key = (env as { communication?: { source_id?: string } }).communication?.source_id;
+    if (key) {
+      const { data: rows } = await db.from('communications').select('id, failure_class').eq('workspace_id', workspaceId)
+        .eq('source', 'talkr').eq('source_id', key).limit(1);
+      const row = rows?.[0] as { id: number; failure_class: string | null } | undefined;
+      if (row) {
+        const patch: Record<string, string> = {};
+        if (outcome.failure_class && (outcome.failure_class !== 'none' || !row.failure_class)) patch.failure_class = outcome.failure_class;
+        if (outcome.error_code) patch.error_code = outcome.error_code;
+        if (outcome.disposition) patch.disposition = outcome.disposition;
+        if (Object.keys(patch).length) {
+          const { error: upErr } = await db.from('communications').update(patch).eq('id', row.id);
+          if (upErr) console.error(`talkr-webhook event=${ev.id} outcome: ${upErr.message}`);
+        }
+      }
+    }
   }
 
   // A line's SMS flow may answer the texter (migration 200). Only after the

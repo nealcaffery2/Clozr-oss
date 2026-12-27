@@ -22,6 +22,13 @@
   border-right: 1px solid #e4e4e7;
   z-index: calc(var(--z-sticky) + 1);
 }
+.cz-side { transition: width .14s cubic-bezier(.23, 1, .32, 1), margin-right .14s cubic-bezier(.23, 1, .32, 1), box-shadow .14s; }
+/* Unpinned and hovered: full width drawn over the page, still taking 64px of it. */
+.cz-side.is-peek {
+  margin-right: -172px;
+  box-shadow: 8px 0 24px rgba(28, 29, 31, .12);
+}
+@media (prefers-reduced-motion: reduce) { .cz-side { transition: none; } }
 .cz-side.is-folded {
   width: 64px;
   padding: 12px 10px 8px;

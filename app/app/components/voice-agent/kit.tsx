@@ -5,12 +5,17 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, Copy, Lock, X } from 'lucide-react';
-import { GREEN, INK, LINE, MUTED, card } from '@/app/components/phone/ui';
+import { ArrowDown, ArrowUp, Check, Copy, Lock, X } from '@/lib/icons';
+import { INK, LINE, MUTED, card } from '@/app/components/phone/ui';
+
+/**
+ * The console's accent: CLOZR green, unless the page around it sets its own.
+ */
+export const GREEN = 'var(--va-accent, #0A8560)';
 import { DAY_LABELS, DAY_NAMES, toggleDay, zoneLabel, zoneOptions } from '@/lib/voice-agent-console';
 import { DAYS, type Hours } from '@/lib/voice-agent';
 
-export { GREEN, INK, LINE, MUTED, card };
+export { INK, LINE, MUTED, card };
 export const RED = 'var(--tx-red, #b91c1c)';
 export const AMBER = 'var(--tx-amber-deep, #92400e)';
 
@@ -27,7 +32,7 @@ export const ghost: React.CSSProperties = {
   fontSize: 12.5, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap', flex: 'none', fontFamily: 'inherit',
 };
 export const primary = (off?: boolean): React.CSSProperties => ({
-  ...ghost, border: `1px solid ${GREEN}`, background: GREEN, opacity: off ? 0.5 : 1, color: '#fff', cursor: off ? 'not-allowed' : 'pointer',
+  ...ghost, border: '1px solid var(--va-fill-line, var(--va-accent, #0A8560))', background: 'var(--va-fill, #0A8560)', opacity: off ? 0.5 : 1, color: 'var(--va-on-fill, #fff)', cursor: off ? 'not-allowed' : 'pointer',
 });
 export const danger = (off?: boolean): React.CSSProperties => ({
   ...ghost, border: '1px solid #dc2626', background: off ? '#f0a3a3' : '#dc2626', color: '#fff', cursor: off ? 'not-allowed' : 'pointer',
@@ -49,11 +54,11 @@ export function VaStyles() {
       .va-spin { animation: va-spin .8s linear infinite; }
       .va-skel { background: linear-gradient(90deg, #f4f4f5, #ececee, #f4f4f5); background-size: 200% 100%; animation: va-pulse 1.4s ease-in-out infinite; border-radius: 8px; }
       .va-in { animation: va-rise .18s ease-out; }
-      .va-field:focus { border-color: ${GREEN} !important; background: var(--surface, #fff) !important; box-shadow: 0 0 0 3px rgba(10,133,96,.12); }
+      .va-field:focus { border-color: ${GREEN} !important; background: var(--surface, #fff) !important; box-shadow: 0 0 0 3px var(--va-glow, rgba(10,133,96,.12)); }
       .va-btn:focus-visible, .va-row:focus-visible, .va-chip:focus-visible, .va-tab:focus-visible, .va-card:focus-visible { outline: 2px solid ${GREEN}; outline-offset: 2px; }
       .va-row:hover { background: var(--band); }
       .va-ghost:hover:not(:disabled) { background: var(--c-btn-hover, #f4f4f5) !important; }
-      .va-prim:hover:not(:disabled) { background: #08694C !important; }
+      .va-prim:hover:not(:disabled) { background: var(--va-fill-2, #08694C) !important; }
       .va-nav:hover:not([aria-selected="true"]) { background: rgba(255,255,255,.7); }
       .va-agent { transition: box-shadow .16s ease, transform .16s ease, border-color .16s ease; }
       .va-agent:not([data-on]):hover { border-color: var(--edge-hover) !important; box-shadow: var(--elev-2) !important; }

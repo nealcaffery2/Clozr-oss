@@ -384,9 +384,8 @@ test('the scorecard asks for and stores the four sections, by their names', () =
 });
 
 test('call scoring types: seller types flag, buyer type does not', () => {
-  assert.deepEqual(CALL_TYPES.map((c) => c.id), ['seller_acquisitions', 'seller_follow_up', 'buyer_dispositions', 'compr_sale']);
+  assert.deepEqual(CALL_TYPES.map((c) => c.id), ['seller_acquisitions', 'seller_follow_up', 'buyer_dispositions']);
   assert.equal(callTypeById('buyer_dispositions')?.seller, false);
-  assert.equal(callTypeById('compr_sale')?.seller, false);
   assert.equal(callTypeById('nope'), null);
 });
 

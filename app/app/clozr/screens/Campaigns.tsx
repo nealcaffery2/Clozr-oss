@@ -13,6 +13,7 @@ import { DealBlasts } from '@/app/components/campaigns/DealBlasts';
 import { type Blast, loadBlasts } from '@/lib/dispo-campaign';
 import { takeCampaignHandoff } from '@/app/components/campaigns/handoff';
 import { openSettings } from '@/lib/settings-sections';
+import { deleteCampaignPlan, mirrorCampaignPlan } from '@/lib/plans';
 import { deleteCampaign, exportRecipients, listCampaigns, newDraft, type Draft, type SmsCampaign } from '@/lib/sms-campaigns';
 import { useSmsLines } from '@/lib/sms-from';
 import '@/app/components/campaigns/campaigns.css';
@@ -21,6 +22,7 @@ type Open = { campaign: SmsCampaign | null; draft: Draft } | null;
 
 export function Campaigns({ V }: { V: ClozrView }) {
   const workspaceId = V.liveIds?.workspaceId ?? null;
+  const userId = V.liveIds?.userId ?? null;
   const live = !!V.liveIds;
   const [rows, setRows] = useState<SmsCampaign[]>([]);
   const [loading, setLoading] = useState(true);
@@ -58,14 +60,20 @@ export function Campaigns({ V }: { V: ClozrView }) {
     return () => { on = false; };
   }, [handoff, workspaceId]);
 
-  const onSaved = (c: SmsCampaign) => { setRows((r) => (r.some((x) => x.id === c.id) ? r.map((x) => (x.id === c.id ? c : x)) : [c, ...r])); setOpen((o) => (o ? { ...o, campaign: c } : o)); };
+  const onSaved = (c: SmsCampaign) => {
+    setRows((r) => (r.some((x) => x.id === c.id) ? r.map((x) => (x.id === c.id ? c : x)) : [c, ...r]));
+    setOpen((o) => (o ? { ...o, campaign: c } : o));
+    // Keep the campaign's canonical sequence record in step (PR B). Fire and
+    // forget: delivery is unaffected and a mirror failure must not block the UI.
+    void mirrorCampaignPlan(workspaceId, c, userId);
+  };
   const followUp = (c: SmsCampaign) => setOpen({ campaign: null, draft: {
     ...toDraft(c), name: `${c.name} follow-up`, status: 'draft', parent_id: c.id, start_at: null,
     audience: { kind: 'followup', campaign_id: c.id, label: `${c.name}, no reply`, count: Math.max(0, c.sent_count - c.responded_count) },
   } });
   const duplicate = (c: SmsCampaign) => setOpen({ campaign: null, draft: { ...toDraft(c), name: `${c.name} copy`, status: 'draft', start_at: null, parent_id: null } });
   const remove = async (c: SmsCampaign) => {
-    try { await deleteCampaign(c.id); setRows((r) => r.filter((x) => x.id !== c.id)); V.showToast(`Deleted ${c.name}.`); }
+    try { await deleteCampaign(c.id); await deleteCampaignPlan(workspaceId, c.id); setRows((r) => r.filter((x) => x.id !== c.id)); V.showToast(`Deleted ${c.name}.`); }
     catch (e) { V.showToast(e instanceof Error ? e.message : 'Delete failed', 'error'); }
   };
   const exportCsv = async (c: SmsCampaign) => {

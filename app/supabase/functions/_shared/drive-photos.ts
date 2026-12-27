@@ -113,7 +113,37 @@ export type WalkOptions = {
   /** Folder pages fetched in all, so a huge or looping tree stays bounded. */
   fetches?: number;
   fetcher?: typeof fetch;
+  /**
+   * How a folder is listed. Default: the public embed (no login). A folder
+   * shared only with a person (an agent's "Shared with me" folder) fails
+   * that way; driveApiLister reads it with a Google login that can open it.
+   */
+  list?: (id: string) => Promise<DriveEntry[]>;
 };
+
+const FOLDER_TYPE = 'application/vnd.google-apps.folder';
+
+/**
+ * A folder's children through the Drive API with an OAuth token (Drive
+ * read-only). Throws when the login cannot open the folder, as the embed does.
+ */
+export function driveApiLister(token: string, fetcher: typeof fetch = fetch): (id: string) => Promise<DriveEntry[]> {
+  return async (id: string) => {
+    const out: DriveEntry[] = [];
+    let page = '';
+    do {
+      const q = encodeURIComponent(`'${id}' in parents and trashed = false`);
+      const res = await fetcher(`https://www.googleapis.com/drive/v3/files?q=${q}&fields=nextPageToken,files(id,name,mimeType)`
+        + `&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${page ? '&pageToken=' + encodeURIComponent(page) : ''}`,
+      { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`Drive API ${res.status}`);
+      const body = await res.json() as { nextPageToken?: string; files?: { id: string; name: string; mimeType: string }[] };
+      for (const f of body.files ?? []) out.push({ id: f.id, name: f.name, folder: f.mimeType === FOLDER_TYPE, mime: f.mimeType });
+      page = body.nextPageToken ?? '';
+    } while (page);
+    return out;
+  };
+}
 
 /**
  * Every photo under the given Drive links: the files themselves, then each
@@ -125,6 +155,7 @@ export async function resolveDrivePhotos(links: DriveLink[], opts: WalkOptions =
   const maxDepth = opts.depth ?? 6;
   let budget = opts.fetches ?? 40;
   const fetcher = opts.fetcher ?? fetch;
+  const list = opts.list ?? ((id: string) => fetchDriveFolder(id, fetcher));
   const photos = new Map<string, DrivePhoto>();
   const add = (id: string, name: string) => { if (photos.size < max && !photos.has(id)) photos.set(id, { id, name, url: drivePhotoUrl(id) }); };
   const seen = new Set<string>();
@@ -147,7 +178,7 @@ export async function resolveDrivePhotos(links: DriveLink[], opts: WalkOptions =
       const batch = level.slice(i, i + 4).filter((it) => !seen.has(it.id) && budget > 0);
       for (const it of batch) { seen.add(it.id); budget--; }
       const pages = await Promise.all(batch.map(async (it) => {
-        try { return { it, entries: await fetchDriveFolder(it.id, fetcher) }; } catch { return { it, entries: null }; }
+        try { return { it, entries: await list(it.id) }; } catch { return { it, entries: null }; }
       }));
       for (const { it, entries } of pages) {
         if (!entries) {

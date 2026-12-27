@@ -1,4 +1,4 @@
-// Buttons (app/DESIGN.md §7). The class-based twin of genius/parts `btn()`,
+// Buttons (app/DESIGN.md §7). The class-based twin of kit/parts `btn()`,
 // so hover, press, focus and disabled come from ds.css instead of being
 // re-typed in every inline style.
 //

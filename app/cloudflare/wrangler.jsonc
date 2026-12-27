@@ -1,0 +1,29 @@
+// Cloudflare Workers host for CLOZR. The app is a static export (vinext build,
+// dist/client); worker.ts applies vercel.json's redirects, rewrites and headers.
+// Lives outside the app root so the vinext build (vite.config.ts) does not read it.
+// Deploy with `pnpm cf:deploy` (see ../CLOUDFLARE.md).
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "clozr",
+  "main": "worker.ts",
+  // Newest date the pinned wrangler 4.92 / workerd runs locally; raise it with wrangler.
+  "compatibility_date": "2026-05-22",
+  "compatibility_flags": ["nodejs_compat"],
+  // Your own address. Without it the app serves on workers.dev. The domain has to
+  // be on your Cloudflare account; replace the name and remove the slashes.
+  // "routes": [
+  //   { "pattern": "crm.yourcompany.com", "custom_domain": true }
+  // ],
+  // The workers.dev address works before your own domain does.
+  "workers_dev": true,
+  "assets": {
+    "directory": "../dist/client",
+    "binding": "ASSETS",
+    // Every request goes through worker.ts so vercel.json's headers and redirects apply to files too.
+    "run_worker_first": true,
+    // Vercel: cleanUrls + trailingSlash false.
+    "html_handling": "drop-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+  "observability": { "enabled": true }
+}

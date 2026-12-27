@@ -7,25 +7,31 @@
 // floating dialer, and CLOZR's templates and record resolver are handed in.
 'use client';
 
-import { onInboxSms, onInboxThread, takeInboxSms, takeInboxThread } from '@/app/clozr/screens/inboxHandoff';
+import { onInboxCall, onInboxEmail, onInboxSms, onInboxThread, settleInboxHandoffs, takeInboxCall, takeInboxEmail, takeInboxSms, takeInboxThread } from '@/app/clozr/screens/inboxHandoff';
+import type { MsgFocus } from '@/lib/msg-focus';
+import { supabase } from '@/lib/supabase';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { eventFacts, useTalkrEvents } from '@/lib/talkr-events';
 import type { ClozrView } from '@/app/clozr/view';
 import { MessagesScreen } from '@/app/components/talkr/MessagesScreen';
 import { TopBar } from '@/app/components/talkr/TopBar';
 import { Icon } from '@/app/components/talkr/Icon';
+import { type DeskBar, InboxBar } from '@/app/components/talkr/InboxBar';
+import { type ActiveChip, BarInput, FilterGroup, ToggleChip } from '@/components/ds/FilterBar';
 import { Button } from '@/app/components/talkr/ui';
 import type { ClozrRecord, MessagesScreenProps } from '@/app/components/talkr/MessagesScreen';
 import { GmailInbox, type QuickDraft } from '@/app/components/inbox/gmail/GmailInbox';
+import { participantsOf } from '@/app/components/inbox/gmail/format';
 import { GmailThread } from '@/app/components/inbox/gmail/GmailThread';
 import { useMailExtras, useTeam } from '@/app/components/inbox/gmail/mail-extras';
 import { allReplyFor, headerTextLabel, openInLabel } from '@/lib/inbox-reply';
 import { useSenders } from '@/app/components/inbox/senders';
 import type { MergeFor, PickerRender } from '@/app/components/inbox/types';
 import { CallsList, callLine, theirNumber } from '@/app/components/inbox/CallsList';
-import { type EmailRow, type EmailThread, groupThreads, isVoicemail, useCalls, useEmail, useGmailPoll } from '@/app/components/inbox/data';
+import { type EmailRow, type EmailThread, groupThreads, isVoicemail, openMisses, useCalls, useEmail, useGmailPoll } from '@/app/components/inbox/data';
+import type { HistoryItemDto } from '@/lib/talkr-web/api';
 import { emailPlain } from '@/lib/email-html';
-import { TemplatePicker, seg, segWrap } from '@/app/components/templates/TemplatePicker';
+import { TemplatePicker } from '@/app/components/templates/TemplatePicker';
 import { TemplatesManager } from '@/app/components/templates/TemplatesManager';
 import { useTemplates } from '@/app/components/templates/useTemplates';
 import type { MessageDto } from '@/lib/talkr-web/api';
@@ -35,24 +41,23 @@ import { fieldsFor, renderMerge } from '@/lib/sms';
 import { displayName, useSession } from '@/lib/session';
 import { NotHere, NotHereLink, ThreadName } from '@/app/components/inbox/Elsewhere';
 import { type Role, isAdmin, seesAllMail } from '@/lib/team';
+import { TalkrCallRecording } from '@/app/components/record/CallRecording';
 import { openReach } from '@/app/components/record/reach';
 // Styles: talkr-inbox.css, loaded once by ClozrShell (see the note there).
-import { type InboxState, isCleared, isUnread, numbersThatWrote, pinnedFirst, smsKey, useInboxState } from '@/lib/inbox-state';
+import { type InboxState, type ItemState, isCleared, isDeleted, isUnread, pinnedFirst, smsFolderItem, smsKey, smsLastInboundAt, useInboxState, useLastInboundTexts } from '@/lib/inbox-state';
 import { threadUnread, useEmailState } from '@/lib/email-state';
 import { setTalkrDemo } from '@/lib/talkr-web/api';
 import { DEMO_TALKR_ME, DEMO_TEAM, demoEmailRows, demoTalkr } from '@/lib/inbox-demo';
 import { type InboxOwner, type OwnerChoice, UNASSIGNED, callOwner, eventTouches, inInbox, lineOwners, linesFor, ownerChoices, ownerTitle } from '@/lib/inbox-owner';
-import { type InboxScope, useOwnerThreads, viewingOther } from '@/app/components/inbox/ownerInbox';
-import { ArrowUp, Bookmark, ChevronDown, Ellipsis, ListFilter, Star } from 'lucide-react';
+import { type InboxScope, useOwnerThreads, useOwnerThreadSearch, viewingOther, withUnread } from '@/app/components/inbox/ownerInbox';
+import { ArrowUp, ChevronDown, Ellipsis, Star } from '@/lib/icons';
 import { type SequenceDto } from '@/lib/talkr-web/api';
-import { DISPOSITIONS, EMPTY_FILTER, withDefaults, ackOnly, type Folder, type FolderItem, type InboxFilter, type SavedFilter, automatedSender, closedBy, filterCount, folderCounts, inFolder, leftCampaign, matchesFilter, optedOutOf, suggestLabel } from '@/lib/inbox-folders';
-import { InboxRail } from '@/app/components/inbox/InboxRail';
+import { DISPOSITIONS, EMPTY_FILTER, withDefaults, ackOnly, type Folder, type FolderItem, type InboxFilter, type SavedFilter, automatedSender, closedBy, filterCount, FOLDER_KINDS, folderCounts, inFolder, leftCampaign, matchesFilter, matchesInboxName, matchesInboxSearch, optedOutOf, searchFolder, suggestLabel } from '@/lib/inbox-folders';
 import { type HeatChip, LabelChips, heatChip } from '@/app/components/inbox/LabelChips';
 import { Menu } from '@/app/components/inbox/Menu';
-import { FilterDialog } from '@/app/components/inbox/FilterDialog';
 import { type Scheduled, useScheduled } from '@/lib/use-scheduled';
 import { useMessageSearch } from '@/lib/inbox-search';
-import { Clock } from 'lucide-react';
+import { Clock } from '@/lib/icons';
 import { sendsLabel } from '@/lib/inbox-schedule';
 import { BulkBar } from '@/app/components/inbox/BulkBar';
 import { InfoTab, NotesTab, type RelatedRow } from '@/app/components/inbox/ThreadInfo';
@@ -96,6 +101,8 @@ function forgetMemory(uid: string | null): void {
 onWorkspaceReset(() => forgetMemory(memory.uid));
 
 const rememberDeal = (d: number | null) => { memory.deal = d == null ? '' : String(d); };
+/** A notification is mine: my own inbox and mailbox, every folder, no deal, so its thread is on the list. */
+const showMine = () => { memory.owner = 'me'; memory.mailOwner = 'me'; memory.folder = 'all'; memory.deal = ''; };
 
 /** The Email tab's list on sample data: the demo's rows, already grouped, with nothing to load. */
 function demoEmail(): ReturnType<typeof useEmail> {
@@ -105,25 +112,6 @@ function demoEmail(): ReturnType<typeof useEmail> {
     threads, google: null, account: null, canSend: false, loading: false, error: null, reload: none, version: 0,
     hasMore: false, loadingMore: false, more: none, search: none, searching: false,
   } as unknown as ReturnType<typeof useEmail>;
-}
-
-/**
- * Whose inbox the SMS, Calls, Voicemail and All tabs show: mine by default,
- * or one teammate's at a time. Never everyone mixed; the record's Activity
- * feed is where the office's messages with a contact sit together.
- */
-function OwnerSwitch({ value, choices, onChange, title = 'Whose texts and calls this inbox shows. Your own unless you pick a teammate.' }: {
-  value: InboxOwner; choices: OwnerChoice[]; onChange: (v: InboxOwner) => void; title?: string;
-}) {
-  if (choices.length < 2) return null;
-  return (
-    <label className="inbox-owner" data-other={value !== 'me' || undefined} title={title}>
-      <span className="sr-only">Whose inbox</span>
-      <select value={value} onChange={(e) => onChange(e.target.value)}>
-        {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
-      </select>
-    </label>
-  );
 }
 
 /** `compact`: a pane beside the dialer's script, one pane at a time like a phone. */
@@ -139,24 +127,35 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   // Opened from "Open in Inbox" on a record: straight to that email thread.
   const [handoff] = useState(() => takeInboxThread());
   // Opened from the bell on a text whose sender is not a contact: that number's thread.
-  const [smsHandoff] = useState(() => takeInboxSms());
+  const [smsHand] = useState(() => { const h = takeInboxSms(); if (h?.focus) showMine(); return h; });
+  const smsHandoff = smsHand?.e164 ?? null;
+  // A reply's bell row or card: the email itself (communications.id), its thread found once the mail is read.
+  const [mailHandoff] = useState(() => { const id = takeInboxEmail(); if (id) showMine(); return id; });
+  // A missed call or voicemail's card or bell row: that call, open, on its tab.
+  const [callHand] = useState(() => { const c = takeInboxCall(); if (c) showMine(); return c; });
+  useEffect(() => settleInboxHandoffs(), []);
   // Without a hand-off, back where the rep left it.
   // Beside the dialer (compact) it is the texting pane: it opens on SMS, not on All.
-  const [ownTab, setOwnTab] = useState<Tab>(handoff ? 'Email' : smsHandoff || compact ? 'SMS' : memory.tab);
+  const [ownTab, setOwnTab] = useState<Tab>(callHand ? (callHand.voicemail ? 'Voicemail' : 'Calls') : handoff || mailHandoff ? 'Email' : smsHandoff || compact ? 'SMS' : memory.tab);
   // The Inbox's channel is in its address (/app/inbox/sms), so Back, a reload
   // and a link come back to it; beside the dialer the pane keeps its own.
   const setInboxTab = V.setInboxTab;
   const tab: Tab = compact ? ownTab : tabOfSlug(V.inboxTab);
   const setTab = useCallback((t: Tab) => (compact ? setOwnTab(t) : setInboxTab(TAB_SLUG[t])), [compact, setInboxTab]);
   useLayoutEffect(() => {
-    if (!compact && (handoff || smsHandoff)) setInboxTab(handoff ? 'email' : 'sms');
-  }, [compact, handoff, smsHandoff, setInboxTab]);
+    if (!compact && callHand) setInboxTab(callHand.voicemail ? 'voicemail' : 'calls');
+    else if (!compact && (handoff || mailHandoff || smsHandoff)) setInboxTab(handoff || mailHandoff ? 'email' : 'sms');
+  }, [compact, handoff, mailHandoff, smsHandoff, callHand, setInboxTab]);
   const [smsTo, setSmsTo] = useState<string | null>(smsHandoff);
+  // The text a reply notification is about: MessagesScreen scrolls to it and flashes it.
+  const [smsFocus, setSmsFocus] = useState<MsgFocus | null>(smsHand?.focus ?? null);
+  const [mailFocus, setMailFocus] = useState<number | null>(mailHandoff);
+  // Whose mailbox the Email tab shows (memory.mailOwner; a hand-off above may have reset it).
+  const [mailPick, setMailPick] = useState<string>(memory.mailOwner);
   const [newSms, setNewSms] = useState(0);
-  const [emailKey, setEmailKey] = useState<string | null>(handoff ?? (smsHandoff ? null : memory.emailKey));
-  useEffect(() => onInboxThread((key) => { setTab('Email'); setEmailKey(key); }), [setTab]);
-  useEffect(() => onInboxSms((to) => { setTab('SMS'); setSmsTo(to); }), [setTab]);
-  const [callId, setCallId] = useState<string | null>(handoff || smsHandoff ? null : memory.callId);
+  const [emailKey, setEmailKey] = useState<string | null>(handoff ?? (smsHandoff || mailHandoff ? null : memory.emailKey));
+  useEffect(() => onInboxThread((key) => { setTab('Email'); setEmailKey(key); setMailFocus(null); }), [setTab]);
+  const [callId, setCallId] = useState<string | null>(callHand ? callHand.id : handoff || smsHandoff || mailHandoff ? null : memory.callId);
   useEffect(() => { memory.tab = tab; }, [tab]);
   useEffect(() => { memory.callId = callId; }, [callId]);
   // A tab picked by hand reopens what was last open on it, not the thread a
@@ -165,7 +164,8 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
     if (t === tab) return;
     setTab(t);
     setNewSms(0);
-    if (t === 'SMS') setSmsTo(null);
+    setMailFocus(null);
+    if (t === 'SMS') { setSmsTo(null); setSmsFocus(null); }
     if (t === 'Email') setEmailKey(memory.emailKey);
   };
   const [manager, setManager] = useState<'any' | 'sms' | 'email' | null>(null);
@@ -194,6 +194,26 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   const liveEmail = useEmail(onDemo ? null : workspaceId, userId ?? null);
   const [sampleEmail] = useState(demoEmail);
   const email = onDemo ? sampleEmail : liveEmail;
+  // A reply's email: its thread key, and the mailbox it is filed in. Read off
+  // the row itself, not the loaded list: mail to one address is often filed in a
+  // teammate's mailbox (whose Gmail synced it), which TC and admins can open.
+  const [mailFocusAt, setMailFocusAt] = useState<{ id: number; key: string } | null>(null);
+  useEffect(() => {
+    if (mailFocus == null || !supabase || onDemo) return;
+    const sb = supabase;
+    let on = true;
+    void Promise.all([
+      sb.from('communications').select('id,direction,from_email,to_email,subject,seller_id,buyer_id,occurred_at').eq('id', mailFocus).maybeSingle(),
+      sb.from('communication_mailboxes').select('user_id').eq('communication_id', mailFocus),
+    ]).then(([c, m]) => {
+      if (!on || !c.data) return;
+      const boxes = ((m.data ?? []) as { user_id: string }[]).map((x) => x.user_id);
+      if (allMail && boxes.length && !boxes.includes(userId ?? '')) setMailPick(boxes[0]!);
+      setMailFocusAt({ id: mailFocus, key: groupThreads([c.data as unknown as EmailRow])[0]!.key });
+    });
+    return () => { on = false; };
+  }, [mailFocus, onDemo, allMail, userId]);
+  const mailFocusKey = mailFocusAt && mailFocusAt.id === mailFocus ? mailFocusAt.key : null;
   // New mail within about a minute while the Inbox is open and in front of the rep.
   useGmailPoll(workspaceId, !onDemo && email.account?.status === 'active' && !!email.account?.gmail_read);
   const calls = useCalls(authed);
@@ -211,13 +231,20 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   const owner = choices.some((c) => c.value === ownerPick) ? ownerPick : 'me';
   const scope = useMemo<InboxScope>(() => ({ owner, me: meId, lines: orgLines, title: ownerTitle(owner, choices) }), [owner, meId, orgLines, choices]);
   const owners = useMemo(() => lineOwners(orgLines), [orgLines]);
-  // Calls and voicemail on this inbox: who handled it, else the line it rang.
-  const scopedCalls = useMemo(
-    () => ({ ...calls, calls: calls.calls.filter((h) => inInbox(callOwner(h, owners), owner, meId)) }),
-    [calls, owners, owner, meId],
-  );
-  // What this rep opened, pinned and cleared (migration 154).
+  // What this rep opened, pinned, cleared and deleted (migration 154).
   const inboxState = useInboxState(workspaceId, userId);
+  // Calls and voicemail on this inbox: who handled it, else the line it rang. Not the ones this rep deleted.
+  const scopedCalls = useMemo(
+    () => ({ ...calls, calls: calls.calls.filter((h) => inInbox(callOwner(h, owners), owner, meId) && !isDeleted(inboxState.state.get(`call:${h.id}`))) }),
+    [calls, owners, owner, meId, inboxState.state],
+  );
+  // Missed and not called back since (lib/missed-calls), read off every call so a call back on any line counts.
+  const misses = useMemo(() => openMisses(calls.calls), [calls.calls]);
+  const callUnread = useCallback((h: HistoryItemDto) => isUnread(misses.has(h.id), h.at, inboxState.state.get(`call:${h.id}`)), [misses, inboxState.state]);
+  const callMissed = useCallback((h: HistoryItemDto) => misses.has(h.id), [misses]);
+  // Opened from a card or the bell: read, so it leaves the badge, the bell and the cards.
+  const seenCall = inboxState.seen;
+  useEffect(() => { if (callHand) seenCall(`call:${callHand.id}`); }, [callHand, seenCall]);
 
   // The folder rail on the channel tabs (lib/inbox-folders): the same folder
   // as the All tab (memory.folder, so it survives switching tabs), counts
@@ -226,9 +253,9 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   // itself; Email and Calls are filtered here and handed the shorter list.
   // memory.folder is the source; a pick bumps a counter so this re-renders, and a tab switch re-reads it.
   const [, bumpFolder] = useState(0);
-  const folder = memory.folder;
-  const setFolder = (f: Folder) => { memory.folder = f; bumpFolder((n) => n + 1); };
-  const [smsCounts, setSmsCounts] = useState<Record<Folder, number> | null>(null);
+  const deskKind: FolderItem['kind'] | null = tab === 'SMS' ? 'sms' : tab === 'Email' ? 'email' : tab === 'All' ? null : 'call';
+  const folder = !deskKind || FOLDER_KINDS[memory.folder].includes(deskKind) ? memory.folder : 'all';
+  const setFolder = (f: Folder) => { memory.folder = f; setCallId(null); bumpFolder((n) => n + 1); };
   // Deal blasted: the deals the rail lists (still being marketed), and the one picked.
   const blastWs = onDemo ? null : workspaceId;
   const [blasts, setBlasts] = useState<Blast[]>([]);
@@ -243,31 +270,38 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   const deal = memory.deal ? Number(memory.deal) : null;
   const setDeal = (d: number | null) => { rememberDeal(d); bumpFolder((n) => n + 1); };
   const dealName = (d: number | null) => (d == null ? null : blastDeals.find((b) => b.deal_id === d)?.address ?? `Deal ${d}`);
-  const mailCounterparts = useMemo(() => email.threads.map((t) => t.counterpart), [email.threads]);
-  const mailBlast = useBlastTags(workspaceId, [], mailCounterparts, onDemo);
-  const emailInDeal = useCallback((t: EmailThread) => deal == null || blastedAbout(mailBlast(null, t.counterpart), deal), [deal, mailBlast]);
-  const mailState = useEmailState(V.liveIds?.workspaceId ?? null, userId);
-  const emailItems = useMemo(() => email.threads.map((t): FolderItem & { key: string } => ({
-    key: t.key, kind: 'email', unread: threadUnread(t.rows, mailState.read, mailState.seenThrough), missed: false,
-    theyLast: t.last.direction === 'inbound', optedOut: false, archived: isCleared(t.last.occurred_at, inboxState.state.get(`email:${t.key}`)),
-    closed: automatedSender(t.counterpart) || closedBy(inboxState.state.get(`email:${t.key}`)?.labels),
-    scheduled: !!t.counterpart && scheduled.byEmail.has(t.counterpart.toLowerCase()),
-  })), [email.threads, mailState.read, mailState.seenThrough, inboxState.state, scheduled.byEmail]);
-  const callItems = useMemo(() => scopedCalls.calls.map((h): FolderItem & { key: string } => {
-    const missed = (h.direction === 'inbound' && !h.duration_seconds) || isVoicemail(h);
-    return { key: h.id, kind: 'call', unread: missed, missed, theyLast: h.direction === 'inbound', optedOut: false, archived: isCleared(h.at, inboxState.state.get(`call:${h.id}`)) };
-  }), [scopedCalls.calls, inboxState.state]);
-  const emailShown = useMemo(() => ({ ...email, threads: email.threads.filter((t, i) => emailInDeal(t) && inFolder(emailItems[i]!, folder)) }), [email, emailItems, folder, emailInDeal]);
-  const emailCounted = useMemo(() => emailItems.filter((_, i) => emailInDeal(email.threads[i]!)), [emailItems, email.threads, emailInDeal]);
-  const callsShown = useMemo(() => ({ ...scopedCalls, calls: scopedCalls.calls.filter((h, i) => inFolder(callItems[i]!, folder)) }), [scopedCalls, callItems, folder]);
-  const railFor = (kind: FolderItem['kind'], counts: Record<Folder, number>) => (
-    <InboxRail kind={kind} folder={folder} counts={counts} onFolder={setFolder} saved={inboxState.filters} savedId={null}
-      onSaved={(f) => { memory.applySaved = f; setTab('All'); }}
-      onNewFilter={() => { memory.openFilter = true; setTab('All'); }}
-      onRemoveFilter={(f) => inboxState.removeFilter(f.id)}
-      onQuickReplies={workspaceId ? () => setManager('sms') : null}
-      {...(kind === 'call' ? {} : { blasts: blastDeals, blastDeal: deal, onBlast: setDeal })} />
-  );
+  const [emailCounts, setEmailCounts] = useState<Record<Folder, number>>(() => folderCounts([]));
+  const updateEmailCounts = useCallback((next: Record<Folder, number>) => {
+    setEmailCounts((current) => (Object.keys(next) as Folder[]).every((key) => current[key] === next[key]) ? current : next);
+  }, []);
+  const emailFacts = useCallback((t: EmailThread, mailboxAddress: string | null, unread: boolean, archived: boolean, viewingOther: boolean) =>
+    emailFolderItem(t, mailboxAddress, unread, archived, viewingOther ? undefined : inboxState.state.get('email:' + t.key), scheduled.byEmail.has(t.counterpart?.toLowerCase() ?? '')),
+  [inboxState.state, scheduled.byEmail]);
+  // A missed call read since it rang is handled: off Unread and Missed, still on All (the All tab's rule).
+  const callSource = useMemo(() => tab === 'Voicemail' ? scopedCalls.calls.filter(isVoicemail) : scopedCalls.calls, [scopedCalls.calls, tab]);
+  const [callSearch, setCallSearch] = useState('');
+  const matchingCalls = useMemo(() => callSource.filter((h) => {
+    const number = theirNumber(h);
+    const record = recordFor(number);
+    return matchesInboxName(callSearch, h.contact_name, record?.name)
+      || matchesInboxSearch(callSearch, h.contact_name, record?.name, record?.address, number, formatPhone(number), h.note, h.address);
+  }), [callSource, callSearch, recordFor]);
+  const callItems = useMemo(() => matchingCalls.map((h): FolderItem & { key: string } => {
+    const unread = callUnread(h);
+    return { key: h.id, kind: 'call', unread, missed: misses.has(h.id) && unread, theyLast: h.direction === 'inbound', optedOut: false, archived: isCleared(h.at, inboxState.state.get(`call:${h.id}`)) };
+  }), [matchingCalls, inboxState.state, misses, callUnread]);
+  // The call open stays on the list while it is open, even once reading it files it out of Missed.
+  const callsShown = useMemo(() => ({ ...scopedCalls, calls: matchingCalls.filter((h, i) => h.id === callId || inFolder(callItems[i]!, folder)) }), [scopedCalls, matchingCalls, callItems, folder, callId]);
+  const toast = V.showToast;
+  const readCalls = (hs: HistoryItemDto[]) => { hs.forEach((h) => { inboxState.seen(`call:${h.id}`); V.bellReadNumber(theirNumber(h)); }); toast(`${hs.length} marked read`); };
+  // Deleting is this rep's own: Talkr keeps the call and its recording, teammates still see it. Undo brings them back.
+  const deleteCalls = (hs: HistoryItemDto[]) => {
+    const ids = hs.map((h) => `call:${h.id}`);
+    ids.forEach(inboxState.remove);
+    if (hs.some((h) => h.id === callId)) setCallId(null);
+    const n = hs.length;
+    toast(`${n} ${tab === 'Voicemail' ? (n === 1 ? 'voicemail' : 'voicemails') : n === 1 ? 'call' : 'calls'} deleted`, 'success', { label: 'Undo', run: () => ids.forEach(inboxState.restore) });
+  };
 
   // The sender's merge fields: who is signed in, from which address.
   const rep = useMemo(() => ({
@@ -298,8 +332,21 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
       .map((t) => ({ value: t.user_id, label: t.full_name || t.email || 'Teammate' }))
       .sort((a, b) => a.label.localeCompare(b.label)) : []),
   ], [allMail, userId, mailTeam]);
-  const [mailPick, setMailPick] = useState<string>(memory.mailOwner);
   useEffect(() => { memory.mailOwner = mailPick; }, [mailPick]);
+  // A bell row or card for a reply, while the Inbox is already open (inboxHandoff.ts).
+  useEffect(() => onInboxSms((to, focus) => {
+    if (focus) { showMine(); setOwnerPick('me'); setMailPick('me'); bumpFolder((n) => n + 1); }
+    setTab('SMS'); setSmsTo(to); setSmsFocus(focus);
+  }), [setTab]);
+  useEffect(() => onInboxCall((c) => {
+    setCallSearch('');
+    showMine(); setOwnerPick('me'); bumpFolder((n) => n + 1);
+    setTab(c.voicemail ? 'Voicemail' : 'Calls'); setCallId(c.id); seenCall(`call:${c.id}`);
+  }), [setTab, seenCall]);
+  useEffect(() => onInboxEmail((id) => {
+    showMine(); setOwnerPick('me'); setMailPick('me'); bumpFolder((n) => n + 1);
+    setTab('Email'); setMailFocus(id);
+  }), [setTab]);
   const mailOwner = mailChoices.some((c) => c.value === mailPick) ? mailPick : 'me';
   const pickMailOwner = (v: string) => {
     if (v === mailOwner) return;
@@ -307,38 +354,38 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
     setEmailKey(null);
     memory.emailKey = null;
   };
-  const ownerSwitch = !authed && tab !== 'Email' ? null : tab === 'Email'
-    ? <OwnerSwitch value={mailOwner} choices={mailChoices} onChange={pickMailOwner} title="Whose mail this inbox shows. Your own unless you pick a teammate." />
-    : <OwnerSwitch value={owner} choices={choices} onChange={setOwnerPick} />;
-
-  // New text and Templates: labelled chips beside the channel tabs on a desk.
-  // On a phone (`one`) they are icon buttons: beside the All list's search,
-  // or at the right of the channel row on the tabs that have no search.
-  const tools = (
+  // One command bar on every channel, beside the dialer (compact) and on the
+  // Inbox screen alike (components/talkr/InboxBar): search, whose inbox, the
+  // channel, Filters and New Text, the work folders as chips, the rest of the
+  // folders, saved filters and deal blasts in the Filters panel. The All list
+  // keeps its own folder strip and search, so its bar has no folder chips.
+  const desk: DeskBar = {
+    owner: !authed && tab !== 'Email' ? null : tab === 'Email'
+      ? { value: mailOwner, options: mailChoices, onChange: pickMailOwner }
+      : { value: owner, options: choices, onChange: setOwnerPick },
+    channel: { value: tab, options: TABS.map((t) => ({ value: t, label: t })), onChange: (v) => pickTab(v as Tab) },
+    onNew: tab !== 'Email' ? () => { setTab('SMS'); setSmsTo(null); setNewSms((n) => n + 1); } : null,
+    newQuiet: compact,
+    kind: deskKind, folder, onFolder: setFolder,
+    saved: inboxState.filters, onSaved: (f) => { memory.applySaved = f; setTab('All'); },
+    onRemoveSaved: (f) => inboxState.removeFilter(f.id), onNewFilter: () => { memory.openFilter = true; setTab('All'); },
+    blasts: deskKind === 'call' ? [] : blastDeals, blastDeal: deal, onBlast: deskKind === 'call' ? null : setDeal,
+    // Beside the dialer the composer's own picker is enough; the Inbox opens every template.
+    onQuickReplies: workspaceId ? () => setManager(compact ? 'sms' : 'any') : null,
+  };
+  // Templates beside the title on a desk; on a phone it is Quick Replies in the Filters panel.
+  const templatesBtn = compact || one ? undefined : (
+    <button type="button" className="tray-btn" onClick={() => setManager('any')} disabled={!workspaceId} title={workspaceId ? 'SMS and email templates' : 'Templates run on a signed-in workspace'}>
+      <Icon name="template" size={14} /> Templates
+    </button>
+  );
+  const deskHead = (counts: Record<Folder, number> | null, bar = true, search?: React.ReactNode) => (
     <>
-      {tab !== 'Email' ? (
-        <button type="button" className={one ? 'ax-tool ax-tool-icon' : 'tray-btn'} aria-label={one ? 'New text' : undefined} onClick={() => { setTab('SMS'); setSmsTo(null); setNewSms((n) => n + 1); }} title="Text any number: one that already has a thread opens it, with its history">
-          <Icon name="edit" size={one ? 16 : 14} />{one ? null : ' New text'}
-        </button>
-      ) : null}
-      {/* Beside the dialer the composer's own picker is enough. */}
-      {compact ? null : <button type="button" className={one ? 'ax-tool ax-tool-icon' : 'tray-btn'} aria-label={one ? 'Templates' : undefined} onClick={() => setManager('any')} disabled={!workspaceId} title={workspaceId ? 'SMS and email templates' : 'Templates run on a signed-in workspace'}>
-        <Icon name="template" size={one ? 16 : 14} />{one ? null : ' Templates'}
-      </button>}
+      {compact ? <h2 className="ds-sr">Inbox</h2> : (
+        <TopBar title="Inbox" subtitle={subtitleFor(tab, email.threads.length, scopedCalls.calls, tab === 'Email' ? undefined : scope)} onNewCall={V.openDialer}>{templatesBtn}</TopBar>
+      )}
+      {bar ? <div className="tk-ibar-wrap"><InboxBar bar={desk} counts={counts} search={search} /></div> : null}
     </>
-  );
-  const seg5 = (
-    <span role="tablist" aria-label="Channel" style={segWrap}>
-      {TABS.map((t) => (
-        <button key={t} type="button" role="tab" aria-selected={tab === t} style={{ ...seg(tab === t), height: 26, padding: '0 11px', fontSize: 12.5 }} onClick={() => pickTab(t)}>{t}</button>
-      ))}
-    </span>
-  );
-  const tabs = one ? (
-    // One strip: the segment scrolls, the icons stay put at the right.
-    <span className="ax-chan">{seg5}{tab === 'All' ? null : tools}</span>
-  ) : (
-    <>{seg5}{tools}</>
   );
 
   // What the SMS tab hands its thread and composer, so a text thread opened on
@@ -373,7 +420,7 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
   const openFromAll = (kind: Kind, key: string) => {
     if (kind === 'sms') { setSmsTo(key); setTab('SMS'); }
     if (kind === 'email') { memory.emailKey = key; setEmailKey(key); setTab('Email'); }
-    if (kind === 'call') { setCallId(key); setTab('Calls'); }
+    if (kind === 'call') { setCallSearch(''); setCallId(key); setTab('Calls'); }
   };
   const onSmsOpen = useCallback((id: string | null) => { memory.smsConv = id; }, []);
   // A text thread read here is read in the bell too, on every device
@@ -393,36 +440,41 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
           key={`${smsTo ?? 'sms'}:${owner}`}
           titleLevel={compact ? 2 : 1}
           to={smsTo}
+          focus={smsTo ? smsFocus : null}
           conversation={smsTo ? null : memory.smsConv}
           onOpen={onSmsOpen}
           onRead={onSmsRead}
           inbox={inboxState}
           folder={folder}
           blast={{ workspace: workspaceId, demo: onDemo, deal, dealName: dealName(deal), onClear: () => setDeal(null) }}
-          rail={railFor('sms', smsCounts ?? folderCounts([], 'sms'))}
+          desk={desk}
           railOne={one}
           onePane={one}
-          onFolderCounts={setSmsCounts}
           startNew={newSms}
-          headerSlot={tabs}
-          titleSlot={ownerSwitch}
+          headerSlot={templatesBtn}
         />
       ) : tab === 'Email' ? (
         // The same TopBar as All, Calls and Voicemail, so switching tabs does
         // not move the header; the mail search sits at the top of the list.
         <>
-          <TopBar level={compact ? 2 : 1} title="Inbox" subtitle={subtitleFor(tab, email.threads.length, scopedCalls.calls)} onNewCall={V.openDialer} titleSlot={ownerSwitch}>{tabs}</TopBar>
+          {deskHead(emailCounts)}
           <div className="ax-desk" data-one={one || undefined}>
-          {railFor('email', folderCounts(emailCounted, 'email'))}
           <div className="ax-tabfull">
           {deal != null ? <DealNote name={dealName(deal)} onClear={() => setDeal(null)} /> : null}
           <GmailInbox
-            key={`${mailOwner}|${emailKey ?? 'email'}|${folder}`}
+            key={mailOwner + '|' + (mailFocusKey ?? emailKey ?? 'email')}
             mailbox={mailOwner === 'me' ? userId : mailOwner}
-            workspaceId={workspaceId} demo={demo} userId={userId} email={emailShown}
-            recordFor={recordFor} dealFor={V.dealForId} deals={V.mailDeals} seesAllMail={allMail} blastFor={(addr) => mailBlast(null, addr)}
+            workspaceId={workspaceId} demo={demo} userId={userId} email={email}
+            inboxFolder={folder} folderItem={emailFacts} dealBlast={deal} onFolderCounts={updateEmailCounts}
+            onReadState={(thread, read) => {
+              const key = 'email:' + thread.key;
+              if (read) inboxState.seen(key); else inboxState.markUnread(key);
+            }}
+            mailboxAddress={mailOwner === 'me' ? email.account?.email ?? session.user?.email ?? (onDemo ? 'dana@acmehomes.com' : null)
+              : mailTeam.find((member) => member.user_id === mailOwner)?.email ?? null}
+            recordFor={recordFor} dealFor={V.dealForId} deals={V.mailDeals} seesAllMail={allMail}
             mergeFor={mergeFor} picker={picker} placeCall={V.dialE164}
-            openKey={emailKey} toast={V.showToast}
+            openKey={mailFocusKey ?? emailKey} focusId={mailFocus} toast={V.showToast}
             onPicked={(key) => { memory.emailKey = key; }}
             onCompose={composeEmail}
           />
@@ -431,20 +483,22 @@ export function Inbox({ V, compact = false }: { V: ClozrView; compact?: boolean 
         </>
       ) : (
         <>
-          <TopBar level={compact ? 2 : 1} title="Inbox" subtitle={subtitleFor(tab, email.threads.length, scopedCalls.calls, scope)} onNewCall={V.openDialer} titleSlot={ownerSwitch}>{tabs}</TopBar>
+          {/* The All list holds its own folder, search and filter, so it draws its bar itself. */}
+          {deskHead(tab === 'All' ? null : folderCounts(callItems, 'call'), tab !== 'All',
+            <BarInput label={tab === 'Voicemail' ? 'Search voicemail' : 'Search calls'} value={callSearch} onChange={setCallSearch} placeholder="Search name or number…" />)}
           {(tab === 'Calls' || tab === 'Voicemail') && (
             <div className="ax-desk" data-one={one || undefined}>
-              {railFor('call', folderCounts(callItems, 'call'))}
               <div className="ax-tabfull">
-                <CallsList key={`${callId ?? 'calls'}:${owner}`} calls={callsShown} voicemailOnly={tab === 'Voicemail'} authed={authed} recordFor={recordFor} placeCall={V.dialE164} openId={callId}
+                <CallsList key={owner} calls={callsShown} voicemailOnly={tab === 'Voicemail'} authed={authed} recordFor={recordFor} placeCall={V.dialE164}
+                  openId={callId} onOpen={setCallId} isUnread={callUnread} isMissed={callMissed} onRead={readCalls} onDelete={deleteCalls}
                   onSeen={(h) => { inboxState.seen(`call:${h.id}`); V.bellReadNumber(theirNumber(h)); }} />
               </div>
             </div>
           )}
           {tab === 'All' && (
-            <AllList key={owner} V={V} one={one} email={email} calls={scopedCalls} onOpen={openFromAll} inbox={inboxState} userId={userId} myEmail={email.account?.email ?? session.user?.email ?? (onDemo ? 'taylor@acmehomes.com' : null)}
+            <AllList key={owner} V={V} one={one} email={email} calls={scopedCalls} misses={misses} onOpen={openFromAll} inbox={inboxState} userId={userId} myName={displayName(session)} myEmail={email.account?.email ?? session.user?.email ?? (onDemo ? 'dana@acmehomes.com' : null)}
               authed={authed} scope={scope} allMail={allMail} receiptsWorkspace={onDemo ? null : workspaceId} scheduled={scheduled}
-              onQuickReplies={workspaceId ? () => setManager('sms') : null} tools={one ? tools : null}
+              onQuickReplies={workspaceId ? () => setManager('sms') : null} desk={desk}
               blastDeals={blastDeals} demo={onDemo} reply={replyBoxes} />
           )}
         </>
@@ -541,16 +595,19 @@ const titled = (i: AllItem) => (i.rec || !i.phone || i.name !== formatPhone(i.ph
  * each row and the open conversation on the right (one pane at a time on a
  * phone), so a reply, a call and the record are a click from the list.
  */
-function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed, scope, allMail, receiptsWorkspace, onQuickReplies, scheduled, tools = null, blastDeals, demo, reply }: {
+function AllList({ V, one, email, calls, misses, onOpen, inbox, userId, myName, myEmail, authed, scope, allMail, receiptsWorkspace, onQuickReplies, scheduled, desk, blastDeals, demo, reply }: {
   V: ClozrView; one: boolean; email: ReturnType<typeof useEmail>; calls: ReturnType<typeof useCalls>;
+  /** Missed calls not called back since (lib/missed-calls), by Talkr id. */
+  misses: ReadonlySet<string>;
   onOpen: (kind: Kind, key: string) => void; inbox: InboxState; userId: string | null;
   /** The viewer's address: what "You" means in a mailbox that also holds mail a teammate cc'd them on. */
   myEmail: string | null;
+  myName: string;
   authed: boolean; scope: InboxScope; allMail: boolean; receiptsWorkspace: number | null;
   onQuickReplies: (() => void) | null;
   scheduled: Scheduled;
-  /** Phone: New text and Templates as icons, drawn beside the search. */
-  tools?: React.ReactNode;
+  /** The Inbox's bar (whose inbox, channel, New Text); the All list adds its folder, search and filter. */
+  desk: DeskBar;
   /** Deals still being marketed, for the rail's Deal blasts. */
   blastDeals: { deal_id: number; address: string }[];
   /** Sample data: blast labels come from lib/inbox-demo. */
@@ -565,7 +622,10 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
   const owned = useOwnerThreads(scope, authed, 200);
   // One row per number: a buyer texted from two of our lines was two rows
   // sharing one read and pin state. The newest thread stands for both.
-  const ownedConvs = owned.convs;
+  const [q, setQ] = useState('');
+  const serverMatches = useOwnerThreadSearch(scope, authed, q);
+  const ownedConvs = useMemo(() => withUnread(owned.convs, serverMatches), [owned.convs, serverMatches]);
+  const serverPhones = new Set(serverMatches.map((c) => smsKey(c.their_number)));
   const convs = useMemo(() => {
     const by = new Map<string, (typeof ownedConvs)[number]>();
     for (const c of ownedConvs) {
@@ -575,34 +635,25 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
     }
     return [...by.values()];
   }, [ownedConvs]);
-  // Numbers that have ever texted us, for Awaiting reply (inFolder `cold`).
   const ws = V.liveIds?.workspaceId ?? null;
-  const ourLast = convs.filter((c) => c.last_message?.direction === 'outbound').map((c) => c.their_number).sort().join(',');
-  const [wrote, setWrote] = useState<{ key: string; set: Set<string> } | null>(null);
-  useEffect(() => {
-    if (ws == null || !ourLast) return;
-    let on = true;
-    void numbersThatWrote(ws, ourLast.split(',')).then((set) => { if (on && set) setWrote({ key: ourLast, set }); });
-    return () => { on = false; };
-  }, [ws, ourLast]);
-  const wroteSet = wrote?.key === ourLast ? wrote.set : null;
+  const inboundTexts = useLastInboundTexts(receiptsWorkspace, convs);
   // Someone else's inbox is looked at, not worked: their unread stays theirs.
   const other = viewingOther(scope);
-  const [q, setQ] = useState('');
   // A saved filter picked, or New saved filter pressed, on a channel tab's rail lands here on mount.
   const [folder, setFolderState] = useState<Folder>(() => (memory.applySaved ? 'all' : memory.folder));
   // Deal blasted rides in the filter here and in memory.deal for the SMS and Email tabs.
   const [filter, setFilter] = useState<InboxFilter>(() => (memory.applySaved ? withDefaults(memory.applySaved.filter) : { ...EMPTY_FILTER, deal: memory.deal }));
   useEffect(() => { memory.deal = filter.deal; }, [filter.deal]);
   const [savedId, setSavedId] = useState<string | null>(() => { const f = memory.applySaved; memory.applySaved = null; return f?.id ?? null; });
-  const [filterOpen, setFilterOpen] = useState(() => { const o = memory.openFilter; memory.openFilter = false; return o; });
+  // New Saved Filter pressed on another channel: the Filters panel opens here.
+  const [filterOpen] = useState(() => { const o = memory.openFilter; memory.openFilter = false; return o; });
   const [sel, setSel] = useState<Set<string>>(() => new Set());
   const [toCampaign, setToCampaign] = useState(false);
   const [toSms, setToSms] = useState(false);
   const [openKey, setOpenKey] = useState<string | null>(memory.allKey);
   useEffect(() => { memory.allKey = openKey; }, [openKey]);
   useEffect(() => { memory.folder = folder; }, [folder]);
-  const setFolder = (f: Folder) => { setFolderState(f); setSavedId(null); setSel(new Set()); };
+  const setFolder = (f: Folder) => { setFolderState(f); setSel(new Set()); };
   // Email read state, the same the Email tab keeps (lib/email-state, migration 73).
   const mail = useEmailState(V.liveIds?.workspaceId ?? null, userId);
   // Live off the phone's one event stream (lib/talkr-events): the threads are
@@ -659,15 +710,15 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
     ...convs.map((c): AllItem => {
       const rec = recordFor(c.their_number);
       const out = c.last_message?.direction === 'outbound';
+      const lastInboundAt = smsLastInboundAt(c, inboundTexts);
+      const facts = smsFolderItem(c, lastInboundAt, inbox.state.get(smsKey(c.their_number)));
       const body = c.last_message?.body || (c.last_message?.media_count ? 'Photo' : '');
       return {
-        ...base, key: `sms:${c.id}`, at: c.last_message_at ?? '', kind: 'sms', open: c.their_number, rec, phone: c.their_number, convId: c.id,
-        name: c.contact_name ?? rec?.name ?? formatPhone(c.their_number), unread: c.unread_count > 0, unreadCount: c.unread_count,
+        ...base, key: `sms:${c.id}`, at: c.last_message_at ?? '', open: c.their_number, rec, phone: c.their_number, convId: c.id,
+        ...facts, name: c.contact_name ?? rec?.name ?? formatPhone(c.their_number), unreadCount: c.unread_count,
         label: 'Text', preview: `${out ? 'You: ' : ''}${body}`,
-        theyLast: !out && !!c.last_message, lastTheirsAt: out ? '' : c.last_message_at ?? '', lastTheirsText: out ? '' : body,
-        optedOut: optedOutOf(c.contact_status, c.tags, out ? null : body), closed: out ? leftCampaign(body) : ackOnly(body), tags: c.tags ?? [], owner: c.assigned_user_name, temp: c.temperature,
-        // Not known until the read lands: shown as awaiting meanwhile.
-        cold: out && !!wroteSet && !wroteSet.has(c.their_number),
+        lastTheirsAt: lastInboundAt, lastTheirsText: facts.theyLast ? body : '',
+        tags: c.tags ?? [], owner: c.assigned_user_name, temp: c.temperature,
       };
     }),
     // Email is each rep's own mailbox (migration 107): a teammate's inbox here is their texts and calls.
@@ -680,27 +731,31 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
       // the list names the sender, never "You", and a thread I am only
       // copied on is marked Cc and asks nothing of me.
       const mine = fromMe(t.last, myEmail);
-      const ccOnly = !!myEmail && t.rows.every((r) => !fromMe(r, myEmail) && !listsAddress(r.to_email, myEmail)) && t.rows.some((r) => listsAddress(r.cc_email, myEmail));
+      const ccOnly = copiedOnly(t, myEmail);
+      const facts = emailFolderItem(t, myEmail, threadUnread(t.rows, mail.read, mail.seenThrough), t.rows.every((r) => mail.archived.has(r.id)),
+        inbox.state.get('email:' + t.key), scheduled.byEmail.has(t.counterpart?.toLowerCase() ?? ''));
       const sender = mine ? 'You' : t.last.direction === 'outbound' ? senderName(t.last.from_email) : null;
       return {
-        ...base, key: `email:${t.key}`, at: t.last.occurred_at, kind: 'email', open: t.key, rec, thread: t,
+        ...base, key: `email:${t.key}`, at: t.last.occurred_at, open: t.key, rec, thread: t,
         phone: rec?.recipient?.phone ? toE164(rec.recipient.phone) || null : null, email: t.counterpart?.includes('@') ? t.counterpart : null,
-        name: rec?.name ?? t.counterpart ?? 'Email', unread: threadUnread(t.rows, mail.read, mail.seenThrough),
+        ...facts, name: rec?.name ?? t.counterpart ?? 'Email',
         label: ccOnly ? 'Email · Cc' : 'Email', title: t.subject,
         preview: `${sender ? `${sender}: ` : ''}${emailPlain(t.last.body ?? t.last.preview ?? '').replace(/\s+/g, ' ').slice(0, 200)}`,
-        theyLast: !ccOnly && t.last.direction === 'inbound', lastTheirsAt: lastTheirs?.occurred_at ?? '', lastTheirsText: '', unreadCount: 1, cold: !lastTheirs,
-        closed: automatedSender(t.counterpart),
+        lastTheirsAt: lastTheirs?.occurred_at ?? '', lastTheirsText: '', unreadCount: 1,
+        owner: myEmail ? myName : null,
       };
     }),
     ...calls.calls.map((h): AllItem => {
       const rec = recordFor(theirNumber(h));
-      const missed = h.direction === 'inbound' && !h.duration_seconds && !isVoicemail(h);
+      // lib/missed-calls: rang out or voicemail, not called back since. The same rule as the badge and the Calls tab.
+      const missed = misses.has(h.id);
+      const vm = isVoicemail(h);
       return {
         ...base, key: `call:${h.id}`, at: h.at, kind: 'call', open: h.id, rec, phone: theirNumber(h) || null,
-        name: h.contact_name ?? rec?.name ?? formatPhone(theirNumber(h)), unread: h.direction === 'inbound' && !h.duration_seconds, unreadCount: 1,
-        label: isVoicemail(h) ? 'Voicemail' : missed ? 'Missed call' : 'Call', alert: missed,
+        name: h.contact_name ?? rec?.name ?? formatPhone(theirNumber(h)), unread: missed, unreadCount: 1,
+        label: vm ? 'Voicemail' : missed ? 'Missed call' : 'Call', alert: missed && !vm,
         preview: callLine(h).replace(/^(Voicemail|Incoming|Outgoing)( · )?/, ''),
-        theyLast: h.direction === 'inbound', missed: missed || isVoicemail(h), lastTheirsAt: h.direction === 'inbound' ? h.at : '', owner: h.user_name,
+        theyLast: h.direction === 'inbound', missed, lastTheirsAt: h.direction === 'inbound' ? h.at : '', owner: h.user_name,
       };
     }),
   ].sort((a, b) => Date.parse(b.at || '0') - Date.parse(a.at || '0'));
@@ -712,7 +767,7 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
       // A thread with a text (367) or an email (373) written now and waiting on its send time.
       const pending = i.kind === 'sms' ? scheduled.byThread.has(stateKey(i)) : i.kind === 'email' && !!i.email && scheduled.byEmail.has(i.email.toLowerCase());
       // A missed call opened since it rang is handled: off Missed, still on All (2026-10-23).
-      return { ...i, unread: isUnread(i.unread, i.at, st), missed: i.missed && isUnread(true, i.at, st), pinned: !!st?.pinned_at, archived: isCleared(i.at, st), labels: st?.labels ?? [], scheduled: pending, closed: !!i.closed || closedBy(st?.labels) };
+      return { ...i, unread: i.kind === 'sms' ? i.unread : isUnread(i.unread, i.at, st), missed: i.missed && isUnread(true, i.at, st), pinned: !!st?.pinned_at, archived: i.archived || isCleared(i.at, st), labels: st?.labels ?? [], scheduled: pending, closed: !!i.closed || closedBy(st?.labels) };
     }),
     stateKey, inbox.state,
   );
@@ -762,7 +817,7 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
   })();
   /** What the list and the rail's counts work from: one deal's inbox, or everything. */
   const list = dealItems ?? visible;
-  const view = `${folder}|${deal ?? ''}`;
+  const view = JSON.stringify([folder, filter, q]);
   // The Deal blasted picker: deals the threads on screen were blasted about, with how many, then the rail's other live deals.
   const dealOptionsAll = (() => {
     const opts = dealOptions(visible.map(tagFor));
@@ -770,13 +825,10 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
     if (deal != null && !opts.some((o) => o.dealId === deal)) opts.push({ dealId: deal, line1: `Deal ${deal}`, count: dealItems?.length ?? 0 });
     return opts;
   })();
-  const counts = folderCounts(list);
   const heatOf = (i: AllItem) => heatChip(i.rec?.score, i.temp);
   /** Every label a row carries, for the filter: dispositions, the stage, the heat word. */
   const labelsOf = (i: AllItem) => [...i.labels, ...(i.rec?.stage ? [i.rec.stage] : []), ...(heatOf(i) ? [heatOf(i)!.label] : [])];
-  // The thread open stays on the list it was opened from until the rep moves
-  // on, even when opening it (or a new text) files it in another folder:
-  // opening a reply under Awaiting reply made it vanish (2026-10-23).
+  // Keep the reading pane open when a read or reply moves its row out of the folder.
   const [openedIn, setOpenedIn] = useState('');
   const open = (i: AllItem) => {
     setOpenKey(i.key);
@@ -800,22 +852,29 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
   const [inMessages, setInMessages] = useState(true);
   const [withCampaign, setWithCampaign] = useState(false);
   const deep = useMessageSearch(inMessages && !other ? receiptsWorkspace : null, q, withCampaign);
-  let shown = list.filter((i) => (inFolder(i, folder) || (i.key === openKey && openedIn === view))
-    && (!filtering || matchesFilter({ kind: i.kind, labels: labelsOf(i), lastTheirsAt: i.lastTheirsAt, phone: i.phone, tags: i.tags, owner: i.owner }, rest))
-    && (!needle || [i.name, i.title, i.preview, i.rec?.address].some((v) => v?.toLowerCase().includes(needle))
-      || (i.kind === 'sms' && deep.hits.has(stateKey(i)))));
+  const matching = list.filter((i) =>
+    (!filtering || matchesFilter({ kind: i.kind, labels: labelsOf(i), lastTheirsAt: i.lastTheirsAt, phone: i.phone, tags: i.tags, owner: i.owner }, rest))
+    && (!needle || matchesInboxName(q, i.name, i.rec?.name) || matchesInboxSearch(q, i.name, i.rec?.name, i.title, i.preview, i.rec?.address, i.phone, i.email,
+      i.phone ? formatPhone(i.phone) : null, i.thread ? participantsOf(i.thread, recordFor) : null)
+      || (i.kind === 'sms' && (serverPhones.has(stateKey(i)) || deep.hits.has(stateKey(i))))));
+  const counts = folderCounts(matching);
+  // A search spans the whole inbox, not just the folder the rep is browsing
+  // (Unreplied, Unread, …): otherwise a name they know is "not found" only
+  // because it lives in another folder. Archived stays scoped to Archived.
+  const shown = matching.filter((i) => inFolder(i, searchFolder(folder, !!needle)));
   // Unreplied: the ones nobody has read yet first, then newest, so the stalest open question is never buried.
-  if (folder === 'unreplied') shown = shown.map((i, n) => ({ i, n })).sort((a, b) => Number(b.i.unread) - Number(a.i.unread) || a.n - b.n).map((x) => x.i);
+  if (folder === 'unreplied') shown.sort((a, b) => Number(b.unread) - Number(a.unread));
 
   const today = startOfDay(new Date());
   const groups: { label: string; rows: AllItem[] }[] = [];
-  for (const i of shown.slice(0, 200)) {
+  for (const i of shown) {
     const label = dayGroup(i.at, today);
     const last = groups[groups.length - 1];
     if (last?.label === label) last.rows.push(i); else groups.push({ label, rows: [i] });
   }
   const loading = (!other && email.loading) || calls.loading || owned.loading || (readsBlasts && !blastRows);
-  const picked = openKey ? list.find((i) => i.key === openKey) ?? visible.find((i) => i.key === openKey) ?? null : null;
+  const picked = !openKey ? null : shown.find((i) => i.key === openKey)
+    ?? (openedIn === view ? list.find((i) => i.key === openKey) ?? visible.find((i) => i.key === openKey) : null) ?? null;
   // A phone (or the dialer's pane) has room for one pane: the list, or the conversation with a Back.
 
   // "New activity": a message that just landed out of sight (below the fold,
@@ -838,7 +897,7 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
   const jump = () => { setFolder('all'); setFilter(EMPTY_FILTER); setQ(''); setFresh(false); scrollRef.current?.scrollTo({ top: 0 }); };
 
   // Bulk actions on the selected rows.
-  const selected = list.filter((i) => sel.has(i.key));
+  const selected = shown.filter((i) => sel.has(i.key));
   const sellerRecs = uniq(selected.filter((i) => i.rec?.kind === 'seller' && i.rec.id != null).map((i) => i.rec!));
   const canWrite = !!V.liveIds?.canWrite;
   const toast = V.showToast;
@@ -873,20 +932,92 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
     .slice(0, 8).map((i) => ({ key: i.key, kind: i.kind, label: i.label, preview: i.preview, at: i.at, title: i.title }));
   const allSelected = shown.length > 0 && shown.every((i) => sel.has(i.key));
 
+  // The bar: one search, the folders as chips, and the filter (labels, last
+  // response, area code, tag, rep, channel) in its Filters panel, applied as it is set.
+  const setF = (p: Partial<InboxFilter>) => { setFilter((f) => ({ ...f, ...p })); setSavedId(null); setSel(new Set()); };
+  const flip = (key: 'include' | 'exclude', l: string) => setF({ [key]: filter[key].includes(l) ? filter[key].filter((x) => x !== l) : [...filter[key], l] } as Partial<InboxFilter>);
+  const allLabels = uniq([...DISPOSITIONS, ...visible.flatMap((i) => labelsOf(i))]);
+  const allTags = uniq(visible.flatMap((i) => i.tags)).sort();
+  const allOwners = uniq(visible.map((i) => i.owner).filter((x): x is string => !!x)).sort();
+  const savedName = savedId ? inbox.filters.find((f) => f.id === savedId)?.name ?? 'Saved filter' : null;
+  const allBar: DeskBar = {
+    ...desk, kind: null, folder, onFolder: setFolder, savedId,
+    saved: inbox.filters,
+    onSaved: (s) => { setFilter(withDefaults(s.filter)); setSavedId(s.id); setFolderState('all'); setSel(new Set()); },
+    onRemoveSaved: (s) => { inbox.removeFilter(s.id); if (savedId === s.id) { setSavedId(null); setFilter(EMPTY_FILTER); } },
+    onNewFilter: null, onQuickReplies,
+    blasts: blastDeals, blastDeal: deal, onBlast: (d) => { setBlastDeal(d); setSel(new Set()); },
+  };
+  const allChips: ActiveChip[] = [
+    ...(savedName ? [{ key: 'saved', label: `Saved: ${savedName}`, name: `the saved filter ${savedName}`, onRemove: () => { setSavedId(null); setFilter(EMPTY_FILTER); } }] : []),
+    ...filter.include.map((l) => ({ key: `in:${l}`, label: `Has ${l}`, name: `the ${l} label`, onRemove: () => flip('include', l) })),
+    ...filter.exclude.map((l) => ({ key: `ex:${l}`, label: `Not ${l}`, name: `the not ${l} filter`, onRemove: () => flip('exclude', l) })),
+    ...(filter.from || filter.to ? [{ key: 'range', label: `Replied ${[filter.from, filter.to].filter(Boolean).join(' to ')}`, name: 'the last response dates', onRemove: () => setF({ from: '', to: '' }) }] : []),
+    ...(filter.areaCode ? [{ key: 'area', label: `Area ${filter.areaCode}`, name: 'the area code', onRemove: () => setF({ areaCode: '' }) }] : []),
+    ...(filter.tag ? [{ key: 'tag', label: `Tag: ${filter.tag}`, name: 'the campaign tag', onRemove: () => setF({ tag: '' }) }] : []),
+    ...(filter.owner ? [{ key: 'owner', label: filter.owner, name: 'the assigned rep', onRemove: () => setF({ owner: '' }) }] : []),
+    ...(filter.channel ? [{ key: 'channel', label: CHANNEL_LABEL[filter.channel], name: 'the channel filter', onRemove: () => setF({ channel: '' }) }] : []),
+  ];
+  const allGroups = (
+    <>
+      <FilterGroup label="Has labels" wide>
+        <select className="tk-fmode" value={filter.includeMode} onChange={(e) => setF({ includeMode: e.target.value as 'any' | 'all' })} aria-label="Any or all of the included labels">
+          <option value="any">Any of</option>
+          <option value="all">All of</option>
+        </select>
+        {allLabels.map((l) => <ToggleChip key={l} on={filter.include.includes(l)} onClick={() => flip('include', l)}>{l}</ToggleChip>)}
+      </FilterGroup>
+      <FilterGroup label="Without labels" wide>
+        {allLabels.map((l) => <ToggleChip key={l} on={filter.exclude.includes(l)} onClick={() => flip('exclude', l)}>{l}</ToggleChip>)}
+      </FilterGroup>
+      <FilterGroup label="Channel">
+        {([['', 'Any'], ['sms', 'Text'], ['email', 'Email'], ['call', 'Call']] as const).map(([v, l]) => (
+          <ToggleChip key={v} on={filter.channel === v} onClick={() => setF({ channel: v })}>{l}</ToggleChip>
+        ))}
+      </FilterGroup>
+      <FilterGroup label="Last response from them">
+        <span className="tk-fdates">
+          <input type="date" value={filter.from} max={filter.to || undefined} onChange={(e) => setF({ from: e.target.value })} aria-label="Last response from" />
+          <span>to</span>
+          <input type="date" value={filter.to} min={filter.from || undefined} onChange={(e) => setF({ to: e.target.value })} aria-label="Last response to" />
+        </span>
+      </FilterGroup>
+      <FilterGroup label="Area code">
+        <input className="tk-ftext" inputMode="numeric" maxLength={3} placeholder="210" value={filter.areaCode} aria-label="Area code"
+          onChange={(e) => setF({ areaCode: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+      </FilterGroup>
+      <FilterGroup label="Campaign tag">
+        <select className="tk-fsel" value={filter.tag} onChange={(e) => setF({ tag: e.target.value })} aria-label="Campaign tag">
+          <option value="">Any</option>
+          {allTags.map((t) => <option key={t} value={t}>{t}</option>)}
+        </select>
+      </FilterGroup>
+      <FilterGroup label="Assigned rep">
+        <select className="tk-fsel" value={filter.owner} onChange={(e) => setF({ owner: e.target.value })} aria-label="Assigned rep">
+          <option value="">Any</option>
+          {allOwners.map((o) => <option key={o} value={o}>{o}</option>)}
+        </select>
+      </FilterGroup>
+    </>
+  );
+  const nonDeal = filterCount(filter) - (filter.deal ? 1 : 0);
+
   return (
+    <>
+    {(!one || !picked) && (
+      <div className="tk-ibar-wrap">
+        <InboxBar bar={allBar} counts={counts} initialOpen={filterOpen}
+          search={<BarInput label="Search the inbox" value={q} onChange={(value) => { setQ(value); setSel(new Set()); }} placeholder="Search names, messages, addresses…" />}
+          groups={allGroups} chips={allChips} extraCount={nonDeal}
+          onClearExtra={() => { setSavedId(null); setFilter(EMPTY_FILTER); }}
+          saveSlot={<SaveFilter disabled={filterCount(filter) === 0} onSave={(name) => { const id = inbox.saveFilter(name, filter); setSavedId(id); toast(`“${name}” saved`, 'success'); }} />} />
+      </div>
+    )}
     <div className="ax-desk" data-one={one || undefined}>
     {(!one || !picked) && (
-      <InboxRail folder={folder} counts={counts} onFolder={setFolder} saved={inbox.filters} savedId={savedId}
-        onSaved={(s) => { setFilter(withDefaults(s.filter)); setSavedId(s.id); setFolderState('all'); setSel(new Set()); }}
-        onNewFilter={() => setFilterOpen(true)}
-        onRemoveFilter={(s) => { inbox.removeFilter(s.id); if (savedId === s.id) { setSavedId(null); setFilter(EMPTY_FILTER); } }}
-        onQuickReplies={onQuickReplies}
-        blasts={blastDeals} blastDeal={deal} onBlast={(d) => { setBlastDeal(d); setSel(new Set()); }} />
-    )}
-    {(!one || !picked) && (
     <div className="ax">
-      {sel.size ? (
-        <BulkBar count={sel.size} sellers={sellerRecs.length} team={team} talkr={V.talkrAuthed}
+      {selected.length ? (
+        <BulkBar count={selected.length} sellers={sellerRecs.length} team={team} talkr={V.talkrAuthed}
           onClear={done}
           onRead={() => { markRead(selected); done(); }}
           onUnread={() => { selected.forEach((i) => inbox.markUnread(stateKey(i))); done(); }}
@@ -900,14 +1031,6 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
         <label className="ax-check ax-check-all" title={allSelected ? 'Clear the selection' : 'Select every thread shown'}>
           <input type="checkbox" checked={allSelected} disabled={!shown.length} onChange={() => setSel(allSelected ? new Set() : new Set(shown.map((i) => i.key)))} aria-label="Select all shown" />
         </label>
-        <label className="ax-search">
-          <Icon name="search" size={14} />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={one ? 'Search' : 'Search names, messages, addresses'} aria-label="Search the inbox" />
-        </label>
-        {tools}
-        <button type="button" className="ax-chip" aria-pressed={filtering} aria-label={one ? 'Filters' : undefined} onClick={() => setFilterOpen(true)} title="Filter threads by label, response date, area code, tag, rep or channel">
-          <ListFilter size={one ? 16 : 13} strokeWidth={2.25} aria-hidden />{one ? null : 'Filters'}{filtering ? <span className="ax-chip-n">{filterCount(filter)}</span> : null}
-        </button>
         {/* Phone: the whole list read or cleared at once lives under More, not on a row of its own. */}
         {one && !other && shown.length ? (
           <Menu className="ax-bar-more" label={<Ellipsis size={16} strokeWidth={2.25} aria-hidden />} title="More" align="end" items={[
@@ -925,13 +1048,11 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
             <input type="checkbox" checked={withCampaign} onChange={(e) => setWithCampaign(e.target.checked)} />Include campaign texts
           </label>
         ) : null}
-        {needle || one ? null : (
+        {needle ? null : (
           <span className="ax-count" role="status">
             {loading && !items.length ? 'Loading…' : `${shown.length} ${shown.length === 1 ? 'conversation' : 'conversations'}`}
           </span>
         )}
-        {/* Desk, second row: the whole list read or cleared at once. */}
-        {!one && !other && shown.length ? <span className="ax-break" aria-hidden /> : null}
         {!one && !other && shown.length ? (
           <>
             <button type="button" className="ax-chip" disabled={!shown.some((i) => i.unread)} data-testid="inbox-read-all"
@@ -950,10 +1071,6 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
           <button type="button" className="ax-fresh" onClick={jump}><ArrowUp size={13} strokeWidth={2.5} aria-hidden />New activity</button>
         ) : null}
         {deal != null ? <DealNote name={dealOptionsAll.find((o) => o.dealId === deal)?.line1 ?? null} onClear={() => setBlastDeal(null)} /> : null}
-        {savedId && filtering ? (
-          <p className="ax-note" role="status"><Bookmark size={13} aria-hidden />{inbox.filters.find((f) => f.id === savedId)?.name ?? 'Saved filter'} is on.
-            <button type="button" className="ax-link" onClick={() => { setSavedId(null); setFilter(EMPTY_FILTER); }}>Turn off</button></p>
-        ) : null}
         {!authed && (
           <p className="ax-note"><Icon name="phone" size={13} />Talkr isn’t connected to this sign-in, so texts and calls are not listed. Email still is.</p>
         )}
@@ -966,7 +1083,7 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
         )}
         {needle && shown.length > 0 ? (
           <p className="ax-note" role="status"><Icon name="search" size={13} />
-            {deep.searching ? 'Searching every text…' : `${shown.length} ${shown.length === 1 ? 'conversation mentions' : 'conversations mention'} “${q.trim()}”${inMessages && !withCampaign && deep.hits.size ? ', campaign texts left out' : ''}`}
+            {deep.searching ? 'Searching every text…' : `${shown.length} ${shown.length === 1 ? 'conversation matches' : 'conversations match'} “${q.trim()}”${inMessages && !withCampaign && deep.hits.size ? ', campaign texts left out' : ''}`}
           </p>
         ) : null}
         {deep.error && (
@@ -978,7 +1095,7 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
         {shown.length === 0 && (needle || filtering ? (
           <div className="ax-empty">
             <p className="ax-empty-t">Nothing matches</p>
-            <p className="ax-empty-h">{needle ? <>No conversation here mentions “{q.trim()}”.</> : 'No thread in this folder fits the filter.'}</p>
+            <p className="ax-empty-h">{needle ? <>No conversation in this inbox mentions “{q.trim()}”.</> : 'No thread in this folder fits the filter.'}</p>
             <button type="button" className="ax-chip" onClick={() => { setQ(''); setFilter(EMPTY_FILTER); setSavedId(null); }}>Clear filters</button>
           </div>
         ) : loading ? (
@@ -1047,7 +1164,10 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
       <AllThread key={picked.key} item={picked} reply={reply} onSent={refresh} scheduled={scheduled} onOpen={onOpen} placeCall={V.dialE164} onBack={one ? () => setOpenKey(null) : undefined}
         heat={heatOf(picked)} onLabels={(l) => inbox.label(stateKey(picked), l)}
         onPin={(on) => inbox.pin(stateKey(picked), on)}
-        onArchive={() => archive([picked])} onRestore={() => inbox.unclear(stateKey(picked))}
+        onArchive={() => archive([picked])} onRestore={() => {
+          inbox.unclear(stateKey(picked));
+          if (picked.thread) mail.setArchived(picked.thread.rows.map((r) => r.id), false);
+        }}
         onMarkUnread={() => { inbox.markUnread(stateKey(picked)); setOpenKey(null); }}
         team={team} canWrite={canWrite} onAssign={(uid, who) => (picked.rec ? assign([picked.rec], uid, who) : undefined)}
         related={relatedTo(picked)} onOpenRelated={(k) => { const t = visible.find((i) => i.key === k); if (t) open(t); }}
@@ -1055,16 +1175,6 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
     ) : (
       <div className="ax-read ax-read-blank"><p>Pick a conversation. The reply, the call and the record open beside the list.</p></div>
     ))}
-    {filterOpen ? (
-      <FilterDialog value={filter}
-        labels={uniq([...DISPOSITIONS, ...visible.flatMap((i) => labelsOf(i))])}
-        tags={uniq(visible.flatMap((i) => i.tags)).sort()}
-        owners={uniq(visible.map((i) => i.owner).filter((x): x is string => !!x)).sort()}
-        deals={dealOptionsAll}
-        onApply={(f) => { setFilter(f); setSavedId(null); setFilterOpen(false); }}
-        onSave={(name, f) => { const id = inbox.saveFilter(name, f); setFilter(f); setSavedId(id); toast(`“${name}” saved to the rail`, 'success'); }}
-        onClose={() => setFilterOpen(false)} />
-    ) : null}
     {toSms && sellerRecs.length ? (
       <PushToCampaign workspaceId={V.liveIds?.workspaceId ?? null} toast={toast}
         audience={{ kind: 'ids', ids: sellerRecs.map((r) => r.id!), label: `${sellerRecs.length} selected in the Inbox` }}
@@ -1076,6 +1186,20 @@ function AllList({ V, one, email, calls, onOpen, inbox, userId, myEmail, authed,
         onClose={() => setToCampaign(false)} onDone={(msg) => { setToCampaign(false); done(); toast(msg); }} />
     ) : null}
     </div>
+    </>
+  );
+}
+
+const CHANNEL_LABEL = { sms: 'Text', email: 'Email', call: 'Call' } as const;
+
+/** Save the filter set in the panel under a name: it joins the saved filters above. */
+function SaveFilter({ disabled, onSave }: { disabled: boolean; onSave: (name: string) => void }) {
+  const [name, setName] = useState('');
+  return (
+    <span className="tk-fsave">
+      <input className="tk-ftext" value={name} onChange={(e) => setName(e.target.value)} placeholder="Name this filter…" aria-label="Saved filter name" disabled={disabled} />
+      <button type="button" className="ds-fb-link" disabled={disabled || !name.trim()} onClick={() => { onSave(name.trim()); setName(''); }}>Save Filter</button>
+    </span>
   );
 }
 
@@ -1086,7 +1210,7 @@ const EMPTY_T: Record<Folder, string> = {
 const EMPTY_H: Record<Folder, string> = {
   all: 'Texts, email and calls land here as they come in, newest first.', unread: 'A new text, email or missed call shows up here.',
   missed: 'Calls that ring out on your lines land here, voicemail included.', unreplied: 'Threads where they wrote last land here.',
-  awaiting: 'Threads where you wrote last land here.', scheduled: 'Write a text, then use the clock beside Send to pick when it goes out.', optout: 'Contacts marked DNC or who texted STOP land here.',
+  awaiting: 'Threads they replied to before, where you wrote last.', scheduled: 'Write a text, then use the clock beside Send to pick when it goes out.', optout: 'Contacts marked DNC or who texted STOP land here.',
   archived: 'Close a thread and it waits here until something new happens on it.',
 };
 
@@ -1098,6 +1222,21 @@ const listsAddress = (list: string | null | undefined, addr: string) => !!list &
  * it; in my mailbox that includes a teammate's email I was copied on. With
  * no address to compare (sample data), outbound is taken as mine.
  */
+const copiedOnly = (t: EmailThread, me: string | null) => !!me
+  && t.rows.every((r) => !fromMe(r, me) && !listsAddress(r.to_email, me))
+  && t.rows.some((r) => listsAddress(r.cc_email, me));
+
+function emailFolderItem(t: EmailThread, mailbox: string | null, unread: boolean, archived: boolean, state: ItemState | undefined, scheduled: boolean): FolderItem {
+  const ccOnly = copiedOnly(t, mailbox);
+  return {
+    kind: 'email', unread: isUnread(unread, t.last.occurred_at, state), missed: false,
+    theyLast: !ccOnly && t.last.direction === 'inbound', optedOut: false,
+    closed: ccOnly || automatedSender(t.counterpart) || closedBy(state?.labels),
+    archived: archived || isCleared(t.last.occurred_at, state),
+    cold: !t.rows.some((row) => row.direction === 'inbound'), scheduled,
+  };
+}
+
 const fromMe = (r: EmailRow, me: string | null) => r.direction === 'outbound' && (!me || !r.from_email || sameAddress(r.from_email, me));
 /** "casey@yourcompany.com" reads as Casey. */
 const senderName = (addr: string | null | undefined) => {
@@ -1149,7 +1288,7 @@ function AllMail({ thread, workspaceId, demo, userId, email, recordFor, dealFor,
  * The open conversation beside the All list, with Messages, Info and Notes
  * tabs. A text thread is the SMS tab's own thread and composer, an email
  * thread the Email tab's (lib/inbox-reply), so replying from here is replying
- * there. A call is its one line, with Text in the header for the docked quick
+ * there. A call is its recording and transcript, with Text in the header for the docked quick
  * text.
  */
 function AllThread({ item, reply, onSent, onOpen, placeCall, onBack, heat: h, onLabels, onPin, onArchive, onRestore, onMarkUnread, team, canWrite, onAssign, related, onOpenRelated, workspaceId, userId, toast, scheduled }: {
@@ -1177,7 +1316,7 @@ function AllThread({ item, reply, onSent, onOpen, placeCall, onBack, heat: h, on
   return (
     <section className="ax-read" aria-label={`Conversation with ${item.name}`}>
       <header className="ax-read-head">
-        {onBack && <Button onClick={onBack}>Back</Button>}
+        {onBack && <Button className="ax-back" onClick={onBack} ariaLabel="Back to the list" title="Back to the list"><Icon name="chevron-left" size={16} />Inbox</Button>}
         <span className="ax-read-who">
           <span className="ax-name"><ThreadName name={titled(item)} phone={item.phone} />{item.archived ? <span className="ax-tag" style={{ marginLeft: 8 }}>Archived</span> : null}</span>
           <span className="ax-sub">
@@ -1187,7 +1326,7 @@ function AllThread({ item, reply, onSent, onOpen, placeCall, onBack, heat: h, on
           <LabelChips stage={rec?.stage} heat={h} labels={item.labels} suggestion={item.labels.length ? null : suggestLabel(lastTheirs)} onLabels={onLabels} />
         </span>
         <span className="ax-read-actions">
-          {phone && <Button tone="accent" onClick={() => placeCall(phone)}>Call</Button>}
+          {phone && <Button tone="ghost" onClick={() => placeCall(phone)}>Call</Button>}
           {text && textLabel && <Button onClick={text}>{textLabel}</Button>}
           {assignee !== null && (
             <Menu label={<><Icon name="user" size={13} />{assignee}<ChevronDown size={12} strokeWidth={2.5} aria-hidden /></>} title="Assigned rep" heading="Assign to" empty="No teammates yet"
@@ -1230,12 +1369,17 @@ function AllThread({ item, reply, onSent, onOpen, placeCall, onBack, heat: h, on
               </div>
             ) : null}
           </div>
-        ) : (
+        ) : item.kind !== 'call' ? (
           <div className="ax-read-msgs">
             <div className="ax-msg">
               <p>{item.preview}</p>
               <time dateTime={item.at || undefined}>{stamp(item.at)}</time>
             </div>
+          </div>
+        ) : (
+          <div className="ax-read-msgs ax-read-call">
+            <p className="ax-call-line">{item.preview} · <time dateTime={item.at || undefined}>{stamp(item.at)}</time></p>
+            <TalkrCallRecording talkrCallId={item.open} contactName={item.name} repName={item.owner} large />
           </div>
         )
       ) : tab === 'info' ? (

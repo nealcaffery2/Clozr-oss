@@ -5,7 +5,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Info } from 'lucide-react';
+import { AlertTriangle, Info } from '@/lib/icons';
 import type { Api } from '@/lib/voice-agent-client';
 import type { AgentSettings, FieldErrors, PromptPreview } from '@/lib/voice-agent';
 import { groupWarnings, pathLabel, pathTab } from '@/lib/voice-agent-console';

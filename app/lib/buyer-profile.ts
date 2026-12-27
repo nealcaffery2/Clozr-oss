@@ -1,6 +1,6 @@
 // The buyer profile vocabulary and the buy-box shape stored in buyers.criteria.
 //
-// One normaliser for every writer (the profile form, imports, Genius Mode) so
+// One normaliser for every writer (the profile form, imports) so
 // the matcher in the database (score_buyer_deal) always reads the same shape:
 // location rows with a Restricted flag are flattened into `locations` and
 // `restricted` lists, ranges are numbers or null, chip lists are string arrays.

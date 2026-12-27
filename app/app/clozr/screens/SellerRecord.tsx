@@ -1,6 +1,6 @@
 // The seller record, as a composition of app/components/record/*. Two
-// layouts: the classic three-column record (SellerRecordClassic.tsx, the
-// default) and the deal page below, which Settings › Try new design turns on.
+// The deal page is the only layout; the classic three-column record was
+// retired on 2026-11-26.
 //
 // Desktop, the deal page (DealPage.tsx): the back link; the house (photo,
 // address, facts, source) with the stage pill, COMPR, Call, Text and More;
@@ -30,11 +30,14 @@ import { NextActionCard } from '@/app/components/record/NextActionCard';
 import { RecordHeader } from '@/app/components/record/RecordHeader';
 import { openMeetingInvite } from '@/app/components/meeting/MeetingInvite';
 import { PropertyCard } from '@/app/components/record/PropertyCard';
-import { CompsCard, DealHero, DealInfoCard, FilesCard, KeyNumbersCard, PhotosCard, PropertyDetailsCard, SummaryFeed } from '@/app/components/record/DealPage';
-import { AiAgentToggle } from '@/app/components/ai-agent/AiAgentToggle';
-import { dbId } from '@/lib/crm';
+import { CompsCard, DealHero, DealInfoCard, PhotosCard, PropertyDetailsCard, RecordCenter, RecordNav } from '@/app/components/record/DealPage';
+import { PortalListingAction } from '@/app/components/record/PortalListingAction';
 import { StageCard } from '@/app/components/record/StageCard';
+import { SmartSummary } from '@/app/components/record/SmartSummary';
+import { AiRecommended } from '@/app/components/record/RailCards';
 import { OutcomeBar } from '@/app/components/record/OutcomeBar';
+import { DeclineNoticeCard } from '@/app/components/record/DeclineNoticeCard';
+import { UnderwriteDeclineCard } from '@/app/components/record/UnderwriteDeclineCard';
 import { ActivityStream, RecordTabs } from '@/app/components/record/ActivityStream';
 import { AutomationsPanel, DetailsPanel, HistoryPanel, SubmissionPanel } from '@/app/components/record/RecordTabPanels';
 import { recordTabs, resolveRecordTab, TAB_TO_SECTION, tabOf, type RecordTabKey } from '@/app/components/record/record-tabs';
@@ -42,10 +45,8 @@ import { Icon } from '@/app/components/talkr/Icon';
 import { Composer } from '@/app/components/record/Composer';
 import { OfferSheet } from '@/app/components/record/OfferSheet';
 import { RecordDetailsSheet, SECTION_LABELS, type SectionKey } from '@/app/components/record/RecordDetailsSheet';
-import { AiRecommended } from '@/app/components/record/RailCards';
 import { ContractTemplatePicker } from '@/components/ContractTemplatePicker';
 import { ContractsBlock, DealTeamBlock, FilesBlock, MORE_GROUPS } from '@/app/components/record/RecordBlocks';
-import { SellerRecordClassic } from './SellerRecordClassic';
 import type { MoreItem } from '@/app/components/record/MoreMenu';
 import { BulkSkipTrace } from '@/components/BulkSkipTrace';
 import { CenteredDialog } from '@/components/ContractsHub';
@@ -54,15 +55,8 @@ import { isArchiveKey, isTypingTarget, peopleNavAction, recordNavBlocked } from 
 import '@/app/components/record/record.css';
 import { buttonClass } from '@/components/ds/Button';
 
-/**
- * The seller record. Settings › Try new design picks the layout, per user:
- * off (the default) is the classic three-column record, on is the deal page.
- */
+/** The seller record: the deal page. */
 export function SellerRecord({ V }: { V: ClozrView }) {
-  return V.newDesign ? <SellerRecordNew V={V} /> : <SellerRecordClassic V={V} />;
-}
-
-function SellerRecordNew({ V }: { V: ClozrView }) {
   const me = useSession().user?.id ?? null;
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const stageRef = useRef<HTMLSelectElement | null>(null);
@@ -71,6 +65,7 @@ function SellerRecordNew({ V }: { V: ClozrView }) {
   // The submission note closed with its ✕, by partner + house; another submission shows it again.
   const [subClosed, setSubClosed] = useState<string | null>(null);
   const closeDetails = useCallback(() => setDetails(null), []);
+  const openDealLinks = () => setDetails('files');
   // Contracts open wide and centered; the side sheet squeezed the composer.
   // false: closed; null: open, nothing picked; a number: open on that template (-1 for "other").
   const [contractsPop, setContractsPop] = useState<number | null | false>(false);
@@ -164,6 +159,7 @@ function SellerRecordNew({ V }: { V: ClozrView }) {
   });
 
   const moreItems: MoreItem[] = [
+    { key: 'copyRecordLink', label: 'Copy record link', group: 'Contact', run: V.copyRecordLink },
     ...(V.can.dealSheet ? [{ key: 'dealSheet', label: 'Deal sheet', group: 'Deal', run: () => V.openDealSheet() }] : []),
     ...(V.canStartDispo ? [{ key: 'startDispo', label: 'Start dispo', group: 'Deal', run: V.startDispo }] : []),
     ...(V.hasTcFile ? [{ key: 'closing', label: 'Closing file', group: 'Deal', note: V.can.tc ? 'TC file' : 'read-only', run: V.can.tc ? V.openClosingFile : () => setDetails('closing') }] : []),
@@ -251,18 +247,24 @@ function SellerRecordNew({ V }: { V: ClozrView }) {
       <section data-screen-label="Seller record" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
         {header}
         <div data-record-scroll style={{ flex: 1, minHeight: 0, overflow: 'auto', background: 'var(--canvas, #fafafa)' }}>
-          <div style={{ display: 'grid', gap: '10px', padding: '12px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '10px', padding: '12px' }}>
             {subNote}
+            <div className="rec3-portal-mobile">
+              <PortalListingAction portal={V.recordPortal} filesOpen={details === 'files'} onAddLink={openDealLinks} />
+            </div>
             <NextActionCard V={V} />
             <OutcomeBar V={V} />
             <FilesBlock V={V} compact />
             <AiRecommended V={V} />
             <StageCard V={V} selectRef={stageRef} />
+            <UnderwriteDeclineCard workspaceId={V.liveIds?.workspaceId ?? null} dealId={V.liveIds?.dealId ?? null} stage={V.P.stage} canWrite={!!V.liveIds?.canWrite} />
+            <DeclineNoticeCard workspaceId={V.liveIds?.workspaceId ?? null} dealId={V.liveIds?.dealId ?? null} sellerId={V.liveIds?.sellerId ?? null} userId={V.liveIds?.userId ?? null} canWrite={!!V.liveIds?.canWrite} />
             <PropertyCard V={V} />
             <DealTeamBlock V={V} />
             <ContractsBlock V={V} />
             {archiveRow}
           </div>
+          <div style={{ padding: '0 12px 12px' }}><SmartSummary key={V.P.id} V={V} /></div>
           {tabRow}
           <div {...panelProps} className={'rec2-phone-panel' + (tabInfo.composer ? '' : ' rec2-phone-sheet')}>
             {panel}
@@ -290,24 +292,27 @@ function SellerRecordNew({ V }: { V: ClozrView }) {
     ...(V.can.tc ? [{ key: 'tc', label: 'Transaction coordination', group: 'Deal', run: () => V.openClosingFile() }] : []),
     { key: 'email', label: 'Email', group: 'Contact', note: 'E', run: () => pick('Email') },
     { key: 'meet', label: 'Meeting invite', group: 'Contact', run: meet },
-    ...moreItems,
+    ...moreItems.filter((m) => m.key !== 'dealSheet'),
   ];
   return (
     <section data-screen-label="Seller record" style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', position: 'relative' }}>
       <div className="rec3" data-record-scroll>
         <div className="rec3-top">
-          <span data-testid="record-smart-list"><BackLink to={{ ...V.recordBack, label: listLabel }} /></span>
+          <RecordNav V={V}><span data-testid="record-smart-list"><BackLink to={{ ...V.recordBack, label: listLabel }} /></span></RecordNav>
         </div>
-        <DealHero V={V} moreItems={deskMore} onText={() => pick('Text')} stageRef={stageRef} />
+        <DealHero V={V} moreItems={deskMore} onText={() => pick('Text')} stageRef={stageRef}
+          filesOpen={details === 'files'} onAddLink={openDealLinks} />
         <div className="rec3-body">
           {subNote}
           <div className="rec3-grid">
             <div className="rec3-col">
-              <KeyNumbersCard V={V} onEdit={() => openFull('Details')} />
+              {/* COMPR's MAO and the offer, where Key Numbers was. */}
+              <PropertyCard V={V} side offerOnly />
               <div className="rec3-pair">
                 <PropertyDetailsCard V={V} onEdit={() => openFull('Details')} />
                 <DealInfoCard V={V} onEdit={() => openFull('Details')} />
               </div>
+              <SmartSummary key={V.P.id} V={V} />
               {full ? (
                 <section aria-label="Activity and record" className="rec2-card rec2-feed rec3-full">
                   <div className="rec3-full-back">
@@ -319,22 +324,18 @@ function SellerRecordNew({ V }: { V: ClozrView }) {
                   </div>
                   {tabInfo.composer ? <div className="rec2-composer"><Composer V={V} inputRef={inputRef} /></div> : null}
                 </section>
-              ) : <SummaryFeed V={V} onViewAll={() => setFull(true)} />}
+              ) : <RecordCenter key={V.P.id} V={V} me={me} inputRef={inputRef} onViewAll={() => setFull(true)} />}
             </div>
-            <aside className="rec3-col" aria-label="Photos, comps, files, the offer and the deal team">
+            {/* Files and contracts are tabs in the centre card; the AI agent is in the top bar. */}
+            <aside className="rec3-col" aria-label="Photos, comps and the deal team">
+              <OutcomeBar V={V} />
+              <AiRecommended V={V} chips />
               <PhotosCard V={V} />
               <CompsCard V={V} />
-              <FilesCard V={V} onViewAll={() => setDetails('files')} />
-              <OutcomeBar V={V} />
-              <PropertyCard V={V} side offerOnly />
-              <div className="rec2-card rec2-block"><DealTeamBlock V={V} /></div>
-              <div className="rec2-card rec2-block"><ContractsBlock V={V} /></div>
-              <AiRecommended V={V} />
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                <AiAgentToggle workspaceId={V.liveIds?.workspaceId} kind="seller" recordId={V.liveIds && V.P.id ? dbId(V.P.id) : null}
-                  recordName={V.P.name} canWrite={!!V.liveIds?.canWrite} />
-                {archiveRow}
-              </div>
+              <UnderwriteDeclineCard workspaceId={V.liveIds?.workspaceId ?? null} dealId={V.liveIds?.dealId ?? null} stage={V.P.stage} canWrite={!!V.liveIds?.canWrite} />
+            <DeclineNoticeCard workspaceId={V.liveIds?.workspaceId ?? null} dealId={V.liveIds?.dealId ?? null} sellerId={V.liveIds?.sellerId ?? null} userId={V.liveIds?.userId ?? null} canWrite={!!V.liveIds?.canWrite} />
+              <div className="rec2-card rec2-block rec3-team"><DealTeamBlock V={V} /></div>
+              {archiveRow}
             </aside>
           </div>
         </div>

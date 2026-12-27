@@ -6,7 +6,7 @@
 // the list. Deal blasts: one inbox per deal still being marketed.
 
 import React from 'react';
-import { Archive, Ban, Bookmark, Clock, House, Inbox, Mail, MessageSquare, MessageSquareReply, PhoneMissed, Plus, X, Zap } from 'lucide-react';
+import { Archive, Ban, Bookmark, Clock, House, Inbox, Mail, MessageSquare, MessageSquareReply, PhoneMissed, Plus, X, Zap } from '@/lib/icons';
 import { type Folder, type FolderItem, type SavedFilter, foldersFor } from '@/lib/inbox-folders';
 
 const ICON: Record<Folder, React.ComponentType<{ size?: number; strokeWidth?: number; 'aria-hidden'?: boolean }>> = {

@@ -7,7 +7,7 @@
  * as the Inbox; no list and no way off this number.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { MessagesScreen } from './MessagesScreen';
 import { TemplatePicker } from '@/app/components/templates/TemplatePicker';
@@ -25,8 +25,10 @@ import { fieldsFor, renderMerge } from '@/lib/sms';
  * `demo`: /demo without a Talkr sign-in; the thread reads lib/inbox-demo, as the Inbox does.
  * `fill`: take the height the column leaves; otherwise a fixed height, so the composer stays in reach.
  */
-export function DialerThread({ V, e164, demo, fill, templates, onManage }: {
+export function DialerThread({ V, e164, demo, fill, templates, onManage, oneLine = false }: {
   V: ClozrView; e164: string; demo: boolean; fill: boolean;
+  /** The composer starts as one line and grows to four (the Dialer console). */
+  oneLine?: boolean;
   templates: ReturnType<typeof useTemplates>;
   onManage: () => void;
 }) {
@@ -44,13 +46,29 @@ export function DialerThread({ V, e164, demo, fill, templates, onManage }: {
   const senderFor = useSenders(workspaceId, !!workspaceId, demo ? DEMO_TEAM : V.talkrPhone.data.team);
   const rep = useRep(V);
 
+  // The thread stays on its newest message when its box changes height (the
+  // record's details opening above it, the window resizing), unless the rep
+  // has scrolled up to read: the last text was left under the composer.
+  const wrap = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const sc = wrap.current?.querySelector<HTMLElement>('.msg-thread > div');
+    if (!sc) return;
+    let pinned = true;
+    const onScroll = () => { pinned = sc.scrollHeight - sc.clientHeight - sc.scrollTop < 48; };
+    const watch = new ResizeObserver(() => { if (pinned) sc.scrollTop = sc.scrollHeight; });
+    sc.addEventListener('scroll', onScroll, { passive: true });
+    watch.observe(sc);
+    return () => { sc.removeEventListener('scroll', onScroll); watch.disconnect(); };
+  }, [e164]);
+
   return (
-    <div className={`talkr-inbox flex flex-col ${fill ? 'min-h-0 flex-1' : 'h-[480px]'}`}>
+    <div ref={wrap} className={`talkr-inbox flex flex-col ${fill ? 'min-h-0 flex-1' : 'h-[480px]'}`}>
       <MessagesScreen
         key={e164}
         authed={V.talkrAuthed || demo}
         threadOnly
         onePane
+        oneLine={oneLine}
         to={e164}
         receiptsWorkspace={workspaceId}
         placeCall={V.dialE164}

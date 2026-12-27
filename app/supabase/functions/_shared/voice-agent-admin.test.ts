@@ -365,7 +365,7 @@ const cands = await loadCandidates(admin, 1, '5125550199');
 eq('loadCandidates reads the seller on the number', cands.map((c) => [c.kind, c.id]), [['seller', 11]]);
 const viaDb = await initiationFor(admin, 1, resolveCaller(cands), legIn, persona);
 const direct = buildInitiation(resolveCaller(cands), legIn, { brief: 'Ann wants a written offer.', facts: { first_name: 'Ann', preferred_name: null, property_address: '12 Oak St', last_contact_summary: null, next_step: 'Send the offer.' } }, { ...persona, repName: 'Alex' }, {
-  rep_phone: '+15125550100', lead_source: 'form', property_facts: '', mortgage_payoff_estimate: '', offer_low: '', offer_high: '', seller_asking_price: '$210,000', call_goal: '', rep_available: 'yes', covering_for: '',
+  rep_phone: '+15125550100', lead_source: 'form', property_facts: '', mortgage_payoff_estimate: '', offer_low: '', offer_high: '', seller_asking_price: '$210,000', call_goal: '', rep_available: 'yes', covering_for: '', attempt_number: '', prior_calls: '',
 });
 eq('initiationFor is buildInitiation over the stored memory, rep, source and asking price', viaDb.dynamic_variables, direct.dynamic_variables);
 eq('...with the brief, rep and rep phone in it', [viaDb.dynamic_variables.lead_brief, viaDb.dynamic_variables.rep_name, viaDb.dynamic_variables.rep_phone, viaDb.dynamic_variables.caller_known], ['Ann wants a written offer.', 'Alex', '+15125550100', true]);

@@ -2,6 +2,7 @@
 
 import type { KeyboardEvent, ReactNode } from 'react';
 import { Icon, type IconName } from './Icon';
+import { ChevronDown } from '@/lib/icons';
 
 /**
  * The iOS segmented control (the Phone app's Keypad / Recents switch): a grey
@@ -117,9 +118,7 @@ export function IosSelect<T extends string>({
       }}
     >
       <span className="truncate">{current?.label}</span>
-      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-        <path d="m6 9 6 6 6-6" />
-      </svg>
+      <ChevronDown aria-hidden size={12} />
       <select
         aria-label={ariaLabel}
         value={value}

@@ -1,16 +1,18 @@
 // Which seller an ingest match may attach a deal to.
 //
-// A merge leaves the old seller archived and tags it `merged-into-<id>`
-// (people-stack treats that tag as bookkeeping, not a list). There is no
-// merged-into column. The same token in lead_stage (the record's status) or
-// notes counts too. This file imports nothing and is copied verbatim into
+// A merge leaves the old seller archived with `merged_into_id` set (571) and
+// tags it `merged-into-<id>` (people-stack treats that tag as bookkeeping, not
+// a list). The column wins; older rows have only the tag, and the same token in
+// lead_stage (the record's status) or notes counts too. This file imports nothing and is copied verbatim into
 // supabase/functions/_shared/seller-match.ts; tools/seller-match.test.ts
 // fails when the two copies drift. The SQL walk in
-// resolve_live_seller (migration 164) follows the same rules.
+// resolve_live_seller (migrations 164, 571) follows the same rules.
 
 export type SellerMatchRow = {
   id: number;
   archived_at?: string | null;
+  /** sellers.merged_into_id (571). Wins over the tag. */
+  merged_into_id?: number | null;
   tags?: readonly string[] | null;
   /** sellers.lead_stage, the record's status. */
   lead_stage?: string | null;
@@ -23,8 +25,9 @@ export const MERGE_HOP_LIMIT = 8;
 
 const POINTER = /merged-into-(\d+)/i;
 
-/** The seller id a `merged-into-<id>` tag, status, or note points at. Tags win, then status, then notes. */
-export function mergedIntoId(row: Pick<SellerMatchRow, 'tags' | 'lead_stage' | 'notes'>): number | null {
+/** The seller id a row was merged into: merged_into_id, else a `merged-into-<id>` tag, status, or note (in that order). */
+export function mergedIntoId(row: Pick<SellerMatchRow, 'merged_into_id' | 'tags' | 'lead_stage' | 'notes'>): number | null {
+  if (row.merged_into_id != null) return row.merged_into_id;
   const chunks: string[] = [];
   for (const tag of row.tags ?? []) if (tag) chunks.push(tag);
   if (row.lead_stage) chunks.push(row.lead_stage);

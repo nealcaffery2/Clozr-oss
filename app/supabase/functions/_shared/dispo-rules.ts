@@ -166,7 +166,7 @@ const nameKey = (s: string | null | undefined) => clean(s).toLowerCase();
 
 /**
  * Does this Genius candidate belong to the buyer. The run's buyer link wins.
- * A buyer Genius or Buyr filed is also theirs when the owner or a person on
+ * A buyer a discovery run filed is also theirs when the owner or a person on
  * the candidate is their name or their company — Genius stores the LLC as the
  * owner and the person behind it separately, and the buyer row splits the
  * same way.
@@ -437,12 +437,20 @@ export function probabilityToBuy(s: BuyerStats): number | null {
 export const dealCountLabel = (purchases: number) => (purchases >= 2 ? 'Multi deal' : purchases === 1 ? 'Single deal' : 'No purchases on file');
 
 // ---------------------------------------------------------- scheduling
+const localFormatters = new Map<string, Intl.DateTimeFormat>();
+
 export function localHM(d: Date, tz: string): { hour: number; minute: number; weekday: number; date: string } {
   let parts: Intl.DateTimeFormatPart[];
   try {
-    parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' }).formatToParts(d);
+    let formatter = localFormatters.get(tz);
+    if (!formatter) {
+      formatter = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', weekday: 'short' });
+      localFormatters.set(tz, formatter);
+    }
+    parts = formatter.formatToParts(d);
   } catch {
-    return localHM(d, 'UTC');
+    if (tz !== 'UTC') return localHM(d, 'UTC');
+    return { hour: 0, minute: 0, weekday: 0, date: '' };
   }
   const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '0';
   const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(get('weekday'));
@@ -461,8 +469,7 @@ export function intoWindow(d: Date, tz: string): Date {
   for (let i = 0; i < 96 * 3; i++, t += 900_000) {
     const at = new Date(t);
     const p = localHM(at, tz);
-    if (p.hour === WINDOW.start && p.minute === 0) return at;
-    if (inSendWindow(at, tz)) return at;
+    if (p.hour >= WINDOW.start && p.hour < WINDOW.end) return at;
   }
   return d;
 }

@@ -5,18 +5,19 @@ assert.deepEqual(collectPhotos(['', '—', ' a ', 'a', 'b', null, 'a']), ['a', '
 assert.deepEqual(demoGallery('front', ['k', 'b', 'l'], 1), ['front', 'b', 'l', 'k']);
 assert.deepEqual(demoGallery('', ['k'], 0), []);
 
-const compr = 'https://thecompr.com/api/photo?lead_id=1&pos=0&token=t';
-const compr2 = 'https://thecompr.com/api/photo?lead_id=1&pos=0&token=other';
+const compr = 'https://underwriting.example.com/api/photo?lead_id=1&pos=0&token=t';
+const compr2 = 'https://underwriting.example.com/api/photo?lead_id=1&pos=0&token=other';
+const liveCompr = 'https://underwriting.example.com/api/photo?lead_id=1&pos=0&token=t';
 const link = 'https://cdn.example/front.jpg';
 assert.equal(photoKey(compr), photoKey(compr2), 'COMPR tokens do not make a new photo');
 assert.deepEqual(
-  collectPhotos([compr, compr2, link]),
-  [compr, link],
+  collectPhotos([compr, liveCompr, compr2, link]),
+  [liveCompr, link],
   'same COMPR shot with a new token is one tile',
 );
 assert.deepEqual(
   canonicalPhotos([{ url: compr, source: 'compr' }, { url: link, source: 'link' }, { url: compr2, source: 'compr' }]),
-  [compr, link],
+  [liveCompr, link],
   'COMPR leads, durable links ride along once, tokens dedupe',
 );
 assert.deepEqual(
@@ -55,6 +56,7 @@ assert.deepEqual(
   'a Drive folder keeps its own order, which arrives as position, not as created_at',
 );
 assert.equal(isGalleryImage(compr), true);
+assert.equal(isGalleryImage(liveCompr), true);
 assert.equal(isGalleryImage(link), true);
 assert.equal(isGalleryImage('https://drive.google.com/drive/folders/abc'), false, 'a Drive folder is a link, not a tile');
 assert.equal(isGalleryImage('https://www.zillow.com/homedetails/1-Main'), false);

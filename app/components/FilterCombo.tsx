@@ -7,6 +7,7 @@
 import React, { useId, useMemo, useState } from 'react';
 import { keepInView } from '@/components/ds/keepInView';
 import { PickLabel } from '@/components/ds/PickBox';
+import { Check } from '@/lib/icons';
 
 type Option = { label: string; on: boolean; go: () => void };
 
@@ -75,7 +76,7 @@ export function ComboPopover({ label, options, onClose, style, className, touch,
               style={i === at ? { background: 'var(--surface-2, #f4f4f5)' } : undefined}
             >
               <PickLabel multi={multi} on={o.on} label={o.label} />
-              {o.on && (!multi || o.label === 'Any') ? <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12" /></svg> : null}
+              {o.on && (!multi || o.label === 'Any') ? <Check aria-hidden size={12} /> : null}
             </button>
           ))}
           {!shown.length ? <div role="status" style={{ padding: '8px 10px', fontSize: 12.5, color: 'var(--meta, #71717a)' }}>No {label.toLowerCase()} matches “{q.trim()}”</div> : null}

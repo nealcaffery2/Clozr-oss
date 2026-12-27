@@ -8,8 +8,9 @@
 // do-not-contact records are skipped here, and anything else the server
 // refuses (unreachable, already on an agent) comes back with the reason.
 
-import React, { useEffect, useMemo, useState } from 'react';
-import { Mail, MessageSquare, Phone, Power, Sparkles, Voicemail, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useFocusTrap } from '../record/useModal';
+import { Mail, MessageSquare, Phone, Power, Sparkles, Voicemail, X } from '@/lib/icons';
 import { CHANNEL_LABEL, RVM_HELP, aiAgentApi, type AgentInfo, type AiAgentApi, type Channel, type RecordKind } from '@/lib/ai-agent-client';
 import { AgentAvatar } from './AgentAvatar';
 import { AiaStyles } from './styles';
@@ -28,7 +29,8 @@ const WORDS: Record<RecordKind, { one: string; many: string; template: string; a
   },
 };
 
-const GREEN = '#0A8560';
+/** CLOZR green, unless the page around it sets its own accent. */
+const GREEN = 'var(--va-accent, #0A8560)';
 const label: React.CSSProperties = { fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 600 };
 const ICON: Record<Channel, React.ReactNode> = { call: <Phone size={12} aria-hidden />, rvm: <Voicemail size={12} aria-hidden />, sms: <MessageSquare size={12} aria-hidden />, email: <Mail size={12} aria-hidden /> };
 
@@ -95,12 +97,15 @@ export function BulkAgentPanel({ kind = 'buyer', workspaceId, canWrite, selected
     onDone(r.stopped ? `AI agent off for ${n(r.stopped)}` : `None of those ${w.many} had an agent on`);
   };
 
+  // Focus in, Tab kept inside, Escape out (not while a request is running).
+  const box = useRef<HTMLDivElement | null>(null);
+  useFocusTrap(box, () => { if (!busy) onClose(); });
   const face = agent?.name ?? 'AI agent';
   return (
     <div className="aia-back" onMouseDown={(ev) => { if (ev.target === ev.currentTarget && !busy) onClose(); }}
       style={{ position: 'fixed', inset: 0, zIndex: 120, background: 'rgba(15,23,42,.48)', backdropFilter: 'blur(5px)', WebkitBackdropFilter: 'blur(5px)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
       <AiaStyles />
-      <div role="dialog" aria-modal="true" aria-labelledby="aia-bulk-title" className="aia-modal"
+      <div ref={box} role="dialog" aria-modal="true" aria-labelledby="aia-bulk-title" className="aia-modal"
         style={{ width: 'min(100%, 640px)', maxHeight: 'min(100%, 760px)', overflow: 'auto', background: 'var(--surface, #fff)', borderRadius: 20, boxShadow: '0 30px 80px -20px rgba(15,23,42,.45), 0 0 0 1px rgba(15,23,42,.06)', display: 'flex', flexDirection: 'column' }}>
       <div style={{ position: 'relative', padding: '16px 18px', background: '#27272a', color: '#fff', display: 'flex', alignItems: 'center', gap: 14 }}>
         <AgentAvatar name={face} src={agent?.avatar_url} size={54} ring="rgba(255,255,255,.85)" />
@@ -129,7 +134,7 @@ export function BulkAgentPanel({ kind = 'buyer', workspaceId, canWrite, selected
               return (
                 <button key={a.agent_key} type="button" role="radio" aria-checked={sel} onClick={() => setAgentKey(a.agent_key)}
                   style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 40, padding: '0 12px 0 5px', borderRadius: 999, cursor: 'pointer', fontFamily: 'inherit',
-                    border: `1px solid ${sel ? 'rgba(10,133,96,.5)' : 'var(--divider, #e4e4e7)'}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', boxShadow: sel ? '0 0 0 3px rgba(10,133,96,.12)' : 'none' }}>
+                    border: `1px solid ${sel ? 'color-mix(in srgb, var(--va-accent, #0A8560) 50%, transparent)' : 'var(--divider, #e4e4e7)'}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', boxShadow: sel ? '0 0 0 3px color-mix(in srgb, var(--va-accent, #0A8560) 12%, transparent)' : 'none' }}>
                   <AgentAvatar name={a.name} src={a.avatar_url} size={30} live={a.active > 0} />
                   <span style={{ textAlign: 'left' }}>
                     <span style={{ display: 'block', fontSize: 12.5, fontWeight: 700, color: 'var(--ink, #18181b)' }}>{a.name}</span>
@@ -148,7 +153,7 @@ export function BulkAgentPanel({ kind = 'buyer', workspaceId, canWrite, selected
                 <button key={c} type="button" aria-pressed={sel} disabled={callOff && !sel} onClick={() => toggle(c)}
                   title={callOff ? 'Calls need the agent published with an ElevenLabs phone number id' : c === 'rvm' ? RVM_HELP : undefined}
                   style={{ height: 28, padding: '0 10px', borderRadius: 999, display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12, fontWeight: 600, cursor: callOff ? 'not-allowed' : 'pointer', fontFamily: 'inherit',
-                    border: `1px solid ${sel ? 'rgba(10,133,96,.35)' : 'var(--divider, #e4e4e7)'}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', color: sel ? GREEN : callOff ? 'var(--meta, #71717a)' : 'var(--muted, #52525b)' }}>
+                    border: `1px solid ${sel ? 'color-mix(in srgb, var(--va-accent, #0A8560) 35%, transparent)' : 'var(--divider, #e4e4e7)'}`, background: sel ? 'var(--mint-dim, #e7f8f1)' : 'var(--surface, #fff)', color: sel ? GREEN : callOff ? 'var(--meta, #71717a)' : 'var(--muted, #52525b)' }}>
                   {ICON[c]}{CHANNEL_LABEL[c]}
                 </button>
               );
@@ -160,7 +165,7 @@ export function BulkAgentPanel({ kind = 'buyer', workspaceId, canWrite, selected
             <textarea id="aia-bulk" rows={2} value={message} onChange={(e) => setMessage(e.target.value.slice(0, 2000))}
               placeholder={`Tell the agent what you want, e.g. "${w.ask}". Leave empty to let the AI decide from each ${w.one}'s history.`}
               style={{ width: '100%', border: 0, outline: 0, resize: 'vertical', fontSize: 13, lineHeight: 1.5, fontFamily: 'inherit', background: 'transparent', minHeight: 44 }} />
-            <div style={{ fontSize: 11.5, color: message.trim() ? 'var(--muted, #52525b)' : '#0A8560', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+            <div style={{ fontSize: 11.5, color: message.trim() ? 'var(--muted, #52525b)' : 'var(--va-accent, #0A8560)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <Sparkles size={12} aria-hidden /> {message.trim() ? `Each ${w.one} gets a plan for these instructions, written from their own history.` : `Let AI decide: each ${w.one} gets a plan written from their own calls, texts and emails.`}
             </div>
           </div>

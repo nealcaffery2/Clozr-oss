@@ -11,18 +11,16 @@
  *          clicks one into the composer and edits it.
  *
  * Same shape as draft-template: caller JWT, membership check, per-user rate
- * limit, the thread and the templates fenced as data, one tool call. The
- * Compr workspace (settings.buyer_profile = 'compr') gets Compr's brief, the
- * others the Acme Homes one. Needs ANTHROPIC_API_KEY.
+ * limit, the thread and the templates fenced as data, one tool call.
+ * Needs ANTHROPIC_API_KEY.
  */
 import { WRITING_RULE } from '../_shared/no-ai-slop.ts';
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { UNTRUSTED_RULE, corsFor, fence, jsonWith, rateLimit, serverError, tooMany } from '../_shared/security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, cachedSystem, toolRule } from '../_shared/models.ts';
 import { recordUsage } from '../_shared/ai-usage.ts';
-import { COMPR_TEMPLATE_SYSTEM } from '../_shared/compr-plan-ai.ts';
 import { COMPANY_FOOTPRINT } from '../_shared/company-profile.ts';
 
 function anthropicHeaders(): { defaultHeaders?: Record<string, string> } {
@@ -30,9 +28,7 @@ function anthropicHeaders(): { defaultHeaders?: Record<string, string> } {
   return ws ? { defaultHeaders: { 'anthropic-workspace-id': ws } } : {};
 }
 
-const ACME_HOMES = `You help a Acme Homes rep answer a text thread. Acme Homes is a real estate investment company (wholesaling, novation, double closes). ${COMPANY_FOOTPRINT} The other side is a home seller or a cash buyer. Read the thread and the lead's stage and pick what the rep should send next: respectful and low-pressure with sellers, numbers first with buyers, one clear ask.`;
-
-const COMPR = `You help Compr's rep answer a text thread. The other side is a Compr prospect, signup or customer, never a home seller. ${COMPR_TEMPLATE_SYSTEM}`;
+const ACME_HOMES = `You help an Acme Homes rep answer a text thread. Acme Homes is a real estate investment company (wholesaling, novation, double closes). ${COMPANY_FOOTPRINT} The other side is a home seller or a cash buyer. Read the thread and the lead's stage and pick what the rep should send next: respectful and low-pressure with sellers, numbers first with buyers, one clear ask.`;
 
 const RULES = `
 How to choose:
@@ -105,8 +101,6 @@ Deno.serve(async (req) => {
   const rl = await rateLimit(admin, `reply-suggest:${who.user.id}`, 200, 3600);
   if (!rl.allowed) return tooMany(CORS, rl);
 
-  const { data: ws } = await admin.from('workspaces').select('buyer_profile:settings->>buyer_profile').eq('id', workspaceId).maybeSingle();
-  const compr = (ws as { buyer_profile?: unknown } | null)?.buyer_profile === 'compr';
 
   const thread = messages.map((m) => `${m.at ? m.at + ' ' : ''}${m.direction}: ${m.body}`).join('\n');
   const library = templates.map((t) => `[${t.id}] ${t.name}: ${t.body}`).join('\n') || '(no saved templates)';
@@ -118,7 +112,7 @@ Deno.serve(async (req) => {
       model: CLAUDE_MODEL,
       thinking: CLAUDE_THINKING,
       max_tokens: 1200,
-      system: cachedSystem(toolRule('suggestions') + (compr ? COMPR : ACME_HOMES) + RULES + UNTRUSTED_RULE + WRITING_RULE),
+      system: cachedSystem(toolRule('suggestions') + ACME_HOMES + RULES + UNTRUSTED_RULE + WRITING_RULE),
       tools: [TOOL],
       tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content: `${who2}\n\nThe thread, oldest first:\n${fence('thread', thread, 16_000)}\n\nSaved templates, [id] name: text:\n${fence('templates', library, 30_000)}` }],

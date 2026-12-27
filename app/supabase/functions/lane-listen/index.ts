@@ -30,7 +30,7 @@
  * Needs ANTHROPIC_API_KEY, like `lane`.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { type SupabaseClient, createClient } from 'jsr:@supabase/supabase-js@2';
 import { UNTRUSTED_RULE, corsFor, fence, jsonWith, rateLimit, serverError, tooMany, isServiceCaller } from '../_shared/security.ts';
 import { tcChecklists } from '../_shared/tc-checklists.ts';

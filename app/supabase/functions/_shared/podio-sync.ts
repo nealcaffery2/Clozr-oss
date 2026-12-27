@@ -149,7 +149,7 @@ export function addressKeysOf(raw: string, f?: Any): string[] {
 }
 
 const DIR = /^(?:north|south|east|west|northeast|northwest|southeast|southwest|ne|nw|se|sw|n|s|e|w)$/i;
-/** "405 S Birchwood Ave" and "405 South Birchwood Ave" → "405 Birchwood Ave". A street that is only a directional is left as typed. */
+/** "405 S Example Ave" and "405 South Example Ave" → "405 Example Ave". A street that is only a directional is left as typed. */
 export function stripDirectional(line1: string): string {
   const parts = one(line1).split(' ');
   if (parts.length >= 3 && /^\d/.test(parts[0]) && DIR.test(parts[1])) return [parts[0], ...parts.slice(2)].join(' ');
@@ -214,8 +214,8 @@ function contactsOf(r: Row, label: string): PodioContact[] {
 /**
  * Every address a location could be stored under: the typed text, Podio's
  * formatted text, its street parts, and each of those with a leading
- * directional dropped, so "405 S Birchwood Ave" finds a property stored as
- * "405 Birchwood Ave".
+ * directional dropped, so "405 S Example Ave" finds a property stored as
+ * "405 Example Ave".
  */
 export function addressVariants(raw: string, f?: Any): Address[] {
   const out: Address[] = [];

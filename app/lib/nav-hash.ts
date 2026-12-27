@@ -87,7 +87,7 @@ export function backAction(
 /**
  * Where login sends you after signing in: the `?next=` the app put there when
  * it bounced you, if it is a CLOZR app address on this site; else `/app`.
- * Same-origin and under /app only, so a crafted link can't send a fresh
+ * Same-origin and under /app (or a tool's /<tool>/app) only, so a crafted link can't send a fresh
  * session anywhere else (an open redirect).
  */
 export function safeNext(raw: string | null | undefined): string {
@@ -96,6 +96,7 @@ export function safeNext(raw: string | null | undefined): string {
   let u: URL;
   try { u = new URL(t, 'https://clozr.invalid'); } catch { return '/app'; }
   if (u.origin !== 'https://clozr.invalid') return '/app';
-  if (u.pathname !== '/app' && !u.pathname.startsWith('/app/')) return '/app';
+  // The standalone tool apps sign in through the same page.
+  if (!/^\/app(?:\/|$)/.test(u.pathname)) return '/app';
   return u.pathname + u.search + u.hash;
 }

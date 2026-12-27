@@ -27,8 +27,8 @@ const OLD_FORMS: { re: RegExp; why: string }[] = [
 
 const SKIP_DIRS = new Set(['node_modules', 'dist', '.next', '.vinext', 'out', '.git']);
 const EXT = /\.(?:ts|tsx|js|jsx|mjs|cjs|sql|json|html|md)$/;
-/** Files that read the old forms: the codec, and the guard that forwards `/#screen=` to /app. */
-const READERS = new Set(['lib/routes.ts', 'lib/nav-hash.ts', 'lib/shell-history.ts']);
+/** Files that read the old forms: the codec, the guard that forwards `/#screen=` to /app, and the Cloudflare notes that test the redirects. */
+const READERS = new Set(['lib/routes.ts', 'lib/nav-hash.ts', 'lib/shell-history.ts', 'CLOUDFLARE.md']);
 const isTest = (rel: string) => /\.test\.tsx?$/.test(rel) || /\.e2e\.mjs$/.test(rel);
 
 function walk(dir: string, out: string[] = []): string[] {

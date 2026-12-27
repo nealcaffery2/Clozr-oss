@@ -11,6 +11,7 @@ import { AiPanel } from './AiPanel';
 import { useBuyerListProfile } from '@/lib/buyer-list-profile';
 import { Btn, FAINT, INK, LINE, MUTED, PlayPause, Toast } from './ui';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { Plus } from '@/lib/icons';
 
 export function PlanBuilder({
   isMobile, headerLeft, headerRight, onOpenPerson, onOpenBuyer, notify, onChanged,
@@ -49,7 +50,7 @@ export function PlanBuilder({
           </>
         ) : null}
         <Btn kind="dark" onClick={api.newPlan}>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <Plus aria-hidden size={13} />
           New plan
         </Btn>
       </>} />

@@ -92,6 +92,8 @@ const SELLER_LABELS = new Set(SELLER_STAGES.map((s) => s.label));
 /** Which Phosphor glyph belongs next to a stage or status label. */
 export function stageGlyph(label: string): StageGlyph {
   const raw = label.trim();
+  // Migration 476: parked to find their corrected info.
+  if (raw === 'Flying Dutchman') return 'search';
   if (DEAL_GLYPH[raw]) return DEAL_GLYPH[raw];
   if (SELLER_LABELS.has(raw)) return GROUP_GLYPH[sellerStageGroup(raw)];
   const key = raw.toLowerCase().replace(/[\s-]+/g, '_');
@@ -128,13 +130,14 @@ export function markGlyph(label: string): StageGlyph {
   if (/sms|text|chat|message/.test(key)) return 'chat';
   if (/mail|email|gmail/.test(key)) return 'mail';
   if (/note/.test(key)) return 'note';
+  if (/^instant offer/.test(key)) return 'lightning';
   if (/offer|highest/.test(key)) return 'trophy';
   if (/net|fee|dollar|price|profit/.test(key)) return 'dollar';
   if (/fast|lightning/.test(key)) return 'lightning';
   if (/term|seal|closed/.test(key)) return 'seal';
-  if (/compr|genius|lane|spark/.test(key)) return 'sparkle';
-  if (/buyr|buyer|user/.test(key)) return 'userCheck';
-  if (/deal machine|deal/.test(key)) return 'buildings';
+  if (/compr|lane|spark/.test(key)) return 'sparkle';
+  if (/buyer|user/.test(key)) return 'userCheck';
+  if (/deal/.test(key)) return 'buildings';
   if (/distress/.test(key)) return 'search';
   if (/calendar|appt|appointment/.test(key)) return 'calendar';
   if (/task|due|clock|follow/.test(key)) return 'clock';

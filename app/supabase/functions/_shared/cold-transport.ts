@@ -450,7 +450,8 @@ async function smtpAuth(conn: Sock, opts: { username: string; password: string; 
   const u = await say(user);
   if (!u.startsWith('3')) throw new Error('SMTP rejected the username.');
   const p = await say(pass);
-  if (!p.startsWith('2')) throw new Error('SMTP rejected the password.');
+  // The server's own words: "app password required", "account disabled" and "bad password" need different fixes.
+  if (!p.startsWith('2')) throw new Error(`SMTP rejected the password: ${p.replace(/\s+/g, ' ').trim().slice(0, 180)}`);
   const from = await say(`MAIL FROM:<${opts.from}>`);
   if (!from.startsWith('2')) throw new Error(`SMTP MAIL FROM: ${from.slice(0, 120)}`);
   const rcpt = await say(`RCPT TO:<${opts.to}>`);

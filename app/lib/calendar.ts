@@ -170,11 +170,16 @@ function fromAppointment(a: Appointment, sellers: Map<number, SellerLite>, ours:
   };
 }
 
+// plan-agent stamps its tasks with the owner as created_by and no enrollment_id (plan_on_task_done
+// would advance the plan twice), so its notes prefix is the only mark. ponytail: string match, a real
+// column if plan-agent ever changes that line.
+const AI_STEP = /^From the AI step in "/;
+
 function fromTask(t: TaskRow, sellers: Map<number, SellerLite>): CalEvent {
   const s = t.seller_id ? sellers.get(t.seller_id) : null;
   const start = new Date(t.due_at as string);
   return {
-    id: `t${t.id}`, source: 'task', dbId: t.id, auto: t.enrollment_id != null || t.created_by == null,
+    id: `t${t.id}`, source: 'task', dbId: t.id, auto: t.enrollment_id != null || t.created_by == null || AI_STEP.test(t.notes ?? ''),
     title: t.title, type: 'task', kind: t.task_type,
     start, end: new Date(start.getTime() + 30 * 60_000), allDay: false,
     repId: t.assigned_to ?? t.created_by ?? null,

@@ -33,14 +33,14 @@ export function InvestorBaseCard({ workspaceId, admin, demo }: { workspaceId: nu
     if (!r.ok) { setNote(r.message ?? 'Could not save the key.'); return; }
     setKey('');
     setConnected(next.trim().length > 0);
-    setNote(next.trim() ? 'InvestorBase key saved. Genius can import buyers for an address.' : 'InvestorBase disconnected.');
+    setNote(next.trim() ? 'InvestorBase key saved. You can now import buyers for an address.' : 'InvestorBase disconnected.');
   }
 
   return (
     <section style={card}>
       <h2 style={{ margin: '0 0 4px', fontSize: '14px', fontWeight: 650 }}>InvestorBase</h2>
       <p style={muted}>
-        Paste the API key from InvestorBase → Account → Integrations. Genius imports the buyers for an address straight onto Buyer Prospects.
+        Paste the API key from InvestorBase → Account → Integrations. CLOZR imports the buyers for an address straight onto Buyer Prospects.
         {connected ? ' A key is saved.' : connected === false ? ' No key saved yet.' : ''}
       </p>
       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>

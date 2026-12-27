@@ -10,11 +10,11 @@
  */
 import { PDFDocument, PDFFont, PDFImage, PDFPage, StandardFonts, rgb } from 'npm:pdf-lib@1.17.1';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import { pd, pickPandaDocTemplate, status as pdStatus } from './pandadoc.ts';
 import { type EnvLike, type ResendFrom, sendResend, transactionalFrom } from './resend.ts';
 import { signingResendEnv } from './workspace-email.ts';
-import { completedEmail, signingEmail } from './emails.ts';
-import { buildTokens, fill, longDate, money, partySigner, str, tokensIn, type Party, type Token } from './esign-map.ts';
+import type { MailBrand } from './branding.ts';
+import { completedEmail, noticeEmail, signingEmail } from './emails.ts';
+import { buildTokens, fill, longDate, money, offlineSignatureLines, partySigner, str, tokensIn, type Party, type Token } from './esign-map.ts';
 import { isPurchaseContract, nextDealStage, signedDealUpdate } from './contract-apply.ts';
 import { signingDay } from './pdf-fields.ts';
 import { docVars, varsIn, type DocParties } from './doc-vars.ts';
@@ -57,6 +57,8 @@ export type Company = { name?: string; legal?: string; address?: string; signer?
   escrow?: string;
   /** Letterhead logo, a PNG or JPEG data URL (Settings → Contracts). */
   logo?: string;
+  /** Signing email, text and page branding (branding.ts). */
+  brand?: MailBrand | null;
   /** The agent block on TREC and state forms (Settings → Contracts). */
   brokerage_name?: string; brokerage_address?: string; brokerage_license?: string;
   supervisor_name?: string; supervisor_phone?: string; supervisor_license?: string };
@@ -66,7 +68,7 @@ export async function loadCompany(client: SupabaseClient, ws: number): Promise<{
   const { data } = await client.from('workspaces').select('name, settings').eq('id', ws).maybeSingle();
   const settings = ((data?.settings ?? {}) as Record<string, Any>);
   const c = (settings.company ?? {}) as Company;
-  return { company: { name: c.name || data?.name || 'Acme Homes', legal: c.legal || c.name || data?.name || '', address: c.address || '', signer: c.signer || '', title: c.title || '', email: c.email || '', phone: c.phone || '', escrow: c.escrow || c.legal || c.name || data?.name || '', logo: typeof c.logo === 'string' ? c.logo : '',
+  return { company: { name: c.name || data?.name || 'Acme Homes', legal: c.legal || c.name || data?.name || '', address: c.address || '', signer: c.signer || '', title: c.title || '', email: c.email || '', phone: c.phone || '', escrow: c.escrow || c.legal || c.name || data?.name || '', logo: typeof c.logo === 'string' ? c.logo : '', brand: c.brand ?? null,
     brokerage_name: c.brokerage_name || '', brokerage_address: c.brokerage_address || '', brokerage_license: c.brokerage_license || '',
     supervisor_name: c.supervisor_name || '', supervisor_phone: c.supervisor_phone || '', supervisor_license: c.supervisor_license || '' }, settings };
 }
@@ -109,7 +111,7 @@ export function varsFor(parties: Awaited<ReturnType<typeof loadParties>>, compan
 export type Block =
   | { t: 'h1' | 'h2' | 'h3' | 'small' | 'p' | 'li'; text: string }
   | { t: 'page' }
-  | { t: 'sign'; role: string };
+  | { t: 'sign'; role: string; offlineLabel?: string };
 
 export function parse(text: string): Block[] {
   const out: Block[] = [];
@@ -119,6 +121,8 @@ export function parse(text: string): Block[] {
     const line = raw.trimEnd();
     const m = line.match(/^\{\{\s*sign:([a-z0-9_]+)\s*\}\}$/i);
     if (m) { flush(); out.push({ t: 'sign', role: m[1].toLowerCase() }); continue; }
+    const offline = line.match(/^\{\{offline-sign:([a-z0-9_]+)\|(.*)\}\}$/i);
+    if (offline) { flush(); out.push({ t: 'sign', role: offline[1].toLowerCase(), offlineLabel: offline[2] }); continue; }
     if (/^---+$/.test(line.trim())) { flush(); out.push({ t: 'page' }); continue; }
     if (!line.trim()) { flush(); continue; }
     if (line.startsWith('###### ')) { flush(); out.push({ t: 'small', text: line.slice(7).trim() }); continue; }
@@ -161,15 +165,15 @@ export function toHtml(blocks: Block[], signers: SignerRow[], opts: { highlightR
       case 'li': list.push(`<li>${esc(b.text)}</li>`); break;
       case 'page': parts.push('<hr class="page" />'); break;
       case 'sign': {
-        const s = signers.find((x) => x.role === b.role);
+        const s = b.offlineLabel ? { role: b.role, label: b.offlineLabel } as SignerRow : signers.find((x) => x.role === b.role);
         if (!s) break;
-        if (s.optional && !s.name && s.status !== 'signed') break;
+        if (s.optional && !s.name && !s.email && s.status !== 'signed') break;
         const mine = opts.highlightRole === b.role;
         const signed = s.status === 'signed';
         parts.push(`<div class="sig${mine ? ' mine' : ''}${signed ? ' signed' : ''}" data-role="${esc(b.role)}">
   <div class="sig-label">${esc(s.label || s.role)}</div>
   <div class="sig-line">${signed ? (s.signature_png ? `<img alt="signature" src="${esc(s.signature_png)}" />` : `<span class="typed">${esc(s.signature_name || s.name || '')}</span>`) : '<span class="blank">Signature</span>'}</div>
-  <div class="sig-meta">${esc(s.name || '')}${signed ? ` · signed ${esc(fmtWhen(s.signed_at))}` : mine ? ' · your signature goes here' : ' · awaiting signature'}</div>
+  <div class="sig-meta">${b.offlineLabel ? 'Signs outside Signr' : esc(s.name || '') + (signed ? ` · signed ${esc(fmtWhen(s.signed_at))}` : mine ? ' · your signature goes here' : ' · awaiting signature')}</div>
 </div>`);
         break;
       }
@@ -274,8 +278,8 @@ export async function toPdf(blocks: Block[], meta: PdfMeta): Promise<Uint8Array>
         break;
       }
       case 'sign': {
-        const s = meta.signers.find((x) => x.role === b.role);
-        if (!s || (s.optional && !s.name && s.status !== 'signed')) break;
+        const s = b.offlineLabel ? { role: b.role, label: b.offlineLabel } as SignerRow : meta.signers.find((x) => x.role === b.role);
+        if (!s || (s.optional && !s.name && !s.email && s.status !== 'signed')) break;
         need(96);
         y -= 8;
         page.drawText(clean(s.label || s.role).toUpperCase(), { x: M, y, size: 8.5, font: bold, color: gray });
@@ -310,7 +314,7 @@ export async function toPdf(blocks: Block[], meta: PdfMeta): Promise<Uint8Array>
     text(`CLOZR contract #${meta.contractId} · Completed ${fmtWhen(new Date().toISOString())}`, reg, 10, { gapAfter: 2 });
     if (meta.hashOf) text(`SHA-256 of the unsigned document: ${meta.hashOf}`, reg, 8.5, { color: gray, gapAfter: 10 });
     for (const s of meta.signers) {
-      if (s.optional && !s.name && s.status !== 'signed') continue;
+      if (s.optional && !s.name && !s.email && s.status !== 'signed') continue;
       y -= 4;
       // A form filler typed values in and pressed Done; they are not a signatory.
       const filler = s.recipient_type === 'filler';
@@ -352,17 +356,21 @@ export async function storePdf(admin: SupabaseClient, ws: number, contractId: nu
 /** What a fully signed document does to the pipeline. Same rules as PandaDoc completion. */
 export async function applyCompletion(admin: SupabaseClient, row: Record<string, Any>) {
   if (isPurchaseContract(String(row.kind ?? ''), row.template_key, row.template_name)) {
-    if (row.seller_id) await admin.from('sellers').update({ lead_stage: 'Under Contract - Seller' }).eq('id', row.seller_id);
-    // The seller trigger moves the deal when that stage actually changes.
-    // When it does not, write the deal here so a fully executed purchase still lands under contract.
+    // Move the contract's own deal first. The seller trigger then finds a deal
+    // already under contract and leaves the seller's other deals alone.
+    let deadDeal = false;
     if (row.deal_id) {
       const { data: deal } = await admin.from('deals').select('stage').eq('id', row.deal_id).maybeSingle();
       const stage = nextDealStage(deal?.stage ?? null, 'psa', 'seller');
+      deadDeal = deal?.stage === 'Closed' || deal?.stage === 'Terminated';
       if (stage) {
         await admin.from('deals').update({ stage }).eq('id', row.deal_id);
         await admin.from('activity').insert({ workspace_id: row.workspace_id, entity_type: 'deal', entity_id: row.deal_id, kind: 'stage', title: 'Stage → Under Contract Seller', body: row.name });
       }
     }
+    // A contract on a closed or terminated deal must not push the seller (and through
+    // the trigger, some other deal of theirs) under contract.
+    if (row.seller_id && !deadDeal) await admin.from('sellers').update({ lead_stage: 'Under Contract - Seller' }).eq('id', row.seller_id);
   }
   else if (row.kind === 'assignment' && row.deal_id) await admin.from('deals').update({ stage: 'Buyer Under Contract', ...(row.buyer_id ? { buyer_id: row.buyer_id } : {}) }).eq('id', row.deal_id);
   else if (row.kind === 'termination') {
@@ -565,6 +573,7 @@ export async function queueNotary(admin: SupabaseClient, row: Record<string, Any
     return { emailed: 0, note: 'No notary on the roster yet.' };
   }
   const from = transactionalFrom();
+  const { company } = await loadCompany(admin, row.workspace_id as number);
   let emailed = 0;
   for (const n of notaries) {
     const { data: req } = await admin.from('notary_requests').insert({
@@ -577,7 +586,7 @@ export async function queueNotary(admin: SupabaseClient, row: Record<string, Any
       to: String(n.email), from: from.from,
       subject: `Notary seal needed · ${row.name}`,
       text: `${n.full_name || 'Notary'}, open ${url} from ${n.email} and apply your seal to ${row.name}. Only that email can open it.`,
-      html: `<p>${n.full_name || 'Notary'}, a document is ready for your seal.</p><p><a href="${url}">Open and stamp</a></p><p>Only ${n.email} can open this link.</p>`,
+      html: noticeEmail(company, { heading: String(row.name), body: `${n.full_name || 'Notary'}, a document is ready for your seal. Only ${n.email} can open this link.`, button: { label: 'Open and stamp', url } }),
       tags: { kind: 'notary' },
     });
     if (ok) emailed++;
@@ -589,6 +598,7 @@ export async function queueNotary(admin: SupabaseClient, row: Record<string, Any
 
 /** Sending an offer, PSA, addendum or cancellation moves the pipeline and pings the TC. */
 export async function applySent(admin: SupabaseClient, row: Record<string, Any>) {
+  if (row.has_offline_signers) return;
   const ws = row.workspace_id as number;
   const name = String(row.name ?? row.kind ?? 'Document');
   const kind = String(row.kind ?? '');
@@ -730,7 +740,7 @@ export async function emailCompleted(
   // The fully executed contract and the audit trail ride on the email itself.
   const base = String(row.name ?? 'Contract').replace(/[^\w .-]+/g, '').trim().slice(0, 80) || 'Contract';
   const attachments = [
-    ...(files?.signed ? [{ filename: `${base} - Fully Executed.pdf`, content: b64(files.signed) }] : []),
+    ...(files?.signed ? [{ filename: `${base} - ${row.has_offline_signers ? 'Signed in Signr' : 'Fully Executed'}.pdf`, content: b64(files.signed) }] : []),
     ...(files?.audit ? [{ filename: `${base} - Audit Trail.pdf`, content: b64(files.audit) }] : []),
   ];
   let sent = 0;
@@ -741,6 +751,7 @@ export async function emailCompleted(
       pdfUrl: link?.signedUrl ?? null,
       url: origin && s.token ? signUrl(origin, s.token) : null,
       sha256,
+      offlineSigners: !!row.has_offline_signers,
       signers: all.map((x) => ({ name: x.name, label: x.label ?? x.role, signedAt: x.signed_at })),
     });
     const ok = await sendResend({
@@ -759,6 +770,7 @@ export type CreateInput = {
   template: { id?: number | null; key?: string | null; name: string; kind: string; body_md: string; signers: Any[]; version?: number | null };
   ids: { sellerId?: number | null; dealId?: number | null; buyerId?: number | null; offerId?: number | null };
   signers: { role: string; label?: string; name?: string | null; email?: string | null; phone?: string | null; optional?: boolean; recipient_type?: RecipientType | null }[];
+  offlineSigners?: { role: string; label: string }[];
   tokens?: Token[]; name?: string | null; message?: string | null; expiresDays?: number | null; send?: boolean;
   /** Parallel (everyone at once) or sequential (by the order given). */
   orderMode?: OrderMode | null;
@@ -794,7 +806,8 @@ export async function createContract(admin: SupabaseClient, i: CreateInput) {
   const ref = overrides.get('doc.ref') || `CLZ-${Date.now().toString(36).toUpperCase().slice(-6)}`;
   const sections = await withBlocks(admin, i.ws, i.template.body_md);
   if (sections.missing.length) throw new Error(`This template uses a section that was deleted (#${sections.missing.join(', #')}). Edit the template and take it out or put it back.`);
-  const { text, missing } = fill(sections.text, [...toks, { name: 'doc.ref', value: ref }], varsFor(i.parties, i.company, ref));
+  const { text: filled, missing } = fill(sections.text, [...toks, { name: 'doc.ref', value: ref }], varsFor(i.parties, i.company, ref));
+  const text = offlineSignatureLines(filled, i.offlineSigners ?? []);
   const address = str(i.parties.prop?.line1 || i.parties.seller?.property_address || '');
   const name = String(i.name || defaultContractName({ kind: i.template.kind, templateName: i.template.name, address, party: i.parties.buyer?.name ?? null })).slice(0, 200);
   const signers = i.signers.filter((s) => s.role).map((s, idx) => ({ ...s, sort: idx + 1 }));
@@ -811,6 +824,7 @@ export async function createContract(admin: SupabaseClient, i: CreateInput) {
     kind: i.template.kind, provider: 'clozr', template_id: i.template.id ? String(i.template.id) : null, template_key: i.template.key ?? null, template_name: i.template.name,
     ref_number: ref, signing_order_mode: i.orderMode === 'sequential' ? 'sequential' : 'parallel',
     ...(i.template.version != null ? { template_version: i.template.version } : {}),
+    ...(i.offlineSigners?.length ? { has_offline_signers: true } : {}),
     ...(i.reminders ? { reminder_policy: i.reminders } : {}),
     name, name_auto: !i.name, status: i.send ? 'sent' : 'draft', body_md: text, recipients: active.map((s) => ({ email: s.email ?? null, name: s.name ?? null, role: s.role })), tokens: toks,
     message: i.message ?? null, expires_at: expires, sent_at: i.send ? now.toISOString() : null, created_by: i.userId,
@@ -847,6 +861,21 @@ export async function createContract(admin: SupabaseClient, i: CreateInput) {
 }
 
 /** Everyone signed: stamp signatures, add the certificate, store, hash, move the pipeline. */
+/** A deal got signed: purchase or assignment fully executed. The whole team hears it. */
+async function notifyTeamExecuted(admin: SupabaseClient, row: Record<string, Any>) {
+  const kind = String(row.kind ?? '');
+  const signedDeal = isPurchaseContract(kind, row.template_key, row.template_name) || kind === 'assignment';
+  if (!signedDeal) return;
+  const { data: members } = await admin.from('workspace_members').select('user_id').eq('workspace_id', row.workspace_id);
+  const ids = [...new Set((members ?? []).map((m) => m.user_id as string).filter(Boolean))];
+  if (!ids.length) return;
+  await admin.from('notifications').insert(ids.map((user_id) => ({
+    workspace_id: row.workspace_id, user_id, category: 'Contracts',
+    title: `Fully executed: ${row.name ?? 'contract'}`, body: 'Signed by all parties',
+    seller_id: row.seller_id ?? null, deal_id: row.deal_id ?? null,
+  })));
+}
+
 export async function completeContract(admin: SupabaseClient, row: Record<string, Any>, company: Company, origin = '') {
   // A signed amendment with a name CLOZR made is named from what it changed, before the PDF, emails and deal file use the name.
   row = await (await import('./contract-name-ai.ts')).nameSignedAmendment(admin, row, signingDay());
@@ -873,12 +902,18 @@ export async function completeContract(admin: SupabaseClient, row: Record<string
   const now = new Date().toISOString();
   await admin.from('contracts').update({ status: 'completed', completed_at: now, pdf_path: path ?? row.pdf_path, sha256: hash, final_sha256: hash, last_event: { status: 'completed', source: 'esign', at: now } }).eq('id', row.id);
   await logEvent(admin, row, 'completed', { provider: 'clozr', sha256: hash, unsigned_sha256: row.sha256 ?? null });
-  publishContract(admin, { ...row, status: 'completed' }, 'contract.completed');
-  await applyCompletion(admin, row);
-  try { await applySignedDeal(admin, row); } catch (e) { console.error('deal sheet', (e as Error).message); }
+  const offlineSigners = !!row.has_offline_signers;
+  if (!offlineSigners) {
+    publishContract(admin, { ...row, status: 'completed' }, 'contract.completed');
+    await applyCompletion(admin, row);
+    try { await applySignedDeal(admin, row); } catch (e) { console.error('deal sheet', (e as Error).message); }
+  }
   try { await fileSignedPdf(admin, row, finalPdf); } catch (e) { console.error('deal file', (e as Error).message); }
-  await logContractFeed(admin, row, `${row.name} signed by all parties`, `SHA-256 ${hash}`);
-  kickExtraction(row.id);
+  await logContractFeed(admin, row, `${row.name} ${offlineSigners ? 'signed in Signr' : 'signed by all parties'}`, `SHA-256 ${hash}`);
+  if (!offlineSigners) {
+    try { await notifyTeamExecuted(admin, row); } catch (e) { console.error('team bell', (e as Error).message); }
+    kickExtraction(row.id);
+  }
   // Everyone who signed gets their copy. A failure here must not undo the
   // completion above — the contract is signed either way — so it is logged
   // and swallowed rather than thrown.
@@ -890,16 +925,10 @@ export async function completeContract(admin: SupabaseClient, row: Record<string
 }
 
 // ------------------------------------------------------------------- offers
-export type OfferSettings = { auto?: boolean; basis?: 'mao' | 'wholesale' | 'pct_arv'; pct?: number; round_to?: number; expires_days?: number; emd?: number; close_days?: number; send?: boolean; template_key?: string;
-  /**
-   * Which document goes out. The default is the built-in engine: it fills the
-   * template from the record, renders the PDF and mints a signing link, which
-   * is the whole point of Generate offer. 'pandadoc' is opt-in and only does
-   * anything useful with a PANDADOC_API_KEY and a template id on file —
-   * without both, it used to fall back to a packet of fields for someone to
-   * paste by hand, which sent nobody anything.
-   */
-  engine?: 'clozr' | 'pandadoc'; pandadoc_template_id?: string; pandadoc_template_name?: string;
+export type OfferSettings = { auto?: boolean; basis?: 'mao' | 'wholesale' | 'pct_arv'; pct?: number;
+    /** Which buy % COMPR prices a run at: 'org' (default) is our own per-market % saved on
+     *  the COMPR buy box, 'compr' is COMPR's market-derived %. */
+    compr_pct_source?: 'org' | 'compr'; round_to?: number; expires_days?: number; emd?: number; close_days?: number; send?: boolean; template_key?: string;
   /** Delivery when an offer is sent: email (default on) and a text with the signing link (browser, through Talkr). */
   email?: boolean; sms?: boolean };
 
@@ -959,31 +988,8 @@ export async function generateOffer(admin: SupabaseClient, p: {
   const name = `Cash Offer ${money(amount)} - ${parties.prop?.line1 || parties.seller.property_address || ''}`;
   let contract: { contract: Any; signers: Any[]; emailed: number } | null = null;
   let smsLink: string | null = null;
-  let note: string | null = null;
-  // The offer letter is filled and signed here unless the workspace has asked
-  // for PandaDoc *and* PandaDoc can actually do the job — an API key on the
-  // project. A packet of fields for someone to paste by hand is not a sent
-  // offer, so it is no longer what "generate offer" falls back to.
-  const pandaKey = !!(Deno.env.get('PANDADOC_API_KEY') ?? '').trim();
-  const wantPanda = os.engine === 'pandadoc';
-  if (wantPanda && pandaKey) {
-    const osPd = await resolveOfferTemplate(os);
-    if (osPd.pandadoc_template_id) {
-      if (osPd.pandadoc_template_id !== os.pandadoc_template_id) {
-        await admin.from('workspaces').update({
-          settings: { ...settings, offers: { ...os, engine: 'pandadoc', pandadoc_template_id: osPd.pandadoc_template_id, pandadoc_template_name: osPd.pandadoc_template_name } },
-        }).eq('id', p.ws);
-      }
-      const r = await pandadocOffer(admin, {
-        ws: p.ws, userId: p.userId, os: osPd, name, send, email, sms: !!os.sms, expiresDays,
-        message: p.message ?? null, offerId: offer.id, parties: { ...parties, deal, offer }, company,
-      });
-      contract = { contract: r.contract, signers: [], emailed: r.emailed };
-      smsLink = r.link;
-      note = r.note;
-    }
-  }
-  if (!contract) {
+  const note: string | null = null;
+  {
     const { data: tpl } = await admin.from('doc_templates').select('*').eq('key', os.template_key ?? 'offer_letter').eq('active', true)
       .or(`workspace_id.eq.${p.ws},workspace_id.is.null`).order('workspace_id', { ascending: false, nullsFirst: false }).limit(1).maybeSingle();
     if (tpl) {
@@ -997,36 +1003,7 @@ export async function generateOffer(admin: SupabaseClient, p: {
       contract = c;
       const sellerRole = roles.find((r) => r.party === 'seller')?.role;
       smsLink = c.signers.find((s) => s.role === sellerRole)?.url ?? null;
-      // Getting here with PandaDoc selected means PandaDoc could not be
-      // reached for it: no API key on the project, or no template resolved.
-      // Say which, because they are fixed in different places.
-      if (wantPanda) {
-        note = pandaKey
-          ? 'PandaDoc is selected but no template matched, so the offer letter went out on the built-in engine with a signing link. Set the template in Settings → Contracts and offers.'
-          : 'PandaDoc is selected but has no API key on the project, so the offer letter went out on the built-in engine with a signing link.';
-      }
     }
-  }
-  // Last resort: the workspace asked for PandaDoc and there is not even an
-  // offer-letter template to fall back on. Write the field packet so the work
-  // is not lost, and say plainly that nothing has been sent.
-  if (!contract && wantPanda) {
-    const { data: profile } = p.userId ? await admin.from('profiles').select('full_name, email, phone').eq('id', p.userId).maybeSingle() : { data: null };
-    const toks = buildTokens({ ...parties, deal, offer }, company, { name: profile?.full_name, email: profile?.email, phone: profile?.phone });
-    const recipients = [
-      parties.seller.email ? { email: String(parties.seller.email).toLowerCase(), name: parties.seller.name, role: 'seller' } : null,
-      company.email ? { email: String(company.email).toLowerCase(), name: company.signer || 'Acme Homes TC', role: 'company' } : null,
-    ].filter(Boolean);
-    const { data: row, error: cErr } = await admin.from('contracts').insert({
-      workspace_id: p.ws, deal_id: deal?.id ?? null, seller_id: p.sellerId, offer_id: offer.id, kind: 'offer', provider: 'pandadoc',
-      template_name: os.pandadoc_template_name ?? 'Acme Homes PandaDoc template', name, status: 'draft',
-      recipients, tokens: toks, message: p.message ?? null, created_by: p.userId,
-      last_event: { via: 'packet', clozr_offer_id: String(offer.id), clozr_workspace_id: String(p.ws), at: new Date().toISOString() },
-    }).select('*').single();
-    if (cErr || !row) throw new Error(cErr?.message ?? 'could not save the contract packet');
-    await admin.from('contract_events').insert({ workspace_id: p.ws, contract_id: row.id, event: 'created', payload: { provider: 'pandadoc', via: 'packet' } });
-    contract = { contract: row, signers: [], emailed: 0 };
-    note = 'Copy the fields on the Contracts card into the Acme Homes PandaDoc template and send it. The webhook will attach the document here.';
   }
   if (contract) await admin.from('offers').update({ contract_id: contract.contract.id }).eq('id', offer.id);
   return {
@@ -1036,85 +1013,4 @@ export async function generateOffer(admin: SupabaseClient, p: {
   };
 }
 
-/** Resolve the Acme Homes PandaDoc template this workspace should fill. */
-async function resolveOfferTemplate(os: OfferSettings): Promise<OfferSettings> {
-  if (os.pandadoc_template_id) return os;
-  const list = await pd<{ results: { id: string; name: string }[] }>('GET', '/templates?count=100').catch(() => ({ results: [] as { id: string; name: string }[] }));
-  const picked = pickPandaDocTemplate(list.results ?? [], null);
-  if (!picked) return os;
-  return { ...os, engine: 'pandadoc', pandadoc_template_id: picked.id, pandadoc_template_name: picked.name };
-}
-
-/**
- * The offer as a PandaDoc document from the workspace's Acme Homes template.
- * Tokens are the same [Group.Name] set CLOZR fills. The seller and the
- * company/TC signer are recipients so Casey can open the draft, proof it,
- * and send. The pandadoc-webhook keeps the contract row current both ways.
- */
-async function pandadocOffer(admin: SupabaseClient, p: {
-  ws: number; userId: string | null; os: OfferSettings; name: string; send: boolean; email: boolean; sms: boolean; expiresDays: number; message: string | null;
-  offerId: number; parties: Awaited<ReturnType<typeof loadParties>>; company: Company;
-}): Promise<{ contract: Any; emailed: number; link: string | null; note: string | null }> {
-  const seller = p.parties.seller!;
-  const { data: profile } = p.userId ? await admin.from('profiles').select('full_name, email, phone').eq('id', p.userId).maybeSingle() : { data: null };
-  const toks = buildTokens(p.parties, p.company, { name: profile?.full_name, email: profile?.email, phone: profile?.phone });
-  const templateId = String(p.os.pandadoc_template_id);
-  const details = await pd<{ roles?: { name: string }[] }>('GET', `/templates/${encodeURIComponent(templateId)}/details`);
-  const roles = (details.roles ?? []).map((r) => r.name);
-  const sellerRole = roles.find((r) => /seller|owner|client/i.test(r)) ?? roles[0];
-  const companyRole = roles.find((r) => r !== sellerRole && /company|buyer|purchaser|sender|investor|agent|tc|coordinator/i.test(r))
-    ?? roles.find((r) => r !== sellerRole);
-  const person = (fullName: unknown, mail: unknown, role?: string) => {
-    const [first, ...rest] = str(fullName).trim().split(/\s+/);
-    return { email: str(mail).trim().toLowerCase(), first_name: first || undefined, last_name: rest.join(' ') || undefined, role };
-  };
-  const sellerEmail = str(seller.email).trim().toLowerCase();
-  const companyEmail = str(p.company.email || profile?.email).trim().toLowerCase();
-  const recipients = [];
-  if (sellerEmail) recipients.push(person(seller.name, sellerEmail, sellerRole));
-  if (companyRole && companyEmail && companyEmail !== sellerEmail) recipients.push(person(p.company.signer || profile?.full_name || 'Acme Homes TC', companyEmail, companyRole));
-  if (!recipients.length && companyEmail) recipients.push(person(p.company.signer || profile?.full_name || 'Acme Homes TC', companyEmail, sellerRole));
-  if (!recipients.length) throw new Error('PandaDoc needs an email on the seller or the company signer (Settings → Contracts) so the TC can open the draft.');
-
-  let note: string | null = null;
-  const canMailSeller = !!sellerEmail;
-  if (!canMailSeller) note = 'Seller has no email — draft is in PandaDoc for the TC to add them, proof, and send.';
-  // Don't blast a seller-less draft; the TC proofs it first.
-  const send = p.send && canMailSeller;
-
-  const { data: row, error } = await admin.from('contracts').insert({
-    workspace_id: p.ws, deal_id: p.parties.deal?.id ?? null, seller_id: seller.id, offer_id: p.offerId, kind: 'offer', provider: 'pandadoc',
-    template_id: templateId, template_name: p.os.pandadoc_template_name ?? null, name: p.name, status: 'draft', recipients, tokens: toks,
-    message: p.message, expires_at: new Date(Date.now() + p.expiresDays * 864e5).toISOString(), created_by: p.userId,
-  }).select('*').single();
-  if (error || !row) throw new Error(error?.message ?? 'could not save the contract');
-  try {
-    const doc = await pd<{ id: string; status: string }>('POST', '/documents', {
-      name: p.name, template_uuid: templateId, recipients, tokens: toks,
-      metadata: { clozr_contract_id: String(row.id), clozr_workspace_id: String(p.ws), clozr_offer_id: String(p.offerId) },
-      tags: ['clozr', 'offer', 'acme-homes'],
-    });
-    let cur = doc;
-    for (let i = 0; i < 10 && pdStatus(cur.status) === 'uploaded'; i++) { await new Promise((r) => setTimeout(r, 1000 + i * 500)); cur = await pd('GET', `/documents/${doc.id}`); }
-    const patch: Record<string, Any> = { pandadoc_id: doc.id, status: pdStatus(cur.status) };
-    let link: string | null = null;
-    if (send) {
-      await pd('POST', `/documents/${doc.id}/send`, { subject: p.name, message: p.message ?? undefined, silent: !p.email });
-      Object.assign(patch, { status: 'sent', sent_at: new Date().toISOString() });
-      await applySent(admin, { ...row, ...patch });
-      if (p.sms && sellerEmail) {
-        const s = await pd<{ id: string }>('POST', `/documents/${doc.id}/session`, { recipient: sellerEmail, lifetime: Math.min(p.expiresDays * 86400, 604800) }).catch(() => null);
-        link = s ? `https://app.pandadoc.com/s/${s.id}` : null;
-      }
-    } else if (p.send && !canMailSeller) {
-      note = (note ?? '') + (note ? ' ' : '') + 'Offer recorded; open the PandaDoc draft to proof and send.';
-    }
-    await admin.from('contracts').update(patch).eq('id', row.id);
-    await admin.from('contract_events').insert({ workspace_id: p.ws, contract_id: row.id, event: send ? 'sent' : 'created', payload: { provider: 'pandadoc', pandadoc_id: doc.id, emailed: send && p.email } });
-    return { contract: { ...row, ...patch }, emailed: send && p.email ? recipients.filter((r) => r.email).length : 0, link, note };
-  } catch (e) {
-    await admin.from('contracts').update({ status: 'error', last_event: { error: String((e as Error).message).slice(0, 300) } }).eq('id', row.id);
-    throw e;
-  }
-}
 

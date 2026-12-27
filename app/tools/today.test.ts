@@ -23,7 +23,7 @@ const demoDeal = (pid: string) => {
   return d ? { contract: d.contract, mao: d.mao } : undefined;
 };
 const demo = (over: Partial<TodayInput> = {}) => buildToday({
-  people: D.people, tasks: demoTasks, dealOf: demoDeal, me: 'taylor', now, vocab: 'demo', ...over,
+  people: D.people, tasks: demoTasks, dealOf: demoDeal, me: 'dana', now, vocab: 'demo', ...over,
 });
 
 test('demo labels parse as local times', () => {
@@ -88,7 +88,7 @@ test('do-not-call sellers are never on Today', () => {
   assert.ok(!demo({ people }).rows.some((r) => r.pid === 'p3'));
 });
 test('once claimed, John is mine and no longer a claim', () => {
-  const people = D.people.map((p) => (p.id === 'p3' ? { ...p, assigned: 'taylor' } : p));
+  const people = D.people.map((p) => (p.id === 'p3' ? { ...p, assigned: 'dana' } : p));
   const john = demo({ people }).rows.find((r) => r.pid === 'p3')!;
   assert.equal(john.claim, false);
   assert.ok(!john.why.includes('claims'));

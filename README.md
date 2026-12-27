@@ -7,7 +7,7 @@ underwriting, the calls and texts, the contract, the buyers, the disposition
 and the closing live in one workspace and one interface.
 
 It ships as a static Next.js export (`app/`) on top of Supabase (Auth,
-Postgres with row-level security, Storage, pg_cron, Vault and 69 Deno edge
+Postgres with row-level security, Storage, pg_cron, Vault and 80 Deno edge
 functions). Calling and SMS run through [Talkr](#the-phone-talkr), a separate
 open-source phone platform.
 
@@ -19,6 +19,7 @@ open-source phone platform.
 ## Contents
 
 - [What is not included](#what-is-not-included)
+- [What it costs to run](#what-it-costs-to-run)
 - [Demo mode](#demo-mode)
 - [How it fits together](#how-it-fits-together)
 - [Features](#features)
@@ -43,12 +44,42 @@ open-source phone platform.
   your own engine (ARV, rehab, offer, comps) by replacing that handler. Its
   header comment lists where the request and response shapes are defined
   (`app/lib/compr.ts`, `app/lib/deal-files.ts`, `app/lib/places.ts`).
-- **Data scrapers.** The deed scraper and the Facebook tooling behind
-  wholesale sniping and Deal Machine (including the Deal Machine Chrome
-  extension) are not in this repository. Those screens and their edge functions
-  remain and expect you to bring the data.
+- **Data scrapers and lead lists.** Nothing here scrapes listing sites, county
+  sites or social networks. Property Search and skip tracing call RealEstateAPI
+  with your own key; everything else you import.
 - **Company data.** No customer records, scripts or branding from any company
   are included. All demo data is made up.
+
+## What it costs to run
+
+Prices were checked in December 2026. Vendors change them, so follow the links
+before you budget.
+
+| What you run | Accounts | Monthly cost |
+| --- | --- | --- |
+| The demo | none | $0 |
+| The CRM, to try it | Supabase Free, Cloudflare free | $0. Supabase pauses a free project after a week without use |
+| The CRM, for a working team | Supabase Pro, Cloudflare free | from $25 |
+| CRM and phone | Supabase Pro with a second project for Talkr, Cloudflare Workers Paid, Telnyx | about $40, plus calls and texts |
+
+On top of that, usage:
+
+- **Phone numbers** on Telnyx are $1 a month each. A text is $0.004 per part
+  plus a carrier fee of about half a cent. A recorded call from the browser runs
+  about 2 cents a minute.
+- **Texting US numbers** needs 10DLC registration: $4.50 for the brand, $15 for
+  the campaign review and $1.50 to $10 a month for the campaign, with the first
+  three months billed up front. Plan on $25 to $50 to start, and on waiting for
+  the review.
+- **AI features** bill to your own Anthropic key. The `ai_usage` table logs the
+  cost of every call ([docs/ai-usage.md](docs/ai-usage.md)).
+- **Email, data and voice providers** are optional and bill you directly.
+
+Sources: [Supabase](https://supabase.com/pricing),
+[Cloudflare Workers](https://developers.cloudflare.com/workers/platform/pricing/),
+[Telnyx messaging](https://telnyx.com/pricing/messaging),
+[Telnyx voice](https://telnyx.com/pricing/voice-api),
+[Telnyx 10DLC fees](https://support.telnyx.com/en/articles/5634625-10dlc-fees-and-charges).
 
 ## Demo mode
 
@@ -81,7 +112,7 @@ flowchart LR
   GOO["Google: Gmail, Calendar, Drive, Places"]
   EL["ElevenLabs"]
   MAIL["Resend, Microsoft Graph, Instantly, InboxKit, Reoon"]
-  SRC["Podio, Jotform, Zapier, PandaDoc"]
+  SRC["Podio, Jotform, Zapier"]
   DATA["RealEstateAPI, BatchData, ATTOM, InvestorBase, DispoGenius, iVueit"]
 
   B --> AUTH
@@ -115,7 +146,7 @@ flowchart TD
   S["Seller record: person, property, stage, timeline"]
   U["Underwriting through compr-underwrite, your provider"]
   O["Offer: offers function writes the offer and the deal"]
-  K["Contract: CLOZR e-sign or PandaDoc"]
+  K["Contract: CLOZR e-sign"]
   D["Deals pipeline"]
   DI["Dispo: buyer matches, campaigns, listing pages, marketplace"]
   BO["Buyer offer and assignment"]
@@ -180,8 +211,8 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
 
 ### Command and navigation
 
-- **One shell.** A 56px top nav with the product links and a Tools menu,
-  notifications, the Ask CLOZR drawer and a floating dialer host every screen.
+- **One shell.** A side rail with every screen (it folds to icons), Notifications,
+  Ask CLOZR and the dialer. On a phone the rail becomes a tab bar.
 - **⌘K command bar** (Ctrl+K). Search and verbs in one box: `call kara`,
   `text kara`, `task kara tomorrow 10am`, `underwrite`, `send offer`, `move`,
   `go reports`, `new lead`. A role is offered only the verbs its screens allow.
@@ -232,8 +263,14 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
 - **CLOZR's own contract engine** (`contracts`): templates for purchase,
   assignment, termination and cash offer letters, merge fields, signers and
   signing links. No vendor key needed.
-- **Public signing** at `/sign/?t=…` (`esign`): token-based, with an email
-  code, a drawn or adopted signature, decline, and an executed PDF.
+- **Public signing** at `/sign/?t=…` (`esign`): token-based, by email or text,
+  with an optional access code, a drawn or adopted signature, decline, change
+  requests, and an executed PDF.
+- **Your brand on every signing message.** Settings → Workspace → Integrations → Signing
+  emails and texts: button, heading and background colors, a logo, the footer
+  line, and the wording of each email (request, reminder, everyone signed) and
+  text (link, reminder, approval, access code), with a live preview. The signing
+  page wears the same color and logo. Code: `_shared/branding.ts`.
 - **Docs extras** (`docs-plus`, `docs-public`, `docs-remind`): void with notice,
   extend, correct and resend, bulk send, public form links at `/forms/`,
   reminders and expiry every 15 minutes, and `/verify/` to check an executed
@@ -241,8 +278,8 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
 - **Notary** flow at `/notary/` for documents that need a seal.
 - **AI term extraction** (`docs-extract`): Claude reads a signed contract and
   proposes price, fee, earnest money, dates and parties for a person to apply.
-- **PandaDoc** (optional, `pandadoc`, `pandadoc-webhook`): send from a seller
-  or deal and receive status changes.
+- **Offer Bot** (`offer-bot`): price a saved list of listings and email each
+  agent your offer PDF from your own Gmail, under a daily cap.
 
 ### Deals pipeline
 
@@ -277,9 +314,8 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
   Drive folder become wholesaler deals and entities.
 - **InvestorBase** (`investorbase-import`) and **DispoGenius**
   (`dispogenius-import`, `dispogenius-sync`) buyer imports.
-- **Deal Machine** (`deal-machine`, `deal-machine-cloud`): the run controls,
-  log, buyers lists, results and settings. The Chrome extension is not
-  included; the cloud runner calls Apify actors with your own Apify token.
+- **Property Search** (`property-search`): an off-market map search over
+  RealEstateAPI, with your key and a monthly credit cap.
 
 ### Transaction coordination
 
@@ -367,6 +403,8 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
   backfill.
 - **Podio** (`podio-import`): import deals and everyone on them, a ten-minute
   live sync, and stage write-back.
+- **API and MCP** (`clozr-api`): read and write records with a personal API key a
+  member makes in Settings, from your own code or an AI assistant.
 - **Google Drive**: deal photo folders and the dispositions contracts folder.
 
 ### Admin and security
@@ -378,7 +416,6 @@ are `owner`, `admin`, `acquisitions`, `dispositions`, `tc`, `member`, plus
 - **Append-only audit log** for membership, invites, keys and workspace
   changes.
 - **Rate limiting** and a CORS allowlist on the edge functions.
-- **hCaptcha** on the auth forms when configured.
 
 ## Quick start
 
@@ -409,11 +446,11 @@ The full walkthrough, with checks after each step, is [SETUP.md](SETUP.md).
 4. Deploy the edge functions (`supabase functions deploy --project-ref …` from
    `app/`, or the "Deploy edge functions" workflow) and set their secrets with
    `supabase secrets set`.
-5. Configure Supabase Auth: site URL, redirect URLs, leaked-password
-   protection, and hCaptcha if you use it.
+5. Configure Supabase Auth: site URL, redirect URLs and leaked-password
+   protection.
 6. Create a Google OAuth client if you want Gmail, Calendar or Drive.
-7. Deploy the static frontend (Vercel config included) with the
-   `NEXT_PUBLIC_*` variables set.
+7. Deploy the static frontend to Cloudflare Workers, Vercel or another static
+   host with the `NEXT_PUBLIC_*` variables set.
 8. Sign up at `/login` to create the first workspace and its owner.
 9. Connect Talkr, then turn on the optional integrations you need.
 
@@ -518,7 +555,6 @@ None of these use an OAuth redirect. Their credentials go where the table says.
 | Service | Where the credential goes |
 | --- | --- |
 | Podio | Settings → Workspace → Integrations: client ID, client secret and per-app tokens, stored in `podio_connections` (no client role can read it) |
-| PandaDoc | `PANDADOC_API_KEY` function secret; webhook shared key in `PANDADOC_WEBHOOK_KEY`; subscribe `https://your-project-ref.supabase.co/functions/v1/pandadoc-webhook` in PandaDoc |
 | Jotform | the Jotform API key on a Jotform ingest key in Settings (write-only) |
 | iVueit | key and secret in Settings → Workspace → Integrations (write-only) |
 | InvestorBase | the workspace's key in Settings, else `INVESTORBASE_API_KEY` |
@@ -534,9 +570,6 @@ These are dashboard settings; no migration can set them.
   magic links and password resets all return to `/auth/callback`.
 - **Leaked-password protection.** Authentication → Attack protection →
   Prevent use of leaked passwords.
-- **hCaptcha.** Authentication → Attack protection → Enable Captcha protection
-  with your hCaptcha secret, and `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` on the
-  frontend build. Both are needed; either one alone does nothing useful.
 - **TOTP MFA** must stay enabled; Account → Two-factor authentication uses it.
 
 ## Environment variables and secrets
@@ -555,7 +588,6 @@ of them may be secret.
 | `NEXT_PUBLIC_APP_URL` | optional | origin used in links that leave the app (texts, emails), so a preview deploy still sends production links |
 | `NEXT_PUBLIC_TALKR_API_URL` | yes, for calling | your Talkr API origin; the code default is a placeholder |
 | `NEXT_PUBLIC_TALKR_WEB_URL` | optional | Talkr's web app, for the few inbox links that open there |
-| `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` | optional | turns on hCaptcha on the auth forms |
 | `NEXT_PUBLIC_GOOGLE_PLACES_KEY` | optional | address autocomplete (Maps JavaScript API with Places); restrict it to your domain in Google Cloud |
 | `NEXT_PUBLIC_MAPBOX_TOKEN` | optional | Mapbox tiles on the maps; without it, OpenStreetMap tiles |
 | `NEXT_PUBLIC_COMPR_URL` | optional | origin of an underwriting app framed in the record, if yours has one |
@@ -578,7 +610,6 @@ provided by the platform; do not set them.
 | `APP_URL` | yes | your app origin, for links in emails, invites, signing and OAuth returns |
 | `SITE_URL` | optional | second app origin accepted for links |
 | `DOCS_ALLOWED_ORIGINS` | optional | extra origins for the public docs and signing functions (add `http://localhost:3000` for local work) |
-| `COMPANY_NAME` | optional | company name on PandaDoc documents |
 | `CLOZR_TODAY_MODEL` | optional | model override for `clozr-today` |
 
 **Talkr**
@@ -636,11 +667,9 @@ reads).
 | `ATTOM_API_KEY` | Owner lookups and geocoding |
 | `INVESTORBASE_API_KEY` | InvestorBase import fallback |
 | `DISPOGENIUS_API_KEY`, `DISPOGENIUS_API_URL` | DispoGenius import and sync |
-| `PANDADOC_API_KEY`, `PANDADOC_WEBHOOK_KEY` | PandaDoc |
 | `BREX_API_TOKEN`, `BREX_WORKSPACE_ID` | Brex profitability feed fallback |
-| `APIFY_TOKEN`, `APIFY_INVESTORLIFT_ACTOR`, `APIFY_FB_GROUPS_ACTOR`, `ZILLOW_APIFY_ACTOR` | Deal Machine cloud runner and photo lookups |
 | `GEMINI_API_KEY` (or `GEMENI_API_KEY`), `GEMINI_IMAGE_MODEL`, `GEMINI_VISION_MODEL` | agent pictures and photo checks |
-| `FIRECRAWL_API_BASE` | Firecrawl API base override |
+| `GIPHY_API_KEY` | the GIF picker in texts |
 | `TYPESAFE_API_KEY` | the `/playground/jev-triage` page; without it the function answers 503 |
 
 ### Vault secrets
@@ -710,6 +739,7 @@ Talkr), `app/lib/live-transcript.ts` and `app/app/clozr/useTalkrPhone.ts`.
 ```
 .github/workflows/      ci.yml, semgrep.yml, functions.yml, migrations.yml
 docs/security.md        the security design
+docs/ai-usage.md        what each AI call costs and how to read the log
 SECURITY.md             policy and disclosure
 app/
   app/                  Next.js routes: /app, /demo, /login, /auth/callback,
@@ -721,12 +751,15 @@ app/
                         Talkr client, pure business rules, demo data
   supabase/
     config.toml         per-function verify_jwt settings
-    functions/          69 edge functions, shared code in _shared/
+    functions/          80 edge functions, shared code in _shared/
     migrations/         numbered SQL files and their README
   scripts/migrate.mjs   the migration runner
   tools/                generators and *.test.ts pure-logic tests
+  cloudflare/           the Worker that serves the app and its config
+  CLOUDFLARE.md         hosting on Cloudflare Workers
   DESIGN.md             design tokens and copy rules
-  vercel.json           build, headers, CSP and the Google callback rewrite
+  vercel.json           build, headers, CSP and the Google callback rewrite,
+                        read by both the Worker and Vercel
 ```
 
 `ClozrShell.tsx`, several `screens/*.tsx` files and `clozr.css` are generated
@@ -755,7 +788,11 @@ CI (`.github/workflows/ci.yml`) runs lint, type-check, the build and
 
 ## Deploying the frontend
 
-`app/vercel.json` configures Vercel: build `pnpm build`, output
+**Cloudflare Workers.** `pnpm cf:deploy` from `app/` builds the app and deploys
+it with the headers, CSP and rewrites in `app/vercel.json`. Steps for the first
+deploy and for your own domain are in [app/CLOUDFLARE.md](app/CLOUDFLARE.md).
+
+**Vercel.** `app/vercel.json` configures it: build `pnpm build`, output
 `dist/client`, install `pnpm install --frozen-lockfile`, clean URLs, the
 security headers and CSP, and the `/oauth/google/callback` rewrite. Create the
 Vercel project with **Root Directory** `app` and framework preset **Other**,

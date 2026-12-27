@@ -24,7 +24,7 @@
  * verdicts, migration 264) keeps the day's fire pings to her own work.
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { bearerOf, isServiceCaller } from '../_shared/security.ts';
 import { tcChecklists } from '../_shared/tc-checklists.ts';
@@ -217,7 +217,7 @@ async function runWorkspace(admin: SupabaseClient, ws: number, all: Any[], now: 
     const { data: pinged } = await admin.from('lane_pings').select('item_key').eq('workspace_id', ws).in('item_key', fires.slice(i, i + 200).map((x) => x.key));
     for (const r of (pinged ?? []) as Any[]) seen.add(String(r.item_key));
   }
-  const { count: everPinged } = await admin.from('lane_pings').select('id', { count: 'exact', head: true }).eq('workspace_id', ws);
+  const { count: everPinged } = await admin.from('lane_pings').select('item_key', { count: 'exact', head: true }).eq('workspace_id', ws);
   const firstRun = !everPinged;
   const fresh = fires.filter((x) => !seen.has(x.key));
   if (fresh.length) {

@@ -5,13 +5,13 @@ import { docVars, moneyWords, renderVars, varsIn } from '../supabase/functions/_
 const vars = docVars({
   deal: { offer_amount: 85000, assignment_fee: 12500, close_date: '2026-10-21', contract_date: '2026-09-29', title_contact: 'Jane Doe', title_email: 'jane@title.example' },
   seller: { name: 'Sam Seller', email: 'sam@example.com' },
-  prop: { line1: '912 Cordial Rd', city: 'Eden', state: 'NC', zip: '27288', county: 'Rockingham' },
+  prop: { line1: '912 Sample Oak Rd', city: 'Eden', state: 'NC', zip: '27288', county: 'Rockingham' },
   buyer: { name: 'Bo Buyer', company: 'Acme Holdings LLC' },
   title: { business_name: 'Carolina Title' },
 }, { legal: 'Acme Homes LLC', signer: 'Sam' }, { date: '2026-09-30', ref: 'AC-1042' });
 
-// The 912 Cordial Rd values the TC used to type by hand.
-assert.equal(renderVars('{{property.address}}', vars).text, '912 Cordial Rd, Eden, NC 27288');
+// The 912 Sample Oak Rd values the TC used to type by hand.
+assert.equal(renderVars('{{property.address}}', vars).text, '912 Sample Oak Rd, Eden, NC 27288');
 assert.equal(renderVars('{{deal.purchase_price}}', vars).text, '$85,000');
 assert.equal(renderVars('{{deal.assignment_total|currency}}', vars).text, '$97,500');
 assert.equal(renderVars('{{deal.purchase_price|words}}', vars).text, 'Eighty-five thousand dollars');

@@ -7,7 +7,7 @@ import type { CampaignResults } from '@/lib/dispo-campaign';
 import { type BuyerRow, type Filters, type Settings, filteredOut } from '@/lib/dispo-plan';
 import type { PlannedRecipient } from '@/lib/dispo-campaign';
 import { localHM } from '@/supabase/functions/_shared/dispo-rules';
-import { plainForSms } from '@/lib/carrier-safe';
+import { smsParts } from '@/lib/dispo-funds';
 
 // ------------------------------------------------------------------ audience
 export type AudienceView = {
@@ -43,17 +43,9 @@ export function audienceView(rows: BuyerRow[], f: Filters, include: Record<numbe
 }
 
 // ----------------------------------------------------------------- the plan
-/** SMS segments a carrier bills for this body as sent (look-alike punctuation and ✔️ go plain first, lib/carrier-safe): GSM-7 160/153, anything else UCS-2 70/67. */
+/** SMS segments a carrier bills for this body as sent (lib/dispo-funds): GSM-7 160/153, anything else UCS-2 70/67. Merge fields still in the body count at a typical length. */
 export function smsSegments(raw: string): number {
-  if (!raw) return 0;
-  const text = plainForSms(raw).text;
-  const GSM = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
-  if (GSM.test(text)) {
-    const len = Array.from(text).reduce((n, ch) => n + ('^{}\\[~]|€'.includes(ch) ? 2 : 1), 0);
-    return len <= 160 ? 1 : Math.ceil(len / 153);
-  }
-  const len = Array.from(text).length;
-  return len <= 70 ? 1 : Math.ceil(len / 67);
+  return smsParts(raw);
 }
 
 export type PlanSummary = {

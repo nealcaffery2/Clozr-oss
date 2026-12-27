@@ -7,7 +7,7 @@
 // property, tags — or one tap away (the deal sheet, the TC's closing file).
 
 import React, { useEffect, useRef } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
 import { ContractsCard } from '@/components/ContractsCard';
 import { DealTeam } from '@/components/DealTeam';

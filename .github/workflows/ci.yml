@@ -1,13 +1,13 @@
 name: CI
 
 # Quality + security gate. Make these required status checks on `main`
-# (Settings → Branches → Branch protection) so nothing reaches the Vercel
-# auto-deploy without passing: lint, type-check, the production build, and a
+# (Settings → Branches → Branch protection) before changes ship to Cloudflare
+# Workers: lint, type-check, the production build, and a
 # production-dependency audit.
 
 # Pull requests only. A merge to main is the PR's own tested head (squash
-# merges), so running again on push doubled the Actions minutes for nothing;
-# Vercel still builds main on every merge. Drafts skip until they are marked
+# merges), so running again on push doubled the Actions minutes for nothing.
+# Production deploys from main to Cloudflare. Drafts skip until they are marked
 # ready, so a draft pushed ten times runs once.
 on:
   pull_request:
@@ -63,6 +63,9 @@ jobs:
       - name: Type-check
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm typecheck
+        # tsc over the whole app sits at about 2 GB, the runner's default heap: the same room Lint gets.
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
 
       - name: Build (static export)
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}

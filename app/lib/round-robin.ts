@@ -1,7 +1,7 @@
 // Round robins (migration 121): who new leads and new deals are dealt to.
 //
 // An acquisitions rotation deals inbound leads — every ingest key (the
-// yourcompany.com form, Jotform, Zapier, Deal Machine) names the rotation
+// yourcompany.com form, Jotform, Zapier) names the rotation
 // its new leads go to. A dispositions rotation deals deals of one type
 // (novation by default) to a dispo rep the moment the deal type is set.
 //

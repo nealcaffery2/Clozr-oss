@@ -3,16 +3,18 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mergedIntoId, pickLiveSeller, resolveLiveSeller, type SellerMatchRow } from '../lib/seller-match';
+import { one, sellerTestDb } from './sql-test-db';
 
 const lib = readFileSync(new URL('../lib/seller-match.ts', import.meta.url), 'utf8');
 const shared = readFileSync(new URL('../supabase/functions/_shared/seller-match.ts', import.meta.url), 'utf8');
 assert.equal(shared, lib, 'supabase/functions/_shared/seller-match.ts has drifted from lib/seller-match.ts');
 
 let passed = 0;
-const test = (name: string, fn: () => void) => {
-  fn();
-  passed++;
-  console.log('PASS', name);
+const pending: Promise<void>[] = [];
+const test = (name: string, fn: () => void | Promise<void>) => {
+  const done = () => { passed++; console.log('PASS', name); };
+  const r = fn();
+  if (r instanceof Promise) pending.push(r.then(done)); else done();
 };
 
 const row = (id: number, more: Partial<SellerMatchRow> = {}): SellerMatchRow => ({ id, archived_at: null, tags: [], ...more });
@@ -116,4 +118,57 @@ test('among candidates, the first one that resolves wins, and an archived-only l
   assert.equal(pickLiveSeller([1790], mapOf(row(1790, { archived_at: '2026-01-01' }))), null);
 });
 
+// 571: merged_into_id is the pointer; the tag stays for old rows.
+test('merged_into_id alone resolves (no tag)', () => {
+  const col = row(1790, { archived_at: '2026-11-25', merged_into_id: 2358 });
+  assert.equal(mergedIntoId(col), 2358);
+  assert.equal(resolveLiveSeller(1790, mapOf(col, live)), 2358);
+});
+
+test('the column wins over a tag that names another seller', () => {
+  const both = row(1790, { archived_at: '2026-11-25', merged_into_id: 2358, tags: ['merged-into-999'] });
+  assert.equal(mergedIntoId(both), 2358);
+});
+
+test('a chain mixing column and tag hops resolves, and a column cycle is no match', () => {
+  const mid = row(1800, { archived_at: '2026-09-01', tags: ['merged-into-2358'] });
+  const start = row(1790, { archived_at: '2026-10-01', merged_into_id: 1800 });
+  assert.equal(resolveLiveSeller(1790, mapOf(start, mid, live)), 2358);
+  const a = row(1, { archived_at: '2026-10-01', merged_into_id: 2 });
+  const b = row(2, { archived_at: '2026-10-01', merged_into_id: 1 });
+  assert.equal(resolveLiveSeller(1, mapOf(a, b)), null);
+});
+
+// The SQL walk (resolve_live_seller, 571) gives the same answers.
+const db = await sellerTestDb();
+await db.exec(`
+  insert into workspaces (id) values (11), (12);
+  insert into sellers (id, workspace_id, name) values (2358, 11, 'Live');
+  insert into sellers (id, workspace_id, name, archived_at, tags) values (1800, 11, 'Tag only', now(), '{merged-into-2358}');
+  insert into sellers (id, workspace_id, name, archived_at, merged_into_id) values (1790, 11, 'Column only', now(), 1800);
+  insert into sellers (id, workspace_id, name, archived_at) values (1, 11, 'Cycle a', now()), (2, 11, 'Cycle b', now());
+  update sellers set merged_into_id = 2 where id = 1;
+  update sellers set merged_into_id = 1 where id = 2;
+  insert into sellers (id, workspace_id, name, archived_at) values (3, 11, 'Archived, no pointer', now());
+  insert into sellers (id, workspace_id, name) values (4, 12, 'Other workspace');
+  insert into sellers (id, workspace_id, name, archived_at, merged_into_id, tags) values (5, 11, 'Column beats tag', now(), 2358, '{merged-into-3}');
+`);
+await db.exec(`
+  insert into sellers (id, workspace_id, name, archived_at) select g, 11, 'hop ' || g, case when g < 108 then now() end from generate_series(100, 108) g;
+  update sellers set merged_into_id = id + 1 where id between 100 and 107;
+`);
+const live2 = (id: number, ws = 11) => one<number | null>(db, 'select public.resolve_live_seller($1, $2)', [ws, id]);
+test('SQL: column chain into a tag chain resolves to the live seller', async () => assert.equal(await live2(1790), 2358));
+test('SQL: tag only resolves', async () => assert.equal(await live2(1800), 2358));
+test('SQL: cycle, archived without pointer, other workspace are no match', async () => {
+  assert.equal(await live2(1), null);
+  assert.equal(await live2(3), null);
+  assert.equal(await live2(4), null);
+});
+test('SQL: the column wins over the tag', async () => assert.equal(await live2(5), 2358));
+test('SQL: nine hops is over the limit, eight resolve', async () => {
+  assert.equal(await live2(100), null);
+  assert.equal(await live2(101), 108);
+});
+await Promise.all(pending);
 console.log(`${passed} passed`);

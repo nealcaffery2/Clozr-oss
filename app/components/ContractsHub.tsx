@@ -27,6 +27,10 @@ import { setPendingContract, useRequestStore } from '@/lib/contract-request-stor
 import { DealSmartSummary, DealSummaryList } from '@/app/components/record/DealSmartSummary';
 import { demoDealMemory } from '@/lib/deal-memory';
 import { ScreenHeader } from '@/components/ds/Screen';
+import { SignrIcon } from '@/components/ds/SignrIcon';
+import { FileText } from '@/lib/icons';
+import { SignrHub } from '@/components/signr/SignrHub';
+const FillDownloadDialog = React.lazy(() => import('@/components/PdfFieldDialogs').then((m) => ({ default: m.FillDownloadDialog })));
 
 const INK = 'var(--ink, #18181b)';
 const MUTED = 'var(--meta, #71717a)';
@@ -39,7 +43,7 @@ type Directory = ReturnType<ClozrView['contractDirectory']>;
 type Seller = Omit<Directory['sellers'][number], 'houses'> & Partial<Pick<Directory['sellers'][number], 'houses'>>;
 type Buyer = Directory['buyers'][number];
 /** Who the popup's contracts card is about. */
-type Target = { sellerId: number | null; dealId: number | null; buyerId: number | null; title: string; seller?: Seller; buyer?: Buyer;
+export type Target = { sellerId: number | null; dealId: number | null; buyerId: number | null; title: string; seller?: Seller; buyer?: Buyer;
   /** The contract opened from the list: a request from the dialer (migration 270) shows above the card. */
   contractId?: number | null };
 
@@ -102,12 +106,12 @@ export function CenteredDialog({ title, onClose, children, width = 1040, z = 70 
 }
 
 /** The full contracts card for one seller, deal or buyer, centered. */
-export function ContractPopup({ V, target, onClose, onChanged, startTemplateId, newSend }: { V: ClozrView; target: Target; onClose: () => void; onChanged?: () => void; startTemplateId?: number | null; /** Fresh send after party pick: choose template vs one-off first. */ newSend?: boolean }) {
+export function ContractPopup({ V, target, onClose, onChanged, startTemplateId, newSend, startFile }: { V: ClozrView; target: Target; onClose: () => void; onChanged?: () => void; startTemplateId?: number | null; /** A document already dropped, to send one time. */ startFile?: File | null; /** Fresh send after party pick: choose template vs one-off first. */ newSend?: boolean }) {
   const ids = V.liveIds;
   // "New contract" lists the templates first; the pick reopens the card on that template, filled in.
   const [picking, setPicking] = useState(false);
-  const [start, setStart] = useState<{ id: number | null; n: number }>({ id: startTemplateId ?? null, n: 0 });
-  const [chooseSend, setChooseSend] = useState(newSend && !startTemplateId && !target.contractId);
+  const [start, setStart] = useState<{ id: number | null; n: number }>({ id: startFile ? -1 : startTemplateId ?? null, n: 0 });
+  const [chooseSend, setChooseSend] = useState(newSend && !startTemplateId && !startFile && !target.contractId);
   const bigBtn: React.CSSProperties = {
     display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '6px', width: '100%', textAlign: 'left',
     padding: '18px 16px', borderRadius: '12px', border: `1px solid ${LINE}`, background: 'var(--surface, #fff)', cursor: 'pointer', fontFamily: 'inherit',
@@ -123,7 +127,7 @@ export function ContractPopup({ V, target, onClose, onChanged, startTemplateId, 
           </button>
           <button type="button" className="dc2" onClick={() => { setChooseSend(false); setStart((s) => ({ id: -1, n: s.n + 1 })); }} style={bigBtn}>
             <span style={{ fontSize: '16px', fontWeight: 700, color: INK }}>One-time send</span>
-            <span style={{ fontSize: '13px', color: MUTED }}>Upload a PDF or use the full editor without starting from a template.</span>
+            <span style={{ fontSize: '13px', color: MUTED }}>Upload a PDF or Word document. It opens on its own pages; place the fields, then send.</span>
           </button>
         </div>
       </CenteredDialog>
@@ -149,6 +153,7 @@ export function ContractPopup({ V, target, onClose, onChanged, startTemplateId, 
         onChanged={() => { onChanged?.(); V.reloadCrm(); }}
         onNewContract={() => setPicking(true)}
         startTemplateId={start.id}
+        startFile={start.id === -1 ? startFile ?? null : null}
       />
       {picking && ids?.workspaceId ? (
         <ContractTemplatePicker
@@ -217,7 +222,7 @@ function NewParty({ workspaceId, kind, start, onDone, onCancel }: { workspaceId:
  * first (they know each seller's houses); the database answers the rest, so a
  * buyer added a minute ago, or one past what this page loaded, is found too.
  */
-function PartyPicker({ dir, onPick, hint, workspaceId }: { dir: Directory; onPick: (t: Target) => void; hint?: string; workspaceId: number | null }) {
+export function PartyPicker({ dir, onPick, hint, workspaceId }: { dir: Directory; onPick: (t: Target) => void; hint?: string; workspaceId: number | null }) {
   const [q, setQ] = useState('');
   const [found, setFound] = useState<{ q: string; list: Contact[] } | null>(null);
   useEffect(() => {
@@ -336,6 +341,8 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
   const [picking, setPicking] = useState(false);
   /** Set when New contract was started from a template preview. Cleared for a blank new contract. */
   const [pendingTemplate, setPendingTemplate] = useState<{ id: number; name: string } | null>(null);
+  /** A document dropped on the page to send one time, kept while its seller or buyer is picked. */
+  const [oneOff, setOneOff] = useState<File | null>(null);
   // The list of contracts, or every term Claude read off their PDFs. The
   // page's tab is in its address (/app/contracts/terms) and pushes a history
   // entry; the popup keeps its own. Bulk send and Form links are for writers.
@@ -348,6 +355,8 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
   const setContractId = V.setContractId;
   const routedContract = embedded ? null : V.contractId;
   const [templatesOpen, setTemplatesOpen] = useState(false);
+  /** Fill out a PDF and download it, no e-signature. */
+  const [filling, setFilling] = useState(false);
   const [folders, setFolders] = useState<DocFolder[]>([]);
   const [folderRev, setFolderRev] = useState(0);
   // 'all', 'none' (not filed) or a folder id; a folder includes the ones inside it.
@@ -546,7 +555,7 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
   ) : (
     <>
       {tabs}
-      {ids?.canWrite && wsId && !embedded ? <DocImport workspaceId={wsId} onToast={V.showToast} /> : null}
+      {ids?.canWrite && wsId && !embedded ? <DocImport workspaceId={wsId} onToast={V.showToast} onSendOnce={(f) => { setOneOff(f); setPendingTemplate(null); setPicking(true); }} /> : null}
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '12px' }}>
         {FILTERS.map((f) => {
           const n = (rows ?? []).filter((c) => f.test(c, now)).length;
@@ -555,6 +564,7 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
         <span style={{ flex: 1 }} />
         <input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search contract, seller, address, buyer…" aria-label="Search contracts" style={{ height: '32px', width: 'min(300px, 100%)', borderRadius: '8px', border: `1px solid ${LINE}`, padding: '0 10px', fontSize: '12.5px', background: 'var(--surface, #fff)' }} />
         {ids?.canWrite && wsId && embedded ? <DocImport compact workspaceId={wsId} onToast={V.showToast} /> : null}
+        {ids?.canWrite && wsId ? <button type="button" className="dc2" onClick={() => setFilling(true)} title="Type on a PDF and download it, for an offer you email yourself. Nothing is sent for e-signature." style={btn()}>Fill &amp; download</button> : null}
         <button type="button" className="dc2" onClick={() => setTemplatesOpen(true)} title="Templates, their versions and folders, and reusable sections" style={btn()}>Templates</button>
         {ids?.canWrite ? <button type="button" className="dc3" onClick={() => { setPendingTemplate(null); setPicking(true); }} style={btn(true)}>+ New contract</button> : null}
       </div>
@@ -638,13 +648,13 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
   return (
     <>
       {embedded ? body : (
-        <section data-screen-label="Contracts" style={{ flex: 1, minWidth: 0, overflow: 'auto', background: 'var(--canvas, #fafafa)' }}>
-          <ScreenHeader title="Contracts" meta={rows ? `${rows.length} in this workspace` : undefined} />
+        <section data-screen-label="Signr" style={{ flex: 1, minWidth: 0, overflow: 'auto', background: 'var(--canvas, #fafafa)' }}>
+          <ScreenHeader before={<SignrIcon size={22} />} title="Signr" titleTitle="Signr: every contract in the workspace" meta={rows ? `${rows.length} in this workspace` : undefined} />
           <div style={{ padding: 'var(--gutter)' }}>{body}</div>
         </section>
       )}
       {picking ? (
-        <CenteredDialog title={pendingTemplate ? `Use ${pendingTemplate.name}` : 'New contract · who is it for?'} onClose={() => { setPicking(false); setPendingTemplate(null); }} width={720} z={80}>
+        <CenteredDialog title={pendingTemplate ? `Use ${pendingTemplate.name}` : oneOff ? `Send ${oneOff.name.replace(/\.pdf$/i, '')} · who is it for?` : 'New contract · who is it for?'} onClose={() => { setPicking(false); setPendingTemplate(null); setOneOff(null); }} width={720} z={80}>
           <PartyPicker
             dir={dir}
             workspaceId={wsId}
@@ -653,6 +663,7 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
           />
         </CenteredDialog>
       ) : null}
+      {filling && wsId ? <React.Suspense fallback={null}><FillDownloadDialog workspaceId={wsId} onClose={() => setFilling(false)} onToast={V.showToast} /></React.Suspense> : null}
       {templatesOpen && wsId ? (
         <CenteredDialog title="Templates" onClose={() => setTemplatesOpen(false)} width={1320} z={80}>
           <TemplateLibrary
@@ -667,8 +678,9 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
           V={V}
           target={target}
           startTemplateId={pendingTemplate?.id ?? null}
+          startFile={oneOff}
           newSend={!target.contractId && !pendingTemplate}
-          onClose={() => { setTarget(null); setPendingTemplate(null); if (!embedded) setContractId(null); }}
+          onClose={() => { setTarget(null); setPendingTemplate(null); setOneOff(null); if (!embedded) setContractId(null); }}
           onChanged={() => setRev((r) => r + 1)}
         />
       ) : null}
@@ -679,19 +691,16 @@ export function ContractsHub({ V, embedded }: { V: ClozrView; embedded?: boolean
 /** The Contracts list as a popup, opened from People, Dispo and Buyers. */
 export function ContractsListPopup({ V }: { V: ClozrView }) {
   if (!V.contractsOpen) return null;
-  return (
-    <CenteredDialog title="Contracts" onClose={V.closeContracts}>
-      <ContractsHub V={V} embedded />
-    </CenteredDialog>
-  );
+  return <SignrHub V={V} onClose={V.closeContracts} />;
 }
 
 /** The button People, Dispo and Buyers put in their header. */
-export function ContractsButton({ V, pill }: { V: ClozrView; pill?: boolean }) {
+/** `iconOnly`: a phone header's 36px square, named for screen readers, so the list name keeps the room. */
+export function ContractsButton({ V, pill, iconOnly }: { V: ClozrView; pill?: boolean; iconOnly?: boolean }) {
   return (
-    <button type="button" className="dc2" onClick={V.openContracts} title="Every contract, and send a new one" style={{ height: pill ? '34px' : '32px', padding: '0 11px', borderRadius: pill ? '999px' : '8px', border: '1px solid var(--c-btn-line, #e4e4e7)', background: 'var(--c-btn-bg, #fff)', color: INK, fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', flex: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px', fontFamily: 'inherit' }}>
-      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" /><polyline points="14 2 14 8 20 8" /><line x1="8" y1="13" x2="16" y2="13" /><line x1="8" y1="17" x2="13" y2="17" /></svg>
-      Contracts
+    <button type="button" className="dc2" onClick={V.openContracts} title="Every contract, and send a new one" aria-label={iconOnly ? 'Contracts' : undefined} style={{ height: iconOnly ? '36px' : pill ? '34px' : '32px', width: iconOnly ? '36px' : undefined, padding: iconOnly ? 0 : '0 11px', justifyContent: 'center', borderRadius: pill ? '999px' : '8px', border: '1px solid var(--c-btn-line, #e4e4e7)', background: 'var(--c-btn-bg, #fff)', color: INK, fontSize: '12.5px', fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap', flex: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px', fontFamily: 'inherit' }}>
+      <FileText aria-hidden size={iconOnly ? 16 : 13} />
+      {iconOnly ? null : 'Contracts'}
     </button>
   );
 }

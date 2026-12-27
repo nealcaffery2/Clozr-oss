@@ -10,9 +10,6 @@
  *   remind  { contract_id }                          → { emailed }
  *   pdf     { contract_id }                          → { url }  (signed URL to the current PDF)
  *   void    { contract_id }
- *   fields  { seller_id?, deal_id?, buyer_id? }      → { tokens, packet }  (copy-paste for PandaDoc)
- *   packet  { kind, seller_id?, deal_id?, buyer_id?, recipients?, name?, message? }
- *           → { contract, tokens, packet }  (no PandaDoc API; webhook attaches the sent doc)
  *
  * Template library (migration 115; writes need owner or admin, except contract folders):
  *   library            {}                                     → { templates, folders, contract_folders, blocks, can_edit }
@@ -41,12 +38,14 @@
  *                    → { contract, signers, emailed, pages, fields, skipped, missing }
  *                    template_id: a PDF template (its roles and fields); source_path: a doc-sources upload (one-off).
  *   pdf_fields       { contract_id }                    → { fields, signers, source_url }   (editor)
+ *   pdf_source_replace { contract_id, source_path }   → { pages }   (drafts only: the packet rebuilt in the editor)
  *   pdf_fields_save  { contract_id, fields: [...] }     → { fields, missing }               (drafts only)
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { ALLOW_HEADERS } from '../_shared/security.ts';
 import { type Any, buildTokens, createContract, emailSigners, ensureTcCc, fill, loadCompany, loadParties, logEvent, parse, partySigner, queueNotary, signUrl, signingSender, toHtml, tokensIn, varsFor, varsIn } from '../_shared/docs.ts';
+import { canSignOffline, offlineSignatureLines } from '../_shared/esign-map.ts';
 import { needsApproval, pendingApprovals, sendTo, turn } from '../_shared/signing-order.ts';
 import { signingResendEnv } from '../_shared/workspace-email.ts';
 import { publishContract } from '../_shared/contract-webhooks.ts';
@@ -56,7 +55,9 @@ import { STARTER_BLOCKS, blocksIn } from '../_shared/doc-blocks.ts';
 import { baseKey, familyOf, folderAndBelow, keyFor, latestByKey, nextVersion, saveMode, supersededKey } from '../_shared/doc-library.ts';
 import { addRecipient, deliverLinks, dispatchSend, loadRecipients, publicRecipient, recordApproval, updateRecipient } from '../_shared/docs-flow.ts';
 import { approvalDecision, contactChanges, normalizeDelivery } from '../_shared/docs-people.ts';
-import { createPdfContract, draftFields, saveDraftFields } from '../_shared/pdf-contracts.ts';
+/** The signer's company as typed (migration 576); nothing when blank. */
+const companyOf = (g: { company?: unknown }) => { const c = String(g?.company ?? '').trim().slice(0, 200); return c ? { company: c } : {}; };
+import { createPdfContract, draftFields, replaceDraftSource, saveDraftFields } from '../_shared/pdf-contracts.ts';
 
 const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': ALLOW_HEADERS, 'Access-Control-Allow-Methods': 'POST, OPTIONS' };
 const json = (b: unknown, s = 200) => new Response(JSON.stringify(b), { status: s, headers: { ...CORS, 'Content-Type': 'application/json' } });
@@ -88,7 +89,7 @@ Deno.serve(async (req) => {
   if (!member) return json({ error: 'not a member of that workspace' }, 403);
   // Every member may look (folders, the library, a contract's PDF and
   // recipients); sending and editing stay with the roles that run deals.
-  const READ_ACTIONS = new Set(['folders', 'library', 'blocks', 'template_versions', 'pdf', 'recipients', 'fields', 'pdf_fields', 'template', 'templates']);
+  const READ_ACTIONS = new Set(['folders', 'library', 'blocks', 'template_versions', 'pdf', 'recipients', 'pdf_fields', 'template', 'templates']);
   if (!READ_ACTIONS.has(String(b.action ?? '')) && !['owner', 'admin', 'acquisitions', 'dispositions', 'tc', 'partnerships'].includes(member.role)) return json({ error: 'your role cannot send contracts' }, 403);
   const origin = String(b.origin || req.headers.get('origin') || Deno.env.get('APP_URL') || 'https://your-clozr-site.example.com');
 
@@ -236,23 +237,29 @@ Deno.serve(async (req) => {
             deal_id: parties.deal?.id ?? null, seller_id: parties.seller?.id ?? null, buyer_id: parties.buyer?.id ?? null,
           });
         }
+        const offlineRoles = Array.isArray(b.offline_roles) ? b.offline_roles : [];
+        const offline = signers.filter((s) => canSignOffline(s.party) && offlineRoles.includes(s.role));
         return json({
-          html: toHtml(parse(text), signers.map((s) => ({ ...s, status: 'pending' }))),
+          html: toHtml(parse(offlineSignatureLines(text, offline)), signers.map((s) => ({ ...s, status: 'pending' }))),
           tokens: toks, used: [...tokensIn(sections.text), ...varsIn(sections.text)], missing, signers,
           sections: sections.used, missing_sections: sections.missing,
           deal_id: parties.deal?.id ?? null, seller_id: parties.seller?.id ?? null, buyer_id: parties.buyer?.id ?? null,
         });
       }
+      case 'create_with_offline_signers':
       case 'create': {
         const tpl = await loadTemplate(Number(b.template_id));
         if (!tpl) return json({ error: 'template not found' }, 404);
         const { company } = await loadCompany(asCaller, ws);
         const parties = await loadParties(asCaller, ws, { sellerId: b.seller_id, dealId: b.deal_id, buyerId: b.buyer_id, offerId: b.offer_id });
-        if (!parties.seller && !parties.deal && !parties.buyer) return json({ error: 'seller, buyer, or deal not found' }, 404);
+        // A record that was asked for must exist; a contract between teammates or people typed in needs none.
+        if ((b.seller_id && !parties.seller) || (b.deal_id && !parties.deal) || (b.buyer_id && !parties.buyer)) return json({ error: 'seller, buyer, or deal not found' }, 404);
         const { data: profile } = await asCaller.from('profiles').select('full_name, email, phone').eq('id', who.user.id).maybeSingle();
         const roles = (tpl.signers as Any[]) ?? [];
         const given: Any[] = Array.isArray(b.signers) ? b.signers : [];
-        const signers = roles.map((r) => {
+        const offline = roles.filter((r) => canSignOffline(r.party) && given.some((g) => g?.role === r.role && g.signs_offline === true));
+        if (given.some((g) => g?.signs_offline === true && !offline.some((r) => r.role === g.role))) return json({ error: 'A selected offline signer no longer matches this template. Reopen the document and check its recipients.' }, 422);
+        const signers = roles.filter((r) => !offline.includes(r)).map((r) => {
           const g = given.find((x) => x?.role === r.role);
           const base = partySigner(r, { ...parties, company });
           // A role the template marks CC (the TC) stays CC unless the form says otherwise.
@@ -272,10 +279,11 @@ Deno.serve(async (req) => {
         const linkOf = await crmIds([...meta.values()]);
         // Approvers go first and texts go by Talkr, so those sends run through docs-flow after the rows exist.
         const viaFlow = !!b.send && (signers.some((x: Any) => x.recipient_type === 'approver') || [...meta.values()].some((g) => normalizeDelivery(g.delivery) !== 'email'));
-        if (!signers.some((s: Any) => !s.optional && !['cc', 'viewer', 'approver'].includes(String(s.recipient_type ?? 'signer')) && (s.email || s.name))) return json({ error: 'at least one signer needs a name or email' }, 422);
+        if (!signers.some((s: Any) => !['cc', 'viewer', 'approver'].includes(String(s.recipient_type ?? 'signer')) && (s.email || s.name))) return json({ error: 'at least one signer needs a name or email' }, 422);
         const out = await createContract(admin, {
           ws, userId: who.user.id, origin, template: tpl as Any, ids: { sellerId: parties.seller?.id, dealId: parties.deal?.id, buyerId: parties.buyer?.id, offerId: b.offer_id ?? null },
           signers, tokens: Array.isArray(b.tokens) ? b.tokens : [], name: b.name ?? null, message: b.message ?? null, expiresDays: b.expires_days ?? tpl.default_expiry_days ?? 14, send: !!b.send && !viaFlow,
+          offlineSigners: offline.map((r) => ({ role: String(r.role), label: String(r.label || r.role) })),
           notary: notaryOf(b.notary),
           // The form sends what the person chose; the template's defaults cover a caller that did not.
           orderMode: (b.order_mode ?? tpl.default_signing_order) === 'sequential' ? 'sequential' : 'parallel',
@@ -289,7 +297,7 @@ Deno.serve(async (req) => {
           const g = meta.get(s.role);
           if (!g) continue;
           const link = linkOf(g);
-          const patch = { delivery: normalizeDelivery(g.delivery), ...Object.fromEntries(Object.entries(link).filter(([, v]) => v !== null)) };
+          const patch = { delivery: normalizeDelivery(g.delivery), ...Object.fromEntries(Object.entries(link).filter(([, v]) => v !== null)), ...companyOf(g) };
           if (patch.delivery !== 'email' || Object.keys(patch).length > 1) await admin.from('contract_signers').update(patch).eq('id', s.id);
         }
         if (viaFlow) {
@@ -393,52 +401,21 @@ Deno.serve(async (req) => {
         publishContract(admin, row, 'contract.voided', { reason });
         return json({ contract: { ...row, status: 'voided' } });
       }
-      case 'fields': {
-        const { company } = await loadCompany(asCaller, ws);
-        const parties = await loadParties(asCaller, ws, { sellerId: b.seller_id, dealId: b.deal_id, buyerId: b.buyer_id, offerId: b.offer_id });
-        const { data: profile } = await asCaller.from('profiles').select('full_name, email, phone').eq('id', who.user.id).maybeSingle();
-        const tokens = buildTokens(parties, company, { name: profile?.full_name, email: profile?.email, phone: profile?.phone });
-        return json({ tokens, packet: tokens.map((t) => `${t.name}: ${t.value}`).join('\n') });
-      }
-      case 'packet': {
-        const { company, settings } = await loadCompany(asCaller, ws);
-        const parties = await loadParties(asCaller, ws, { sellerId: b.seller_id, dealId: b.deal_id, buyerId: b.buyer_id, offerId: b.offer_id });
-        if (!parties.seller && !parties.deal && !parties.buyer) return json({ error: 'seller, deal or buyer not found' }, 404);
-        const { data: profile } = await asCaller.from('profiles').select('full_name, email, phone').eq('id', who.user.id).maybeSingle();
-        const tokens = buildTokens(parties, company, { name: profile?.full_name, email: profile?.email, phone: profile?.phone });
-        const kind = String(b.kind || 'other');
-        const allowed = new Set(['psa', 'assignment', 'amendment', 'termination', 'option', 'novation', 'jv', 'disclosure', 'addendum', 'offer', 'other']);
-        if (!allowed.has(kind)) return json({ error: 'unknown contract type' }, 422);
-        const addr = String(parties.prop?.line1 || parties.seller?.property_address || parties.buyer?.name || '');
-        const name = String(b.name || `${kind === 'offer' ? 'Cash Offer' : kind.toUpperCase()}${addr ? ` · ${addr}` : ''}`);
-        const recipients = (Array.isArray(b.recipients) ? b.recipients : []).filter((r: Any) => r?.email && String(r.email).includes('@'))
-          .map((r: Any) => ({ email: String(r.email).trim().toLowerCase(), first_name: r.first_name || undefined, last_name: r.last_name || undefined, role: r.role || undefined }));
-        const os = (settings.offers ?? {}) as { pandadoc_template_name?: string };
-        const { data: row, error } = await admin.from('contracts').insert({
-          workspace_id: ws, deal_id: parties.deal?.id ?? (b.deal_id ? Number(b.deal_id) : null),
-          seller_id: parties.seller?.id ?? (b.seller_id ? Number(b.seller_id) : null),
-          buyer_id: parties.buyer?.id ?? (b.buyer_id ? Number(b.buyer_id) : null),
-          kind, provider: 'pandadoc', template_name: os.pandadoc_template_name ?? b.template_name ?? 'Acme Homes PandaDoc template',
-          name, status: 'draft', recipients, tokens, message: b.message ?? null, created_by: who.user.id,
-          last_event: { via: 'packet', clozr_workspace_id: String(ws), at: new Date().toISOString() },
-        }).select('*').single();
-        if (error || !row) return json({ error: error?.message ?? 'could not save the packet' }, 500);
-        await admin.from('contract_events').insert({ workspace_id: ws, contract_id: row.id, event: 'created', payload: { provider: 'pandadoc', via: 'packet' } });
-        const whoEntity = parties.seller?.id ? { entity_type: 'seller', entity_id: parties.seller.id } : parties.buyer?.id ? { entity_type: 'buyer', entity_id: parties.buyer.id } : parties.deal?.id ? { entity_type: 'deal', entity_id: parties.deal.id } : null;
-        if (whoEntity) await admin.from('activity').insert({ workspace_id: ws, ...whoEntity, kind: 'contract', title: `${name} ready for PandaDoc`, body: 'Copy the fields into the Acme Homes template and send. The webhook will attach it.', actor_id: who.user.id });
-        return json({ contract: row, tokens, packet: tokens.map((t) => `${t.name}: ${t.value}`).join('\n') });
-      }
+      case 'create_pdf_with_offline_signers':
       case 'create_pdf': {
         const tpl = b.template_id ? await loadTemplate(Number(b.template_id)) : null;
         if (b.template_id && (!tpl || tpl.mode !== 'pdf')) return json({ error: 'PDF template not found' }, 404);
         if (!tpl && !b.source_path) return json({ error: 'Upload a PDF or pick a PDF template.' }, 422);
         const { company } = await loadCompany(asCaller, ws);
         const parties = await loadParties(asCaller, ws, { sellerId: b.seller_id, dealId: b.deal_id, buyerId: b.buyer_id, offerId: b.offer_id });
-        if (!parties.seller && !parties.deal && !parties.buyer) return json({ error: 'seller, buyer, or deal not found' }, 404);
+        // A record that was asked for must exist; a contract between teammates or people typed in needs none.
+        if ((b.seller_id && !parties.seller) || (b.deal_id && !parties.deal) || (b.buyer_id && !parties.buyer)) return json({ error: 'seller, buyer, or deal not found' }, 404);
         const given: Any[] = Array.isArray(b.signers) ? b.signers : [];
+        const offline = ((tpl?.signers as Any[]) ?? []).filter((r) => canSignOffline(r.party) && given.some((g) => g?.role === r.role && g.signs_offline === true));
+        if (given.some((g) => g?.signs_offline === true && !offline.some((r) => r.role === g.role))) return json({ error: 'A selected offline signer no longer matches this template. Reopen the document and check its recipients.' }, 422);
         // A template's roles fill from the record like any other template; a one-off upload takes the people as given.
         const signers = tpl
-          ? ((tpl.signers as Any[]) ?? []).map((r) => {
+          ? ((tpl.signers as Any[]) ?? []).filter((r) => !offline.includes(r)).map((r) => {
             const g = given.find((x) => x?.role === r.role);
             const base = partySigner(r, { ...parties, company });
             return { ...base, name: g?.name ?? base.name, email: g?.email ?? base.email, phone: g?.phone ?? base.phone, recipient_type: g?.recipient_type ?? r.recipient_type ?? null };
@@ -448,7 +425,7 @@ Deno.serve(async (req) => {
           const kind = x.recipient_type === 'viewer' ? 'viewer' : x.recipient_type === 'approver' ? 'approver' : 'cc';
           signers.push({ role: `extra${k + 1}`, label: String(x.label || (kind === 'cc' ? 'CC' : kind === 'approver' ? 'Approver' : 'Viewer')), optional: false, name: x.name ?? null, email: x.email ?? null, phone: x.phone ?? null, recipient_type: kind });
         }
-        if (!signers.some((s) => !s.optional && (s.email || s.name) && !['cc', 'viewer', 'approver'].includes(String(s.recipient_type ?? 'signer')))) return json({ error: 'at least one signer needs a name or email' }, 422);
+        if (!signers.some((s) => (s.email || s.name) && !['cc', 'viewer', 'approver'].includes(String(s.recipient_type ?? 'signer')))) return json({ error: 'at least one signer needs a name or email' }, 422);
         // Migration 114 on PDFs too: delivery and CRM links by role; approvers and texts send through docs-flow.
         const pdfMeta = new Map<string, Any>();
         for (const x of given) if (x?.role && !x.extra) pdfMeta.set(String(x.role), x);
@@ -461,6 +438,7 @@ Deno.serve(async (req) => {
           kind: tpl ? String(tpl.kind) : kinds.has(String(b.kind)) ? String(b.kind) : 'other',
           name: b.name ?? null, ids: { sellerId: parties.seller?.id, dealId: parties.deal?.id, buyerId: parties.buyer?.id, offerId: b.offer_id ?? null },
           signers, fields: Array.isArray(b.fields) ? b.fields : null, tokens: Array.isArray(b.tokens) ? b.tokens : [],
+          hasOfflineSigners: offline.length > 0 || (!tpl && b.has_offline_signers === true),
           message: b.message ?? null, expiresDays: b.expires_days ?? tpl?.default_expiry_days ?? 14, send: !!b.send && !pdfViaFlow, notary: notaryOf(b.notary),
           orderMode: b.order_mode === 'sequential' ? 'sequential' : 'parallel',
           reminders: b.reminders && typeof b.reminders === 'object' ? {
@@ -472,7 +450,7 @@ Deno.serve(async (req) => {
         for (const sg of out.signers as Any[]) {
           const g = pdfMeta.get(sg.role);
           if (!g) continue;
-          const patch = { delivery: normalizeDelivery(g.delivery), ...Object.fromEntries(Object.entries(pdfLinkOf(g)).filter(([, v]) => v !== null)) };
+          const patch = { delivery: normalizeDelivery(g.delivery), ...Object.fromEntries(Object.entries(pdfLinkOf(g)).filter(([, v]) => v !== null)), ...companyOf(g) };
           if (patch.delivery !== 'email' || Object.keys(patch).length > 1) await admin.from('contract_signers').update(patch).eq('id', sg.id);
         }
         if (pdfViaFlow) {
@@ -498,6 +476,13 @@ Deno.serve(async (req) => {
         const row = await loadContract(Number(b.contract_id));
         if (!row || row.provider !== 'clozr' || row.mode !== 'pdf') return json({ error: 'PDF contract not found' }, 404);
         return json(await draftFields(admin, row));
+      }
+      case 'pdf_source_replace': {
+        const row = await loadContract(Number(b.contract_id));
+        if (!row || row.provider !== 'clozr' || row.mode !== 'pdf') return json({ error: 'PDF contract not found' }, 404);
+        try {
+          return json(await replaceDraftSource(admin, row, ws, String(b.source_path ?? '')));
+        } catch (e) { return json({ error: (e as Error).message }, 422); }
       }
       case 'pdf_fields_save': {
         const row = await loadContract(Number(b.contract_id));

@@ -6,6 +6,8 @@
 // customer. replaceTrack on the live audio sender keeps the peer connection
 // and never fires that path.
 
+import { getAudioPrefs, micConstraints } from './phone-audio';
+
 export type ReplaceInputOpts = {
   deviceId: string;
   /** Preserve mute: new track.enabled mirrors the previous sender track. */
@@ -34,17 +36,11 @@ export async function replaceAudioInputTrack(
     ?? (typeof navigator !== 'undefined' ? navigator.mediaDevices?.getUserMedia?.bind(navigator.mediaDevices) : undefined);
   if (!gum) return false;
 
-  const deviceId = opts.deviceId && opts.deviceId !== 'default' ? { ideal: opts.deviceId } : undefined;
   let stream: MediaStream;
   try {
-    stream = await gum({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        ...(deviceId ? { deviceId } : {}),
-      },
-    });
+    // The same constraints a call opens the mic with: the rep's own echo,
+    // noise and gain choices, not all three forced back on by a mic change.
+    stream = await gum({ audio: micConstraints({ ...getAudioPrefs(), inputDeviceId: opts.deviceId || null }) });
   } catch {
     return false;
   }

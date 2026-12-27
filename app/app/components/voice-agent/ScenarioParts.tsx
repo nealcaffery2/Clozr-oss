@@ -5,7 +5,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { Check, X } from '@/lib/icons';
 import type { Api } from '@/lib/voice-agent-client';
 import type { Scenario, ScoreResult } from '@/lib/voice-agent';
 import { gradesSorted, scoreTone } from '@/lib/voice-agent-console';

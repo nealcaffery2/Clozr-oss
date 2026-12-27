@@ -7,10 +7,12 @@
 // "Buyer prospect" when the buyer is still a prospect.
 
 import React from 'react';
-import { House } from 'lucide-react';
+import { House } from '@/lib/icons';
 import type { BlastTag } from '@/lib/inbox-blast-tags';
 
-const day = (iso: string) => (iso ? new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric' }) : '');
+// One formatter, not one per chip per render: toLocaleDateString with options builds one on every call.
+const DAY = new Intl.DateTimeFormat([], { month: 'short', day: 'numeric' });
+const day = (iso: string) => { const d = iso ? new Date(iso) : null; return d && !Number.isNaN(d.getTime()) ? DAY.format(d) : ''; };
 
 export function BlastChip({ tag }: { tag: BlastTag | null | undefined }) {
   const first = tag?.deals[0];

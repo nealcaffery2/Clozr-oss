@@ -1,7 +1,7 @@
 // Where a found buyer waits before they are a real buyer, and the lists
 // Dispo markets to on their own.
 //
-// Genius, buyr and Facebook comment captures used to land on the Buyers
+// Buyers found by a search or an import used to land on the Buyers
 // screen next to people we already market to. Holding lists are that pen.
 // A vetted or VIP buyer has been promoted and stays on Buyers even if an
 // old holding tag is still on the row.
@@ -77,10 +77,4 @@ export function isBuyerProspect(
   const set = tagSet(tags);
   if (PROSPECT_LISTS.some((list) => list.holding && set.has(list.tag))) return true;
   return DISCOVERY_SOURCES.has((source ?? '').toLowerCase()) && !/inactive/i.test(status ?? '');
-}
-
-/** Deal Machine finds on the People screen, separate from worked leads. */
-export function isDmProspect(source: string | null | undefined, tags: string[] | null | undefined): boolean {
-  if ((source ?? '').toLowerCase() === 'deal_machine') return true;
-  return cleanTags(tags).some((t) => /^(dm-prospect|deal-machine|deal_machine)$/i.test(t.trim()));
 }

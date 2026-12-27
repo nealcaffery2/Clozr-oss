@@ -24,7 +24,7 @@ const STAGES = [
 
 const FEATURES = [
   ['One dataset', 'A seller, their property, the underwrite, every call and text, the offer, the buyer and the closing file are one record — not six tools pretending to sync.'],
-  ['Transaction coordination', 'Commitment exceptions, earnest money, deadlines, documents and who owes what next. Built on the Acme Homes checklists your TC already runs.'],
+  ['Transaction coordination', 'Commitment exceptions, earnest money, deadlines, documents and who owes what next. Built on the checklists a TC already runs.'],
   ['Native comms', 'Calls, texts, voicemail and email through Talkr, logged against the record without anyone copying anything.'],
   ['Buyers that match', 'Buy boxes, market coverage and actual purchase history, so dispo starts with a list instead of a blast.'],
   ['Action plans', 'Follow-up sequences that fire on stage changes and lead source, and stop the moment someone replies.'],

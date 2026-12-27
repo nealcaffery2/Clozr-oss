@@ -11,14 +11,17 @@
 'use client';
 
 import React from 'react';
-import { X } from 'lucide-react';
+import { X } from '@/lib/icons';
 import { IconButton } from '@/components/ds/Button';
 
-export function Drawer({ label, mobile, onClose, closeLabel = 'Close', layer = 0, title, icon, meta, actions, children, 'data-screen-label': screenLabel, className, style }: {
+export function Drawer({ label, mobile, modal, onClose, closeLabel = 'Close', layer = 0, title, icon, meta, actions, children, 'data-screen-label': screenLabel, className, style }: {
   /** The dialog's accessible name. */
   label: string;
   /** Phone layout: full width between the bars, with a scrim. */
   mobile?: boolean;
+  /** A form sheet: scrim and aria-modal on every width, so the page behind cannot change under it. */
+  modal?: boolean;
+  /** Close, Escape and the scrim all call it. */
   onClose: () => void;
   closeLabel?: string;
   /** 0 for the base drawer; 1 for one that opens over it (Ask, Lane). */
@@ -34,10 +37,22 @@ export function Drawer({ label, mobile, onClose, closeLabel = 'Close', layer = 0
   style?: React.CSSProperties;
 }) {
   const z = layer ? 'calc(var(--z-drawer) + 1)' : 'var(--z-drawer)';
+  const ref = React.useRef<HTMLElement | null>(null);
+  // Focus moves in on open and back to the opener on close.
+  React.useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    const first = ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not([aria-label="' + closeLabel + '"]), [href], [tabindex]:not([tabindex="-1"])');
+    (first ?? ref.current)?.focus({ preventScroll: true });
+    return () => { if (opener && document.contains(opener)) opener.focus({ preventScroll: true }); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Escape closes, but only from inside this drawer's own DOM (a dialog portaled over it handles its own).
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && ref.current?.contains(e.target as Node)) { e.preventDefault(); e.stopPropagation(); onClose(); }
+  };
   return (
     <>
-      {mobile ? <div className="ds-drawer-scrim" aria-hidden onClick={onClose} style={{ zIndex: `calc(${z} - 1)` }} /> : null}
-      <aside role="dialog" aria-label={label} data-screen-label={screenLabel ?? label}
+      {mobile || modal ? <div className="ds-drawer-scrim" aria-hidden onClick={onClose} style={{ zIndex: `calc(${z} - 1)` }} /> : null}
+      <aside ref={ref} tabIndex={-1} onKeyDown={onKeyDown} role="dialog" aria-modal={modal || undefined} aria-label={label} data-screen-label={screenLabel ?? label}
         className={'ds-drawer' + (mobile ? ' ds-drawer--phone' : '') + (className ? ' ' + className : '')} style={{ zIndex: z, ...style }}>
         {title != null ? (
           <div className="ds-drawer__head">

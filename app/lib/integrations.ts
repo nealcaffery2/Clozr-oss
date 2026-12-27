@@ -8,6 +8,7 @@
 // keys are project secrets (COMPR_API_KEY, ANTHROPIC_API_KEY) read only by
 // the edge functions; the browser never sees them.
 
+import type { MailBrand } from '@/supabase/functions/_shared/branding';
 import { SUPABASE_URL, supabase } from './supabase';
 import type { TenDlcFacts } from '../supabase/functions/_shared/tendlc';
 import type { RegistryFacts } from '../supabase/functions/_shared/caller-registry';
@@ -60,6 +61,8 @@ export type WorkspaceSettings = {
     escrow?: string;
     /** The letterhead logo on documents CLOZR lays out itself: a small PNG or JPEG data URL (see ContractSettings). */
     logo?: string;
+    /** Colors, logo link and wording of signing emails and texts (components/SigningBrand). */
+    brand?: MailBrand;
     /** The agent block TREC and state forms print ({{company.brokerage_*}}, {{company.supervisor_*}}). */
     brokerage_name?: string; brokerage_address?: string; brokerage_license?: string;
     supervisor_name?: string; supervisor_phone?: string; supervisor_license?: string };
@@ -77,11 +80,12 @@ export type WorkspaceSettings = {
   /** The monthly wheel prize, and when an admin last set it. */
   floor_show?: { monthlyPrize?: string; monthlyDetail?: string; updatedAt?: string | null };
   /** How offers are priced and whether COMPR runs generate one automatically. */
-  offers?: { auto?: boolean; basis?: 'mao' | 'wholesale' | 'pct_arv'; pct?: number; round_to?: number; expires_days?: number; emd?: number; close_days?: number; send?: boolean;
+  offers?: { auto?: boolean; basis?: 'mao' | 'wholesale' | 'pct_arv'; pct?: number;
+    /** Which buy % COMPR prices a run at: 'org' (default) is our own per-market % saved on
+     *  the COMPR buy box, 'compr' is COMPR's market-derived %. */
+    compr_pct_source?: 'org' | 'compr'; round_to?: number; expires_days?: number; emd?: number; close_days?: number; send?: boolean;
     /** Which template Generate offer fills; defaults to the cash offer letter. */
     template_key?: string;
-    /** The offer document: a Acme Homes template signed in CLOZR (default), or PandaDoc when an API key is on the project. */
-    engine?: 'clozr' | 'pandadoc'; pandadoc_template_id?: string; pandadoc_template_name?: string;
     /** How a sent offer reaches the seller: email (default on), and a text with the signing link. */
     email?: boolean; sms?: boolean };
   /** The 10DLC brand and campaign facts ten-dlc-register files (Settings → Workspace → Company & 10DLC). */
@@ -100,6 +104,18 @@ export type WorkspaceSettings = {
   blast_domains?: string[];
   /** Blast addresses per rep per domain (default 10, at most 25). */
   blast_addresses_per_rep?: number;
+  /**
+   * Underwrite decline notices (migration 498). Off until enabled. Mode
+   * `send` still drafts unless send_approved is true. Subject and body are
+   * the template; blank uses the copy in lib/underwrite-decline.ts.
+   */
+  underwrite_decline?: {
+    enabled?: boolean;
+    mode?: 'draft' | 'send';
+    send_approved?: boolean;
+    subject?: string;
+    body?: string;
+  };
 };
 
 export type { RvmPoolSettings };

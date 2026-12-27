@@ -122,7 +122,7 @@ export function ownerChoices(
   ];
 }
 
-/** "Diego Ortiz’s inbox", for headings and the reply note. */
+/** "Marco Ortiz’s inbox", for headings and the reply note. */
 export function ownerTitle(owner: InboxOwner, choices: readonly OwnerChoice[]): string {
   if (owner === 'me') return 'My inbox';
   if (owner === UNASSIGNED) return 'Unassigned lines';

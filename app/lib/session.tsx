@@ -33,6 +33,7 @@ import {
 import { supabase } from './supabase';
 import { setSenderRole } from './thread-line';
 import { installWorkspaceResets } from './workspace-resets';
+import { clearRows } from './row-store';
 
 export type Profile = {
   id: string;
@@ -48,7 +49,7 @@ export type Workspace = { id: number; name: string; owner_id: string; role: stri
 
 type AuthResult = { ok: boolean; message?: string };
 
-/** Extra sign-in options: a captcha token when the project requires one. */
+/** Extra sign-in options passed through to Supabase Auth. */
 export type AuthOpts = { captchaToken?: string };
 
 export type MfaFactor = { id: string; friendly_name: string | null; status: 'verified' | 'unverified'; created_at: string };
@@ -283,6 +284,8 @@ export function SessionProvider({ children }: { children: React.ReactNode }) {
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
+    // The cached sellers, buyers and deals (lib/row-store.ts) leave with the account.
+    await clearRows();
     setSession(null);
   }, []);
 

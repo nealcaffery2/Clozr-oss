@@ -5,7 +5,7 @@
 // "Send later" reads the same on both tabs.
 
 import React, { useState } from 'react';
-import { Clock } from 'lucide-react';
+import { Clock } from '@/lib/icons';
 import { PRESETS, presetTime, sendsLabel, toLocalInput, type SchedulePreset } from '@/lib/inbox-schedule';
 import { primaryBtn } from './ui';
 

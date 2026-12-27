@@ -23,6 +23,7 @@ const GRADIENT_ALLOW: { file: string; match: string; why: string }[] = [
   { file: 'app/clozr/FloorShow.tsx', match: 'conic-gradient(${stops', why: 'the prize wheel: each conic stop is a slice of the wheel, so the gradient is the data' },
   { file: 'app/components/record/PropertyCard.tsx', match: 'rgba(0,0,0,.55)', why: 'a scrim under the caption laid over a house photo, so the white text reads on any photo' },
   { file: 'app/components/voice-agent/kit.tsx', match: '.va-skel', why: 'the skeleton shimmer of a loading state (DESIGN.md §7 states), not a surface' },
+  { file: 'app/components/voice-agent/flow/FlowCanvas.tsx', match: 'radial-gradient(var(--line', why: 'the flow canvas grid: one dot per grid step, so nodes snap to what is drawn' },
 ];
 
 export type Tell = 'tracked-caps' | 'glyph' | 'gradient';
@@ -82,7 +83,8 @@ test('findTells catches each tell and leaves plain styles alone', () => {
 
 const counts: Record<string, Partial<Record<Tell, number>>> = {};
 for (const f of walk(SCAN)) {
-  const rel = relative(ROOT, f);
+  // Forward slashes on every OS, so Windows paths match the baseline and the allow list.
+  const rel = relative(ROOT, f).replace(/\\/g, '/');
   const tells = findTells(readFileSync(f, 'utf8'), rel);
   for (const t of tells) (counts[rel] ??= {})[t.kind] = ((counts[rel] ??= {})[t.kind] ?? 0) + 1;
 }

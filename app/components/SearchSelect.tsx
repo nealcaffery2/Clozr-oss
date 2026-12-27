@@ -5,15 +5,12 @@
 'use client';
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { ArrowDownAZ, ArrowUpZA, Clock } from '@/lib/icons';
 
 export type SearchOption = { v: string; label: string; at?: number };
 
-const SORT_ICON = {
-  // Lucide arrow-down-a-z, arrow-up-z-a and clock.
-  asc: 'm3 16 4 4 4-4M7 20V4M20 8h-5M15 10V6.5a2.5 2.5 0 0 1 5 0V10M15 14h5l-5 6h5',
-  desc: 'm3 8 4-4 4 4M7 4v16M15 4h5l-5 6h5M15 20v-3.5a2.5 2.5 0 0 1 5 0V20M20 18h-5',
-  new: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2',
-} as const;
+// One collator for every compare: localeCompare with options builds one per call.
+const BY_LABEL = new Intl.Collator('en', { sensitivity: 'base' });
 
 export function SearchSelect({ value, options, placeholder, onChange, ariaLabel, fieldStyle }: {
   value: string; options: SearchOption[]; placeholder: string; onChange: (v: string) => void; ariaLabel?: string;
@@ -28,13 +25,25 @@ export function SearchSelect({ value, options, placeholder, onChange, ariaLabel,
   const box = useRef<HTMLDivElement | null>(null);
   const listId = useId();
   const picked = options.find((o) => o.v === value) ?? null;
+  // Sorted once per open list and sort, not per render: closed, nothing is
+  // sorted at all (Quick Add's seller picker holds 19,000 sellers), and typing
+  // only filters what is already in order.
+  const sorted = useMemo(() => {
+    if (!open) return [];
+    const list = options.map((o) => ({ o, k: o.label.toLowerCase() }));
+    if (dir === 'new') list.sort((a, b) => (b.o.at ?? 0) - (a.o.at ?? 0) || BY_LABEL.compare(a.o.label, b.o.label));
+    else list.sort((a, b) => BY_LABEL.compare(a.o.label, b.o.label) * (dir === 'asc' ? 1 : -1));
+    return list;
+  }, [options, dir, open]);
   const shown = useMemo(() => {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-    const hit = options.filter((o) => terms.every((t) => o.label.toLowerCase().includes(t)));
-    if (dir === 'new') hit.sort((a, b) => (b.at ?? 0) - (a.at ?? 0) || a.label.localeCompare(b.label));
-    else hit.sort((a, b) => a.label.localeCompare(b.label, 'en', { sensitivity: 'base' }) * (dir === 'asc' ? 1 : -1));
-    return hit.slice(0, 200);
-  }, [options, q, dir]);
+    const hit: SearchOption[] = [];
+    for (const x of sorted) {
+      if (terms.every((t) => x.k.includes(t))) hit.push(x.o);
+      if (hit.length === 200) break;
+    }
+    return hit;
+  }, [sorted, q]);
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
@@ -62,7 +71,7 @@ export function SearchSelect({ value, options, placeholder, onChange, ariaLabel,
           aria-label={`${sortName}. Change sort`}
           title={dir === 'asc' ? 'Sorted A to Z: click for Z to A' : dir === 'desc' ? (dated ? 'Sorted Z to A: click for recent activity' : 'Sorted Z to A: click for A to Z') : 'Recent activity: click for A to Z'}
           style={{ ...field, width: field.height, padding: 0, cursor: 'pointer', display: 'inline-grid', placeItems: 'center', color: 'var(--muted, #52525b)', flex: 'none' }}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={SORT_ICON[dir]} /></svg>
+          {dir === 'asc' ? <ArrowDownAZ size={15} aria-hidden="true" /> : dir === 'desc' ? <ArrowUpZA size={15} aria-hidden="true" /> : <Clock size={15} aria-hidden="true" />}
         </button>
       </div>
       {open ? (

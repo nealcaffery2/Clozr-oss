@@ -17,7 +17,7 @@
 //
 // The shapes, the cleaning, the rule checks and the fallback live in
 // lib/deal-memory.ts so the browser panel reads the same definition.
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { WRITING_RULE } from './no-ai-slop.ts';
 import { CLAUDE_HAIKU_MODEL, cachedSystem } from './models.ts';

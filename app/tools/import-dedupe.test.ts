@@ -49,7 +49,7 @@ check('dispogenius: strategy/type/chips/dnd/vetted', dgr.strategies[0] === 'fix_
 
 // ---- vendors ----
 const v = mapOf(`Business Name,Contact Name,Phone,Email,Service Type,Service Area,Notes
-Alamo Title,Jen Park,210-555-0199,jen@alamotitle.com,Title Company,San Antonio,Fast closer`, 'vendors');
+Alamo Title,Jen Park,210-555-0199,jen@sampletitle.com,Title Company,San Antonio,Fast closer`, 'vendors');
 check('vendors: business, contact, phone, email', v.byHeader['Business Name'] === 'name' && v.byHeader['Contact Name'] === 'contact_name' && v.byHeader['Phone'] === 'phone' && v.byHeader['Email'] === 'email', JSON.stringify(v.byHeader));
 check('vendors: service type, area, notes', v.byHeader['Service Type'] === 'service_type' && v.byHeader['Service Area'] === 'markets' && v.byHeader['Notes'] === 'notes');
 const vr = applyVendorMapping(v.t, v.m)[0];

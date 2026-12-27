@@ -120,7 +120,7 @@ export function groupByDomain(cold: Pick<ColdOverview, 'domains' | 'mailboxes' |
 }
 
 /** Every box the status line can point at. The ids live on the sections in DeliverabilitySettings and its children. */
-export type Target = 'cold-inboxes' | 'cold-warmup' | 'cold-rules' | 'cold-campaigns' | 'sending-domains' | 'warm-checklist' | 'warm-resend';
+export type Target = 'cold-inboxes' | 'cold-warmup' | 'cold-rules' | 'cold-campaigns' | 'sending-domains' | 'warm-checklist' | 'warm-resend' | 'numbers';
 const SECTION_TARGET: Record<ColdSection, Target> = { inboxes: 'cold-inboxes', domains: 'sending-domains', warmup: 'cold-warmup', rules: 'cold-rules' };
 
 /** One line in the status box: what is wrong, and which box fixes it. */
@@ -191,6 +191,48 @@ export function warmStatus(o: Overview | null, pm: Postmaster | null, accountId:
   const senders = (o.resend.senders?.length ? o.resend.senders : o.resend.sender ? [o.resend.sender] : []).filter((s) => s.active && !s.settings.paused).length;
   if (blocking) return { configured: true, line: `Buyer blasts are on hold: ${plural(blocking, 'check')} to fix first.`, blocking };
   return { configured: true, line: `Buyer blasts are ready from ${plural(senders, 'address', 'addresses')}.`, blocking };
+}
+
+/** A line's send health, from its number_health row and caller-registry row (lib/number-book). */
+export type PhoneLine = { phone: string; health: PhoneHealth | null; caller: PhoneCaller | null };
+/** The number_health fields the summary reads. */
+export type PhoneHealth = { paused: boolean | null; spam_risk: string | null; ten_dlc_assigned: boolean | null; ten_dlc_status: string | null; campaign_approved: boolean | null };
+/** The caller_lines fields the summary reads. */
+export type PhoneCaller = { spam_risk: string | null; fcr_status: string | null };
+
+export type PhoneStatus = { configured: boolean; line: string; problems: number; list: Problem[] };
+
+/**
+ * The phone/text half of the deliverability read, in the same shape as
+ * coldStatus. Blocks and warns are keyed off the same number_health /
+ * caller_lines fields as the per-line chips in HealthChips (healthChips), so
+ * the hub and Settings → Numbers never disagree. Daily line caps live in
+ * Talkr history, not these rows, so they stay on Settings → Numbers.
+ */
+export function phoneStatus(lines: PhoneLine[]): PhoneStatus {
+  if (!lines.length) return { configured: false, line: 'Phone and text sending is not set up: no lines yet.', problems: 0, list: [] };
+  const spam = (l: PhoneLine) => (l.health?.spam_risk ?? l.caller?.spam_risk ?? '').toLowerCase();
+  const paused = lines.filter((l) => l.health?.paused).length;
+  const noTenDlc = lines.filter((l) => l.health && l.health.ten_dlc_assigned === false).length;
+  const pendingTenDlc = lines.filter((l) => l.health?.ten_dlc_assigned && l.health.campaign_approved === false).length;
+  const spamHigh = lines.filter((l) => { const s = spam(l); return s && s !== 'low' && s !== 'medium'; }).length;
+  const spamMed = lines.filter((l) => spam(l) === 'medium').length;
+  const fcrFailed = lines.filter((l) => l.caller?.fcr_status === 'failed').length;
+  const graded = lines.filter((l) => l.health || l.caller).length;
+  const list: Problem[] = [];
+  const p = (n: number, one: string) => plural(n, one);
+  if (paused) list.push({ level: 'block', text: `${p(paused, 'line')} paused by the number guard, sending nothing until it clears.`, target: 'numbers' });
+  if (noTenDlc) list.push({ level: 'block', text: `${p(noTenDlc, 'line')} not registered for 10DLC, so texts can be filtered. Register them under Numbers.`, target: 'numbers' });
+  if (spamHigh) list.push({ level: 'block', text: `${p(spamHigh, 'line')} flagged high spam risk.`, target: 'numbers' });
+  if (pendingTenDlc) list.push({ level: 'warn', text: `${p(pendingTenDlc, 'line')} waiting on 10DLC campaign approval.`, target: 'numbers' });
+  if (spamMed) list.push({ level: 'warn', text: `${p(spamMed, 'line')} at medium spam risk.`, target: 'numbers' });
+  if (fcrFailed) list.push({ level: 'warn', text: `${p(fcrFailed, 'line')} failed the Free Caller Registry; resubmit under Numbers.`, target: 'numbers' });
+  const sending = lines.length - paused;
+  const head = !graded
+    ? `${p(lines.length, 'line')} for calls and texts. The nightly number check has not graded them yet.`
+    : `${p(lines.length, 'line')} for calls and texts${sending ? `, ${sending} sending` : ''}.`;
+  const tail = ` ${list.length === 0 ? '0 problems' : plural(list.length, 'problem')}.`;
+  return { configured: true, line: `${head}${tail}`, problems: list.length, list };
 }
 
 /** Where the "do this next" button scrolls to. */

@@ -82,7 +82,7 @@ function Frame({ children }: { children: React.ReactNode }) {
 /**
  * Hang-up card. `auto` asks once the transcript shows a real two-sided
  * conversation; a voicemail or a quick hang-up gets no card and no model call. With no live
- * call, the scripted Taylor / Kara card stands in so the demo wrap-up
+ * call, the scripted Dana / Kara card stands in so the demo wrap-up
  * shows the same shape.
  */
 export function CoachingReviewCard({

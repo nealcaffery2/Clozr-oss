@@ -395,6 +395,9 @@ export function reputationRows(json: unknown): ReputationRow[] {
  * the numbers it holds (number-guard), so this is the pool lines Talkr does
  * not, that have none listed yet.
  */
+/** US lines that carry the company name. Narrow it to your home area codes to keep local-presence lines unnamed. */
+export const NAMED_AREA = /^\+1\d{10}$/;
+
 export function cnamTargets(lines: readonly { phone_e164: string; pool?: string | null; retired_at?: string | null; talkr_number_id?: string | null; cnam_listed?: boolean | null }[]): string[] {
-  return lines.filter((l) => l.pool === 'rvm' && !l.retired_at && !l.talkr_number_id && !l.cnam_listed && l.phone_e164.startsWith('+1')).map((l) => l.phone_e164);
+  return lines.filter((l) => l.pool === 'rvm' && !l.retired_at && !l.talkr_number_id && !l.cnam_listed && NAMED_AREA.test(l.phone_e164)).map((l) => l.phone_e164);
 }

@@ -7,13 +7,15 @@
  * dialer" hands the call to the Dialer screen.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useCallMorph } from './CallBar';
 import type { ClozrView } from '@/app/clozr/view';
 import { ActiveCall } from './ActiveCall';
 import { CallContext } from './CallContext';
 import { CallerIdPicker, DefaultStar, callerIdLabel, showsDefault } from './CallerIdPicker';
 import { PowerDialerStrip } from './PowerDialer';
 import { IncomingCall } from './IncomingCall';
+import { useSilentUntil } from '@/lib/silent-mode';
 import { Icon } from './Icon';
 import { Button, Eyebrow } from './ui';
 import { IosSegmented } from './ios';
@@ -76,9 +78,36 @@ export function DialerLauncher({ V, size = 34, className = 'dc6' }: { V: ClozrVi
   );
 }
 
+/**
+ * A desk's floating Talkr button: opens and closes the dialer popup from any
+ * screen. Green ring while a call is live. HelpDock (components/help) places
+ * it, at the foot of the stack at the bottom right; the popup opens beside it.
+ */
+export function DialerFab({ V }: { V: ClozrView }) {
+  const live = V.callState === 'live';
+  const open = V.dialerOpen;
+  return (
+    <button type="button" className="dc6" onClick={V.toggleDialer} aria-expanded={open}
+      title={open ? 'Close the dialer' : live ? 'Talkr dialer · call in progress' : 'Talkr dialer'}
+      aria-label={open ? 'Close the dialer' : live ? 'Talkr dialer, call in progress' : 'Open the Talkr dialer'}
+      style={{
+        position: 'relative', flex: 'none',
+        width: 52, height: 52, borderRadius: 999, padding: 0, display: 'grid', placeItems: 'center', cursor: 'pointer',
+        border: `1px solid ${live ? 'var(--c-accent, #0A8560)' : 'var(--divider, #e4e4e7)'}`, background: 'var(--surface, #fff)',
+        boxShadow: '0 10px 28px -8px rgba(18,22,40,.28), 0 1px 3px rgba(18,22,40,.08)',
+      }}>
+      {live ? <span aria-hidden className="talkr-launcher-ring" style={{ position: 'absolute', inset: -2, borderRadius: 999, border: '2px solid var(--c-accent, #0A8560)', animation: 'ringpulse 1.6s ease-out infinite' }} /> : null}
+      {open ? <Icon name="x" size={18} /> : <TalkrMark size={24} />}
+    </button>
+  );
+}
+
 /** Talkr's incoming-call card, with the CLOZR record behind the number. */
 export function DialerIncoming({ V }: { V: ClozrView }) {
   const from = V.talkrPhone.sp.incoming?.from ?? null;
+  // Silent mode passes the call on (useTalkrPhone); no card for the moment that takes.
+  const silent = useSilentUntil() > 0;
+  if (silent) return null;
   return (
     <IncomingCall
       record={from ? V.dialerRecordFor(from) : null}
@@ -93,6 +122,10 @@ export function DialerPanel({ V }: { V: ClozrView }) {
   const wide = V.callState === 'live' && !V.isMobile;
   // On a phone a call in any phase takes the whole screen, over the header and tab bar.
   const sheet = V.isMobile && callState !== 'idle';
+  // A desk call that moves here from the footer bar or the Dialer glides in (CallBar.useCallMorph).
+  const morph = useRef<HTMLElement>(null);
+  const deskCall = !V.isMobile && callState !== 'idle' && callState !== 'wrapup';
+  useCallMorph(morph, deskCall);
 
   const tabs = V.dialerTabs
     .filter((t) => t.label !== 'Live' || liveCalls !== null)
@@ -103,14 +136,22 @@ export function DialerPanel({ V }: { V: ClozrView }) {
 
   return (
     <aside
+      ref={morph}
       data-screen-label="Talkr dialer"
       className="talkr-dialer"
-      style={{
-        position: 'fixed', top: sheet || !V.isMobile ? 0 : 56, right: 0, bottom: sheet ? 0 : V.isMobile ? 'calc(58px + env(safe-area-inset-bottom, 0px) + var(--clozr-callbar, 0px))' : 'var(--clozr-callbar, 0px)',
-        width: V.isMobile ? '100%' : V.dialerWidth, maxWidth: V.isMobile ? undefined : 'calc(100vw - 236px)', background: 'var(--bg)', borderLeft: '1px solid var(--line)',
+      style={V.isMobile ? {
+        position: 'fixed', top: sheet ? 0 : 56, right: 0, bottom: sheet ? 0 : 'calc(58px + env(safe-area-inset-bottom, 0px) + var(--clozr-callbar, 0px))',
+        width: '100%', background: 'var(--bg)', borderLeft: '1px solid var(--line)',
         paddingTop: sheet ? 'env(safe-area-inset-top, 0px)' : undefined, paddingBottom: sheet ? 'env(safe-area-inset-bottom, 0px)' : undefined,
         boxShadow: 'var(--shadow-md)', zIndex: sheet ? 'var(--z-popover)' : 'calc(var(--z-drawer) - 1)',
         display: 'flex', flexDirection: 'column', animation: 'clozrIn .2s cubic-bezier(0.22,1,0.36,1)',
+      } : {
+        // A desk: a floating popup over the page, beside the stack of floating buttons (HelpDock), not a full-height column.
+        position: 'fixed', right: 80, bottom: 'calc(16px + var(--clozr-callbar, 0px))',
+        width: V.dialerWidth, maxWidth: 'calc(100vw - 160px)', height: wide ? 'min(820px, calc(100dvh - 48px - var(--clozr-callbar, 0px)))' : 'min(720px, calc(100dvh - 48px - var(--clozr-callbar, 0px)))',
+        background: 'var(--bg)', border: '1px solid var(--line)', borderRadius: 16, overflow: 'hidden',
+        boxShadow: '0 24px 60px -12px rgba(18,22,40,.28), 0 2px 6px rgba(18,22,40,.08)', zIndex: 'calc(var(--z-drawer) - 1)',
+        display: 'flex', flexDirection: 'column', transformOrigin: 'bottom right', animation: 'clozrPop .18s cubic-bezier(0.22,1,0.36,1)',
       }}
     >
       <div className="glass-bar relative z-10 flex items-center gap-2.5 px-3.5 py-3" style={{ borderBottom: '0.5px solid rgba(60,60,67,.18)' }}>
@@ -119,9 +160,14 @@ export function DialerPanel({ V }: { V: ClozrView }) {
         <span className="min-w-0 flex-1 truncate" style={{ font: '500 11px/1 var(--sans)', color: 'var(--muted)' }}>
           {showsDefault(me) && <><DefaultStar size={11} />{' '}</>}{callerIdLabel(me) || V.callerIdLabel}
         </span>
+        {deskCall ? (
+        <Button tone="ghost" onClick={V.closeDialer} style={{ padding: '6px 9px', font: '600 11px/1 var(--sans)' }} title="Keep the call in the bar at the foot of the screen">
+          Dock to footer
+        </Button>
+        ) : null}
         {V.can.dialer ? (
         <Button tone="ghost" onClick={V.goDialer} style={{ padding: '6px 9px', font: '600 11px/1 var(--sans)' }}>
-          Open full dialer
+          {deskCall ? 'Back to Dialer' : 'Open full dialer'}
           <Icon name="forward" size={11} />
         </Button>
         ) : null}

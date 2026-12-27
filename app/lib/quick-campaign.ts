@@ -10,6 +10,7 @@ import { renderMerge, type SendContext } from './sms';
 import { renderEmail } from './message-templates';
 import type { CampaignData, PlannedMessage, PlannedRecipient } from './dispo-campaign';
 import { type AiText, type BuyerRow, fieldsForBuyer, skipWhy, withDealLink } from './dispo-plan';
+import { realtorMarketBlock } from '../supabase/functions/_shared/dispo-realtor-market';
 import { intoWindow, staggerSeconds } from '../supabase/functions/_shared/dispo-rules';
 import { supabase } from './supabase';
 
@@ -76,9 +77,9 @@ export type QuickCopy = {
 const SMS_BRIEF = 'Hi {{first_name}}, new deal: {{address}}, {{city}} at {{price}}. {{purchase_note}} Photos and numbers: {{deal_link}} Reply YES for details.';
 const INTRO = 'Hey {{first_name}}, it\'s {{rep_first_name}} with {{company}}. {{purchase_note}} We just got one near there, ok if I send it over?';
 const EMAIL_SUBJECT = 'New deal: {{address}} · {{price}}';
-const EMAIL_BRIEF = 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} under contract at {{price}} ({{beds}} bd / {{baths}} ba). {{purchase_note}}\n\nPhotos, numbers and the offer form: {{deal_link}}\n\nReply if you want the details or a walkthrough.';
+const EMAIL_BRIEF = 'Hi {{first_name}},\n\nWe just got {{address}}, {{city}} ({{beds}} bd / {{baths}} ba), asking {{price}}. {{purchase_note}}\n\nPhotos, numbers and the offer form: {{deal_link}}\n\nReply if you want the details or a walkthrough.';
 const RVM = 'Hi {{first_name}}, this is {{rep_first_name}} with {{company}}. We just picked up a deal at {{address}} in {{city}}, {{beds}} bed {{baths}} bath, asking {{price}}. I texted you the photos and numbers. Call me back when you have a minute.';
-const CALL = 'We just got {{address}}, {{city}} under contract at {{price}} ({{beds}} bed, {{baths}} bath). {{purchase_note}} Ask if they want the photos and numbers texted over, whether they would like to walk it, and if they are buying right now. If they are interested, say the dispo rep will call them back today with the details.';
+const CALL = 'We just got {{address}}, {{city}}, asking {{price}} ({{beds}} bed, {{baths}} bath). {{purchase_note}} Ask if they want the photos and numbers texted over, whether they would like to walk it, and if they are buying right now. If they are interested, say the dispo rep will call them back today with the details.';
 const FOLLOW_SMS = 'Hey {{first_name}}, {{rep_first_name}} again. Still have {{address}} available. Want the numbers? {{deal_link}}';
 const FOLLOW_EMAIL = 'Hi {{first_name}},\n\nFollowing up on {{address}}, {{city}}: it is still available at {{price}}. The photos and numbers are here: {{deal_link}}\n\nHappy to set up a walkthrough.';
 
@@ -126,7 +127,7 @@ export function buildQuickPlan(i: QuickInput): { recipients: (PlannedRecipient &
   const recipients: (PlannedRecipient & { row: BuyerRow })[] = [];
   const skipped: { name: string; why: string }[] = [];
   i.rows.forEach((r) => {
-    const whyAny = skipWhy(r.b, 'any', picked.has(r.b.id));
+    const whyAny = realtorMarketBlock(r.b, i.data.deal) ?? skipWhy(r.b, 'any', picked.has(r.b.id));
     if (whyAny) { skipped.push({ name: r.b.name, why: whyAny }); return; }
     const can: Record<Channel, string | null> = { sms: skipWhy(r.b, 'sms', true), email: skipWhy(r.b, 'email', true), rvm: skipVoice(r.b), ai_call: skipVoice(r.b) };
     const f = fieldsForBuyer(r, i.dealFields, i.ctx, i.links);

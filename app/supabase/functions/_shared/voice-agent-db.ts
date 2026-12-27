@@ -5,11 +5,12 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { rowToMemory } from '../../../lib/lead-memory.ts';
 import {
-  buildInitiation, NO_EXTRAS, phoneKey, phoneKeyVariants,
+  buildInitiation, callMemory, NO_EXTRAS, phoneKey, phoneKeyVariants,
+  type PriorCall,
   type Candidate, type CallExtras, type CallLeg, type InitiationData, type MemoryForCall, type Persona, type Resolution, type SecretRow,
 } from './voice-agent.ts';
 import { leadSourceLabel, offerRange, pickAgent } from './voice-agent-calls.ts';
-import { settingsFromRow, type AgentSettings } from './voice-agent-settings.ts';
+import { settingsFromRow, type AgentSettings, type CustomVariable } from './voice-agent-settings.ts';
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -113,6 +114,38 @@ export async function agentStarters(admin: SupabaseClient, ws: number, kind: 'se
     for (const r of (data ?? []) as Any[]) if (!out.has(Number(r.record_id))) out.set(Number(r.record_id), String(r.started_by));
   } catch { /* best effort: the buyer's own rep or owner is used instead */ }
   return out;
+}
+
+/**
+ * The agent's own variables for this call. ElevenLabs fails a call that is
+ * missing a variable the agent defines, so every one is returned: from the
+ * seller's row when exactly one seller matched, '' for anyone else, and the
+ * saved value for a fixed one. A read error is '' too, never a failed call.
+ */
+export async function customVariables(admin: SupabaseClient, ws: number, vars: CustomVariable[], c: Candidate | null): Promise<Record<string, string>> {
+  const out: Record<string, string> = Object.fromEntries(vars.map((v) => [v.name, v.source === 'fixed' ? v.test : '']));
+  const cols = [...new Set(vars.filter((v) => v.source.startsWith('seller.')).map((v) => v.source.slice(7)))];
+  if (!cols.length || !c || c.kind !== 'seller' || !(c.id > 0)) return out;
+  try {
+    const { data } = await admin.from('sellers').select(cols.join(', ')).eq('id', c.id).eq('workspace_id', ws).maybeSingle();
+    const row = (data ?? {}) as Any;
+    for (const v of vars) {
+      if (!v.source.startsWith('seller.')) continue;
+      const val = row[v.source.slice(7)];
+      out[v.name] = val === null || val === undefined ? '' : String(val).replace(/\s+/g, ' ').trim().slice(0, 400);
+    }
+  } catch { /* '' for each */ }
+  return out;
+}
+
+/** The record's last calls, newest first, for {{attempt_number}} and {{prior_calls}}. A read error is no history, never a failed call. */
+export async function loadPriorCalls(admin: SupabaseClient, ws: number, c: Candidate): Promise<PriorCall[]> {
+  if (!(c.id > 0)) return [];
+  try {
+    const { data, error } = await admin.from('communications').select('occurred_at, direction, status, duration_s, summary, disposition, call_origin')
+      .eq('workspace_id', ws).eq(c.kind === 'seller' ? 'seller_id' : 'buyer_id', c.id).eq('channel', 'call').order('occurred_at', { ascending: false }).limit(25);
+    return error ? [] : (data ?? []) as PriorCall[];
+  } catch { return []; }
 }
 
 export async function loadMemory(admin: SupabaseClient, ws: number, c: Candidate) {
@@ -226,10 +259,11 @@ export async function initiationFor(
   if (res.status === 'one') {
     const c = res.match;
     const repId = coveringFor ?? c.assigned_to;
-    const [m, rep, target, mao, src] = await Promise.all([
+    const [m, rep, target, mao, src, prior] = await Promise.all([
       loadMemory(admin, ws, c), loadRep(admin, repId), loadTransferTarget(admin, ws, repId),
       agent && agent.offer_authority.mode !== 'none' && c.kind === 'seller' ? loadDealMao(admin, ws, c.id) : Promise.resolve(null),
       c.kind === 'seller' ? admin.from('sellers').select('lead_source').eq('id', c.id).maybeSingle() : Promise.resolve({ data: null }),
+      loadPriorCalls(admin, ws, c),
     ]);
     mem = m;
     repName = rep.name;
@@ -243,6 +277,7 @@ export async function initiationFor(
       ...(agent ? offerRange(agent.offer_authority, mao) : { offer_low: '', offer_high: '' }),
       call_goal: callGoal.replace(/\s+/g, ' ').trim().slice(0, 400),
       covering_for: cover.name ?? '',
+      ...callMemory(prior, leg?.direction ?? null, agent?.call_handling.call_hours.tz),
     };
   } else if (agent && res.status !== 'blocked') {
     // An unknown number (or one several records share) can still ask for a
@@ -265,7 +300,9 @@ export async function initiationFor(
       extras = { ...NO_EXTRAS, covering_for: cover.name };
     }
   }
-  return buildInitiation(res, leg, mem, { ...persona, repName, casual: persona.casual ?? (!!agent && agent.personality.formality <= 2) }, extras);
+  const init = buildInitiation(res, leg, mem, { ...persona, repName, casual: persona.casual ?? (!!agent && agent.personality.formality <= 2) }, extras);
+  if (agent?.variables?.length) Object.assign(init.dynamic_variables, await customVariables(admin, ws, agent.variables, res.status === 'one' ? res.match : null));
+  return init;
 }
 
 export type AgentRow = {

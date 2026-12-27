@@ -86,6 +86,20 @@ export function mappedFromRecord(tokens: Token[], used: string[]): Token[] {
   return used.filter((n) => map.get(n)).map((n) => ({ name: n, value: map.get(n)! }));
 }
 
+/** Counterparties may sign a copy outside Signr. */
+export function canSignOffline(party: unknown): boolean {
+  return party === 'seller' || party === 'seller2' || party === 'buyer';
+}
+
+/** Preserve a printable signature line without creating a Signr recipient. */
+export function offlineSignatureLines(text: string, signers: { role: string; label: string }[]): string {
+  if (!signers.length) return text;
+  return text.replace(/^\{\{\s*sign:([a-z0-9_]+)\s*\}\}[^\S\r\n]*$/gim, (line, role: string) => {
+    const signer = signers.find((s) => s.role.toLowerCase() === role.toLowerCase());
+    return signer ? `{{offline-sign:${role}|${signer.label.replace(/[\r\n]/g, ' ')}}}` : line;
+  });
+}
+
 /** Who fills a template role: the seller, a second seller on the property, the buyer, or the company signer. */
 export function partySigner(
   r: { role?: unknown; label?: unknown; party?: unknown; optional?: unknown },
@@ -98,6 +112,7 @@ export function partySigner(
     case 'seller2': return person(ctx.seller2);
     case 'buyer': return person(ctx.buyer);
     case 'company': return { role, label, optional, name: ctx.company.signer || null, email: ctx.company.email || null, phone: ctx.company.phone || null };
-    default: return { role, label, optional: true, name: null, email: null, phone: null };
+    // Nobody on the record fills it, so it is optional, unless the template says it must be signed (one saved from a one-off document).
+    default: return { role, label, optional: r.optional !== false, name: null, email: null, phone: null };
   }
 }

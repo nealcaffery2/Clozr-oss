@@ -8,7 +8,7 @@
 
 import { SmsFromPicker } from '@/components/SmsFromPicker';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Mail, MessageSquare, Phone, StickyNote } from 'lucide-react';
+import { ChevronDown, ChevronUp, Mail, MessageSquare, Phone, StickyNote } from '@/lib/icons';
 import { EmailCompose } from './EmailCompose';
 import { LogCall } from './LogCall';
 import { TextCompose } from './TextCompose';
@@ -26,8 +26,10 @@ import { blankFields } from '@/lib/merge-gaps';
 import { MergeGapNotice } from '@/components/MergeGapNotice';
 import { displayName, useSession } from '@/lib/session';
 import { type Role, isAdmin } from '@/lib/team';
-import type { MessageTemplate } from '@/lib/message-templates';
+import { fieldsUsed, type MessageTemplate } from '@/lib/message-templates';
+import { comprReportLink } from '@/lib/compr';
 import { draftFor, keepDraft } from '@/lib/compose-drafts';
+import { type LeadContact, loadDealLead } from '@/lib/deal-parties';
 import { useComposerText } from '@/app/clozr/composerStore';
 
 const CHANNEL_KEY = 'clozr.composer.channel';
@@ -47,20 +49,51 @@ function saveChannel(v: string) {
   try { window.localStorage.setItem(CHANNEL_KEY, v); } catch { /* private mode: the channel just isn't remembered */ }
 }
 
-export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrView; inputRef: React.MutableRefObject<HTMLTextAreaElement | null>; docked?: boolean; kind?: 'seller' | 'buyer' }) {
+/** `only`: this box is that one channel (the deal page's Email tab): no channel row, and the remembered channel is left alone. */
+export function Composer({ V, inputRef, docked, kind = 'seller', only }: { V: ClozrView; inputRef: React.MutableRefObject<HTMLTextAreaElement | null>; docked?: boolean; kind?: 'seller' | 'buyer'; only?: 'Email' }) {
   // The buyer record draws the same card; its person is V.B.
   const buyer = kind === 'buyer';
-  const who = buyer
+  const own = buyer
     ? { id: 'b:' + (V.B.dbId ?? V.B.name), name: V.B.name || V.B.company, email: V.B.email, phone: V.B.phone, addr: '' }
     : { id: V.P.id, name: V.P.name, email: V.P.email, phone: V.P.phone, addr: V.P.addr };
-  const pid = who.id;
+  const pid = own.id;
   // The box's text lives in composerStore: typing re-renders this component, not the view model.
   const composerText = useComposerText();
-  const tab = V.composerTab === 'Email' || V.composerTab === 'Note' ? V.composerTab : 'Text';
+  const tab = only ?? (V.composerTab === 'Email' || V.composerTab === 'Note' ? V.composerTab : 'Text');
+  // A text or email from a deal's record starts on the deal's starred point of
+  // contact, and an Orchard house on its listing agent, not the contact the
+  // record sits on (lib/deal-parties dealLeadContact). Read again on a channel
+  // change, so a star set a moment ago counts. The rep can switch back (toPick).
+  const sub = buyer ? null : V.recordSubmission;
+  const orchard = /\borchard/i.test([own.name, own.email, sub?.from, sub?.source, ...(sub?.vendors ?? [])].join(' '));
+  const leadDeal = buyer ? null : V.liveIds?.dealId ?? null;
+  const [lead, setLead] = useState<{ dealId: number; c: LeadContact } | null>(null);
+  const [ownFor, setOwnFor] = useState<number | null>(null);
+  useEffect(() => {
+    if (leadDeal == null) return;
+    let on = true;
+    void loadDealLead(leadDeal, orchard).then((c) => { if (on) setLead(c ? { dealId: leadDeal, c } : null); });
+    return () => { on = false; };
+  }, [leadDeal, orchard, tab]);
+  const leadHere = lead && lead.dealId === leadDeal && (tab === 'Text' ? lead.c.phone : tab === 'Email' ? lead.c.email : '') ? lead.c : null;
+  const alt = leadHere && ownFor !== leadDeal ? leadHere : null;
+  const who = alt ? { ...own, name: alt.name, email: alt.email || own.email, phone: alt.phone || own.phone } : own;
+  const toPick = leadHere ? (
+    <label className="rec-link" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', flex: 'none' }} data-testid="composer-to-pick">
+      To
+      <select aria-label="Who this goes to" className="rec-field-sel" style={{ maxWidth: '180px' }} value={alt ? 'lead' : 'own'}
+        onChange={(e) => setOwnFor(e.target.value === 'own' ? leadDeal : null)}>
+        <option value="lead">{leadHere.name}</option>
+        <option value="own">{own.name}</option>
+      </select>
+    </label>
+  ) : null;
   const [subject, setSubject] = useState('');
   const [pickerOpen, setPickerOpen] = useState(false);
   const [manager, setManager] = useState(false);
   const [logOpen, setLogOpen] = useState(false);
+  // Phone dock only: shut, it is one row; open shows channels, From and the hint.
+  const [dockOpen, setDockOpen] = useState(false);
   const session = useSession();
   const workspaceId = V.templatesWorkspaceId ?? V.liveIds?.workspaceId ?? null;
   const templates = useTemplates(workspaceId);
@@ -73,8 +106,20 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
   // A buyer record has no house, so those stay out and a template naming them
   // is flagged by the email box rather than sent with a guess.
   const house = buyer ? null : V.P.merge;
+  // The offer email's numbers: COMPR's ARV, rehab and grade, and
+  // the offer on the record (else the card's high, which sending logs).
+  const oc = V.offerCard;
+  const deal = useMemo((): Record<string, string> => {
+    if (buyer) return {};
+    const real = (v: string | null | undefined) => (v && v !== '—' ? v : '');
+    return {
+      offer: real(house?.offer) || real(oc.highLabel), arv: real(oc.arvLabel), rehab: real(oc.rehabLabel),
+      rehab_condition: oc.conditionLabel ? `(${oc.conditionLabel})` : '',
+    };
+  }, [buyer, house?.offer, oc.highLabel, oc.arvLabel, oc.rehabLabel, oc.conditionLabel]);
   const mergeFields = useMemo((): Record<string, string> => ({
     ...(house ?? { city: '', state: '', zip: '', postal_code: '' }),
+    ...deal,
     first_name: first,
     name: who.name,
     contact_name: who.name,
@@ -86,7 +131,7 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
     rep_first_name: (session.profile?.full_name || displayName(session)).trim().split(/\s+/)[0] ?? '',
     rep_phone: session.profile?.phone ?? '',
     rep_email: session.user?.email ?? '',
-  }), [house, who.name, V.workspaceName, first, street, phone, email, session]);
+  }), [house, deal, who.name, V.workspaceName, first, street, phone, email, session]);
 
   // On arrival: a hand-off (the command bar's "text kara") names the channel
   // and wants the box focused; otherwise the channel you last used comes back.
@@ -100,7 +145,7 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
       }, 80);
       return () => clearTimeout(t);
     }
-    const stored = readChannel();
+    const stored = only ? null : readChannel();
     if (stored && stored !== V.composerTab) V.composerTabs.find((t) => t.label === stored)?.go();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [V.composerFocusSeq]);
@@ -108,7 +153,7 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
   // Remember the channel you pick.
   const lastTab = useRef(tab);
   const flushRef = useRef<(() => string) | null>(null);
-  useEffect(() => { if (lastTab.current !== tab) { lastTab.current = tab; saveChannel(tab); setPickerOpen(false); } }, [tab]);
+  useEffect(() => { if (lastTab.current !== tab) { lastTab.current = tab; if (!only) saveChannel(tab); setPickerOpen(false); } }, [tab, only]);
 
   // A draft per record. Switching records swaps the box's contents; typing saves.
   const draftPid = useRef<string | null>(null);
@@ -128,6 +173,8 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pid, composerText, subject]);
 
+  // Named on the send only when it is not the record's own contact.
+  const sendTo = alt ? { toName: alt.name, toPhone: alt.phone, toEmail: alt.email } : {};
   const blocked = tab === 'Email' && !email ? `Add an email address for ${first} under What we know to email them.`
     : tab === 'Text' && !phone ? `Add a phone number for ${first} under What we know to text them.` : '';
   const where = tab === 'Text' ? `Sends by text to ${phone || 'no number yet'}`
@@ -151,13 +198,13 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
         V.showToast('Note added', 'success');
       });
     } else {
-      void V.send(tab === 'Email' ? { subject: subject.trim() || street, text } : { text });
+      void V.send({ ...(tab === 'Email' ? { subject: subject.trim() || street } : {}), text, ...sendTo });
     }
     requestAnimationFrame(() => inputRef.current?.focus());
   };
   // The Text tab's send: the seller's goes through V.send, the buyer's through the record's own sender. Both carry the MMS urls.
   const sendText = async (body: string, mediaUrls: string[]): Promise<boolean> => {
-    if (!buyer) return V.send({ text: body, mediaUrls });
+    if (!buyer) return V.send({ text: body, mediaUrls, ...sendTo });
     V.sendBuyerMsg(body, mediaUrls);
     return true;
   };
@@ -178,22 +225,37 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
   // The template the phone's box was filled from, what it rendered to, and
   // facts saved from the blank-field notice since: a saved fact goes into the
   // box while the box is still the template as it went in.
-  const [picked, setPicked] = useState<{ t: MessageTemplate; text: string } | null>(null);
+  const [picked, setPicked] = useState<{ t: MessageTemplate; text: string; reportFields: Record<string, string> } | null>(null);
   const [filled, setFilled] = useState<Record<string, string>>({});
-  const fieldsNow = useMemo(() => ({ ...mergeFields, ...filled }), [mergeFields, filled]);
+  const fieldsNow = useMemo(() => ({ ...mergeFields, ...filled, ...picked?.reportFields }), [mergeFields, filled, picked]);
   const pickedGaps = picked && tab !== 'Note' && composerText.trim() ? blankFields([tab === 'Email' ? picked.t.subject : '', picked.t.body_text], fieldsNow) : [];
-  const onPick = (t: MessageTemplate, fields: Record<string, string> = fieldsNow) => {
+  const applyTemplate = (t: MessageTemplate, fields: Record<string, string>, reportFields: Record<string, string>) => {
     const text = renderMerge(t.body_text, fields);
     V.setComposerText(text);
     if (tab === 'Email' && t.subject) setSubject(renderMerge(t.subject, fields));
-    setPicked({ t, text });
+    setPicked({ t, text, reportFields });
     setPickerOpen(false);
     requestAnimationFrame(() => inputRef.current?.focus());
+  };
+  const templateRequest = useRef(0);
+  useEffect(() => () => { templateRequest.current++; }, [pid, tab, leadDeal]);
+  const onPick = async (t: MessageTemplate) => {
+    const request = ++templateRequest.current;
+    const fields = { ...mergeFields, ...filled };
+    if (buyer || tab !== 'Email' || !fieldsUsed(t.subject, t.body_text).includes('report_link')) return applyTemplate(t, fields, {});
+    const ids = V.liveIds;
+    if (ids?.sellerId == null || ids.dealId == null) return V.showToast('Open the deal you want to share.', 'error');
+    const draft = inputRef.current?.value;
+    const report = await comprReportLink(ids.workspaceId, ids.sellerId, 'seller', { dealId: ids.dealId, existingOnly: true });
+    if (request !== templateRequest.current || inputRef.current?.value !== draft) return;
+    if (!report.ok) return V.showToast(report.message, 'error');
+    const reportFields = { report_link: report.url };
+    applyTemplate(t, { ...fields, ...reportFields }, reportFields);
   };
   const takeFact = (name: string, value: string) => {
     const next = { ...filled, [name]: name === 'sqft' && /^\d+$/.test(value) ? Number(value).toLocaleString('en-US') : value };
     setFilled(next);
-    if (picked && composerText === picked.text) onPick(picked.t, { ...mergeFields, ...next });
+    if (picked && composerText === picked.text) applyTemplate(picked.t, { ...mergeFields, ...next, ...picked.reportFields }, picked.reportFields);
   };
   const gapNote = !buyer && pickedGaps.length ? (
     <MergeGapNotice blank={pickedGaps} where={street || 'this record'} onOpen={openFacts}
@@ -251,53 +313,80 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
     />
   ) : null;
 
-  // Phone: docked above the tab bar, as short as it can be. Send sits on the top row.
+  // Phone: docked above the tab bar. Shut, it is one row (channel, box, Send)
+  // so the record above keeps the screen. A tap on the box or the channel opens
+  // the channel tabs, Template, From and the send hint; Hide shuts it again.
   if (docked) {
-    const input: React.CSSProperties = { ...box, marginTop: '6px', width: '100%', minHeight: '42px' };
+    const expanded = dockOpen || logOpen || pickerOpen;
+    const input: React.CSSProperties = { ...box, marginTop: 0, flex: 1, minWidth: 0, width: 'auto', minHeight: '40px', maxHeight: '30dvh', padding: '9px 14px', borderRadius: '20px', fontSize: '16px', lineHeight: 1.35 };
+    const segBtn = (on: boolean): React.CSSProperties => ({ flex: 'none', height: '32px', padding: '0 10px', borderRadius: '6px', border: 0, cursor: 'pointer', fontSize: '13px', fontWeight: 600, whiteSpace: 'nowrap', ...(on ? { background: 'var(--surface, #fff)', color: 'var(--ink, #18181b)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' } : { background: 'transparent', color: 'var(--muted, #52525b)' }) });
+    const shut = () => { setDockOpen(false); setLogOpen(false); setPickerOpen(false); inputRef.current?.blur(); };
     return (
       <>
       {managerOverlay}
-      <div style={{ flex: 'none', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-        {picker}
+      <div className="rec-dock" data-open={expanded || undefined} style={{ flex: 'none', display: 'flex', flexDirection: 'column', minWidth: 0 }}>
+        {picker ? <div style={{ maxHeight: '45dvh', overflow: 'auto', background: 'var(--surface, #fff)' }}>{picker}</div> : null}
         <form data-testid="record-composer" aria-label={'Message ' + first} onSubmit={(e) => { e.preventDefault(); send(); }} onKeyDown={onKeys}
-          style={{ flex: 'none', borderTop: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)', padding: '8px 12px' }}>
-          {/* Wraps at 390px so Send drops under the channel tabs instead of off the screen. */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px', minWidth: 0 }}>
-            <div role="group" aria-label="Channel" style={{ display: 'inline-flex', gap: '2px', padding: '3px', background: 'var(--surface-2, #f4f4f5)', borderRadius: '8px', flex: 'none' }}>
-              {V.composerTabs.map((t) => (
-                <button key={t.label} type="button" aria-pressed={logOpen ? false : t.pressed} onClick={() => { setLogOpen(false); t.go(); }}
-                  style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: 0, cursor: 'pointer', fontSize: '12.5px', fontWeight: 600, ...(logOpen ? { background: 'transparent', color: 'var(--muted, #52525b)', boxShadow: 'none' } : { background: t.bg, color: t.color, boxShadow: t.shadow }) }}>
-                  {t.label}
+          style={{ flex: 'none', borderTop: '1px solid var(--divider, #e4e4e7)', background: 'var(--surface, #fff)', padding: '8px 12px', display: 'flex', flexDirection: 'column', gap: '6px', minWidth: 0 }}>
+          {expanded ? (
+            <>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                {/* Scrolls sideways before it ever pushes Template or Hide off the screen. */}
+                <div role="group" aria-label="Channel" style={{ display: 'flex', gap: '2px', padding: '3px', background: 'var(--surface-2, #f4f4f5)', borderRadius: '8px', minWidth: 0, overflowX: 'auto', scrollbarWidth: 'none' }}>
+                  {V.composerTabs.map((t) => (
+                    <button key={t.label} type="button" aria-pressed={logOpen ? false : t.pressed} onClick={() => { setLogOpen(false); t.go(); requestAnimationFrame(() => inputRef.current?.focus()); }} style={segBtn(!logOpen && !!t.pressed)}>
+                      {t.label}
+                    </button>
+                  ))}
+                  {/* Log call: the outcome picker, the desk's fourth tab, on the phone too. */}
+                  <button type="button" aria-pressed={logOpen} onClick={() => setLogOpen(true)} title="Log a call you made off CLOZR" style={segBtn(logOpen)}>
+                    Log call
+                  </button>
+                </div>
+                <div style={{ flex: 1 }} />
+                {templateBtn}
+                <button type="button" aria-label="Hide composer" title="Hide composer" onClick={shut} className="rec-press"
+                  style={{ flex: 'none', width: '36px', height: '36px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '8px', background: 'var(--surface, #fff)', color: 'var(--ink-3, #3f3f46)', cursor: 'pointer' }}>
+                  <ChevronDown size={16} aria-hidden />
                 </button>
-              ))}
-              {/* Log call: the outcome picker, the desk's fourth tab, on the phone too. */}
-              <button type="button" aria-pressed={logOpen} onClick={() => setLogOpen(true)} title="Log a call you made off CLOZR"
-                style={{ height: '32px', padding: '0 10px', borderRadius: '6px', border: 0, cursor: 'pointer', fontSize: '12.5px', fontWeight: 600, ...(logOpen ? { background: 'var(--surface, #fff)', color: 'var(--ink, #18181b)', boxShadow: '0 1px 2px rgba(0,0,0,.08)' } : { background: 'transparent', color: 'var(--muted, #52525b)' }) }}>
-                Log call
+              </div>
+              {!logOpen ? (
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  {tab === 'Text' ? <SmsFromPicker compact to={phone} style={{ flex: '0 1 auto', maxWidth: '62%' }} /> : null}
+                  {toPick}
+                  <div data-testid="composer-hint" title={blocked || where} style={{ flex: 1, minWidth: 0, fontSize: '11.5px', color: blocked ? 'var(--tx-amber, #b45309)' : 'var(--meta, #71717a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {blocked || (tab === 'Text' ? 'To ' + (phone || 'no number yet') : where)}
+                  </div>
+                </div>
+              ) : null}
+              {tab === 'Email' && !logOpen ? (
+                <input aria-label="Subject" placeholder={street || 'Subject'} value={subject} onChange={(e) => setSubject(e.target.value)} className="dc17"
+                  style={{ ...box, marginTop: 0, height: '40px', padding: '0 12px', fontSize: '16px' }} />
+              ) : null}
+            </>
+          ) : null}
+          {logOpen ? null : (
+            <div style={{ display: 'flex', alignItems: 'flex-end', gap: '6px', minWidth: 0 }}>
+              {expanded ? null : (
+                <button type="button" onClick={() => { setDockOpen(true); requestAnimationFrame(() => inputRef.current?.focus()); }} aria-label={'Channel: ' + tab + '. Change channel'}
+                  style={{ flex: 'none', height: '40px', padding: '0 8px 0 12px', display: 'inline-flex', alignItems: 'center', gap: '3px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '20px', background: 'var(--surface, #fff)', color: 'var(--ink-2, #27272a)', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}>
+                  {tab}<ChevronUp size={13} aria-hidden />
+                </button>
+              )}
+              <MentionField inputRef={inputRef} flushRef={flushRef} team={tab === 'Note' ? V.mentionTeam : NO_TEAM} className="dc17" value={composerText} onChange={V.setComposerText}
+                onFocus={() => setDockOpen(true)}
+                aria-label={tab === 'Email' ? 'Email to ' + first : tab === 'Text' ? 'Text to ' + first : 'Note on ' + first}
+                placeholder={tab === 'Note' ? 'Note, @ to mention' : tab === 'Text' ? 'Text ' + first : 'Email ' + first} rows={1} style={input} />
+              <button type="submit" className="dc3 rec-press" disabled={!!blocked} title={blocked || sendLabel} aria-label={sendLabel}
+                style={{ ...primaryBtn, flex: 'none', height: '40px', padding: '0 16px', borderRadius: '20px', opacity: blocked ? 0.5 : 1 }}>
+                {tab === 'Note' ? 'Save' : 'Send'}
               </button>
             </div>
-            {templateBtn}
-            {tab === 'Text' ? <SmsFromPicker compact /> : null}
-            <div style={{ flex: 1 }} />
-            <button type="submit" className="dc3 rec-press" disabled={!!blocked} title={blocked || undefined}
-              style={{ ...primaryBtn, flex: 'none', height: '36px', padding: '0 12px', opacity: blocked ? 0.5 : 1 }}>
-              {sendLabel}
-            </button>
-          </div>
-          <div data-testid="composer-hint" style={{ marginTop: '5px', fontSize: '11.5px', color: blocked ? 'var(--tx-amber, #b45309)' : 'var(--meta, #71717a)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {blocked || where}
-          </div>
-          {tab === 'Email' ? (
-            <input aria-label="Subject" placeholder={street || 'Subject'} value={subject} onChange={(e) => setSubject(e.target.value)} className="dc17"
-              style={{ ...input, height: '40px', padding: '0 12px', minHeight: 0 }} />
-          ) : null}
-          <MentionField inputRef={inputRef} flushRef={flushRef} team={tab === 'Note' ? V.mentionTeam : NO_TEAM} className="dc17" value={composerText} onChange={V.setComposerText}
-            aria-label={tab === 'Email' ? 'Email to ' + first : tab === 'Text' ? 'Text to ' + first : 'Note on ' + first}
-            placeholder={tab === 'Note' ? V.composerPlaceholder + ' @ to mention' : V.composerPlaceholder} rows={1} style={input} />
+          )}
         </form>
-        {logOpen ? <div style={{ flex: 'none', padding: '0 12px 8px', background: 'var(--surface, #fff)', maxHeight: '50vh', overflow: 'auto', borderTop: '1px solid var(--divider-2, #f0f0f1)' }}><LogCall V={V} kind={kind} /></div> : null}
+        {logOpen ? <div style={{ flex: 'none', padding: '0 12px 8px', background: 'var(--surface, #fff)', maxHeight: '50dvh', overflow: 'auto', borderTop: '1px solid var(--divider-2, #f0f0f1)' }}><LogCall V={V} kind={kind} /></div> : null}
         {/* Outside the send form: its quick fills are forms of their own. */}
-        {gapNote ? <div style={{ flex: 'none', padding: '0 12px 8px', background: 'var(--surface, #fff)', maxHeight: '40vh', overflow: 'auto' }}>{gapNote}</div> : null}
+        {gapNote ? <div style={{ flex: 'none', padding: '0 12px 8px', background: 'var(--surface, #fff)', maxHeight: '40dvh', overflow: 'auto' }}>{gapNote}</div> : null}
       </div>
       </>
     );
@@ -323,17 +412,19 @@ export function Composer({ V, inputRef, docked, kind = 'seller' }: { V: ClozrVie
     <>
     {managerOverlay}
     <div className="rec-compose" data-testid="record-composer-card">
-      <div role="tablist" aria-label="Compose" className="rec-compose-tabs">
+      {only ? null : <div role="tablist" aria-label="Compose" className="rec-compose-tabs">
         {TABS.map((t) => (
           <button key={t.key} type="button" role="tab" aria-selected={current === t.key} tabIndex={current === t.key ? 0 : -1} className="rec-compose-tab" onClick={() => pickTab(t.key)}>
             {t.icon}{t.label}
           </button>
         ))}
-      </div>
-      {logOpen ? (
+      </div>}
+      {toPick && !logOpen ? <div style={{ padding: '6px 12px 0' }}>{toPick}</div> : null}
+      {logOpen && !only ? (
         <LogCall V={V} kind={kind} />
       ) : tab === 'Email' ? (
-        <EmailCompose key={pid} V={V} mergeFields={mergeFields} onSent={V.reloadCrm}
+        // Keyed by the house too: Next onto a partner's other submission is the same contact, and kept the last house's subject.
+        <EmailCompose key={pid + '|' + (leadDeal ?? '') + '|' + (mergeFields.full_address ?? '')} V={V} mergeFields={mergeFields} onSent={V.reloadCrm}
           gaps={buyer ? { where: who.name } : {
             where: street || 'this record',
             open: openFacts,

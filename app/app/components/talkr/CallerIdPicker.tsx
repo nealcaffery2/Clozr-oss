@@ -47,15 +47,8 @@ export function callerIdLabel(me: MeDto | null): string {
   return n ? `Calling from ${formatPhone(n.phone_e164)}` : 'No number assigned to you yet';
 }
 
-export function CallerIdPicker({
-  me,
-  onChange,
-  compact = false,
-}: {
-  me: MeDto;
-  onChange: (next: MeDto) => void;
-  compact?: boolean;
-}) {
+/** The caller ID choices and the save, shared by the select (CallerIdPicker) and the console's menu (CallerIdMenu). */
+function useCallerIdChoice(me: MeDto, onChange: (next: MeDto) => void) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const session = useSession();
@@ -97,6 +90,67 @@ export function CallerIdPicker({
       setSaving(false);
     }
   }
+  // Local presence needs more than one live line to choose between.
+  const offersLocal = eligible.length > 1 || me.caller_id_mode === LOCAL;
+  return { saving, error, value, blockOf, currentBlock, select, offersLocal };
+}
+
+/**
+ * The same choices as a menu of buttons, for the console's "Calling and
+ * texting from" footer. `value` and `onPick` let the host show and take a
+ * pick of its own (the smart default for the number on screen); without them
+ * a pick saves the rep's setting, as the select does.
+ */
+export function CallerIdMenu({ me, onChange, value: shownValue, onPick, suggested }: {
+  me: MeDto;
+  onChange: (next: MeDto) => void;
+  value?: string;
+  onPick?: (next: string) => void;
+  /** The line the number on screen defaults to, and why. */
+  suggested?: { id: string; why: string } | null;
+}) {
+  const { saving, error, value: saved, blockOf, select, offersLocal } = useCallerIdChoice(me, onChange);
+  useLineNames();
+  const value = shownValue ?? saved;
+  const pick = (id: string) => (onPick ? onPick(id) : void select(id));
+  return (
+    <>
+      {lineGroups(me.org_numbers, me.id).map((g) => (
+        <div key={g.label} role="group" aria-label={g.label} style={{ display: 'contents' }}>
+          <span className="dcn-cidg">{g.label}</span>
+          {g.lines.map((n) => {
+            const blocked = blockOf(n);
+            return (
+              <button key={n.id} type="button" role="option" aria-selected={n.id === value} aria-disabled={!!blocked || saving} className="dcn-cido" onClick={() => { if (!blocked && !saving) pick(n.id); }}>
+                <b>{lineText(n, me.id)}</b>
+                <span className="dcn-meta">{blocked ?? (suggested?.id === n.id ? `Suggested · ${suggested.why}` : n.id === me.default_phone_number_id ? 'Your default number' : 'Calls and texts go out from this number')}</span>
+              </button>
+            );
+          })}
+        </div>
+      ))}
+      {offersLocal && (
+        <button type="button" role="option" aria-selected={value === LOCAL} aria-disabled={saving} className="dcn-cido" onClick={() => { if (!saving) pick(LOCAL); }}>
+          <b>Local presence</b>
+          <span className="dcn-meta">Picks a line in their area code · numbers you have not reached before</span>
+        </button>
+      )}
+      {me.org_numbers.length === 0 && <span className="dcn-cidg">No active numbers</span>}
+      {error && <span className="dcn-cidg" role="alert" style={{ color: 'var(--red)' }}>{error}</span>}
+    </>
+  );
+}
+
+export function CallerIdPicker({
+  me,
+  onChange,
+  compact = false,
+}: {
+  me: MeDto;
+  onChange: (next: MeDto) => void;
+  compact?: boolean;
+}) {
+  const { saving, error, value, blockOf, currentBlock, select, offersLocal } = useCallerIdChoice(me, onChange);
 
   // Whose each line is, by name (lib/line-names): re-renders when the names load.
   useLineNames();
@@ -128,7 +182,7 @@ export function CallerIdPicker({
           }}
         >
           {me.org_numbers.length === 0 && <option value="">No active numbers</option>}
-          {(eligible.length > 1 || me.caller_id_mode === LOCAL) && <option value={LOCAL}>Local presence · match the seller&apos;s area code</option>}
+          {offersLocal && <option value={LOCAL}>Local presence · match the seller&apos;s area code</option>}
           {lineGroups(me.org_numbers, me.id).map((g) => (
             <optgroup key={g.label} label={g.label}>
               {g.lines.map((n) => {

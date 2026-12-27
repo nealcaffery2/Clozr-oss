@@ -41,6 +41,7 @@ import { FUNDS_PREFIX, needsFunds } from '../_shared/tendlc.ts';
 import { newDigestTopics } from '../_shared/number-digest.ts';
 import { activeTalkrBinding, gateTalkrWrite, readTalkrOrg, TALKR_NOT_CONNECTED } from '../_shared/talkr-binding.ts';
 import { loadTalkrConnections } from '../_shared/talkr-connect.ts';
+import { NAMED_AREA } from '../_shared/caller-registry.ts';
 
 // deno-lint-ignore no-explicit-any
 type Any = any;
@@ -324,7 +325,7 @@ async function guard(admin: SupabaseClient, base: string, token: string, wsId: n
     const listed = n.cnam?.enabled ? String(n.cnam.name ?? '').trim() : '';
     const patch: Record<string, unknown> = {};
     if (Object.keys(want).length) patch.protection = want;
-    if (cnam && s.carrier_connected && !listed) patch.cnam = { enabled: true, name: cnam };
+    if (cnam && s.carrier_connected && !listed && NAMED_AREA.test(String(n.phone_e164 ?? ''))) patch.cnam = { enabled: true, name: cnam };
     if (Object.keys(patch).length) {
       const r = await talkr(base, token, `/v1/numbers/${encodeURIComponent(n.id)}/reputation`, { method: 'PATCH', body: JSON.stringify(patch) });
       if (r.ok) enforced++; else enforceErrors.push(`${label}: ${r.status} ${r.body?.error ?? ''}`.trim());

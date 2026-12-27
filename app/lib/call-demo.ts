@@ -6,7 +6,7 @@ import { segmentsFromText, normalizeSections, type CallSection, type CallSegment
 import { encodeWav } from './audio-wav';
 
 const TEXT = [
-  "Rep: Hi Kara, it's Taylor with Acme Homes. Got your text. Is now still good?",
+  "Rep: Hi Kara, it's Dana with Acme Homes. Got your text. Is now still good?",
   'Contact: Yes, perfect. I went over the offer with my brother last night.',
   'Rep: Great. What made you both start thinking about selling?',
   'Contact: Mom passed in the spring and neither of us lives in San Antonio anymore. We need to be out before September 30th.',
@@ -38,7 +38,11 @@ export const DEMO_SECTIONS: CallSection[] = normalizeSections({
 let url: string | null = null;
 /** A silent WAV the length of the demo call, made once per page. */
 export function demoCallAudio(): string | null {
+  return (url ??= newDemoCallAudio());
+}
+
+/** The same audio at an address of its own, for a player that revokes the one it was given. */
+export function newDemoCallAudio(): string | null {
   if (typeof window === 'undefined' || typeof URL.createObjectURL !== 'function') return null;
-  if (!url) url = URL.createObjectURL(new Blob([encodeWav(new Float32Array(DEMO_CALL_SECONDS * 4000), 4000)], { type: 'audio/wav' }));
-  return url;
+  return URL.createObjectURL(new Blob([encodeWav(new Float32Array(DEMO_CALL_SECONDS * 4000), 4000)], { type: 'audio/wav' }));
 }

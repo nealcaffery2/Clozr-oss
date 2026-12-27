@@ -5,7 +5,7 @@
 // blanks are drawn boxes, a TREC-style footer of initials, side-by-side and
 // stacked signature blocks, and a leaseback's "Seller (Tenant):" lines.
 import assert from 'node:assert/strict';
-import { assignRoles, classify, detectFields, sideOf, tidyLabel, whoIn, type Side, type TextItem } from '../lib/pdf-autodetect';
+import { assignRoles, classify, detectFields, sideOf, tidyLabel, whoIn, withFormFields, type Side, type TextItem } from '../lib/pdf-autodetect';
 import { isOutlined, type Shape } from '../lib/pdf-shapes';
 import { mergeOcr, wordsOf } from '../lib/pdf-ocr';
 import { autoMapText } from '../lib/doc-text-import';
@@ -248,6 +248,71 @@ ok('OCR words: one row per line, misreads and typed-in text dropped', () => {
   assert.equal(words[0].y, 100.25, 'on the baseline, in points');
   const merged = mergeOcr([fill(1, 'Unknown', 300, 101)], words);
   assert.deepEqual(merged.map((w) => `${w.str}${w.ocr ? '*' : ''}`), ['Unknown', 'Seller:*'], 'OCR of the typed-in "Unknown" is the same text twice');
+});
+
+ok('a contractor agreement: Company and Contractor side by side, their own address lines and initials', () => {
+  assert.equal(whoIn('Initials: Company'), 'company');
+  assert.equal(whoIn('signed by the Company'), 'company');
+  assert.equal(whoIn('the title company'), null);
+  assert.equal(whoIn('CONTRACTOR'), 'other');
+  const items = [
+    run(1, 'This Agreement is entered into as of ______________ (the "Effective Date")', 60, 100),
+    run(1, 'CONTRACTOR', 60, 150),
+    run(1, 'Street address', 60, 170), run(1, '____________________', 306, 170),
+    run(1, 'Post-termination residuals: ______ months', 60, 200),
+    run(2, 'COMPANY: Compr', 60, 600), run(2, 'CONTRACTOR', 306, 600),
+    run(2, 'Signature: ______________________', 60, 625), run(2, 'Signature: ______________________', 306, 625),
+    run(2, 'Date: __________________', 60, 650), run(2, 'Date: __________________', 306, 650),
+    run(2, 'Initials: Company ______ Contractor ______', 60, 700),
+  ];
+  const { found } = detectFields(items, [page, page], [], { name: 'Compr SDR ICA', kind: 'other' });
+  const at = (t: string) => found.filter((f) => f.type === t).map((f) => f.who);
+  assert.deepEqual(at('signature'), ['company', 'other'], 'the column heading says whose signature it is');
+  assert.deepEqual(at('date_signed'), ['company', 'other']);
+  assert.deepEqual(at('initials'), ['company', 'other'], 'a party name after an initials box is that party\'s initials');
+  const addr = found.find((f) => f.label === 'Street address');
+  assert.ok(addr && !addr.variable_key, 'the contractor\'s address is typed, not the property address');
+  assert.equal(found.find((f) => f.label === 'Date')?.variable_key, 'doc.date', '"entered into as of" is the date');
+  assert.equal(found.find((f) => /residuals/i.test(f.label ?? ''))?.type, 'number');
+  // Sent one time to a person filed as a seller: the contractor's boxes are theirs; nobody signs for the company, so its boxes stay off.
+  const one = assignRoles(found, [{ role: 'seller', label: 'Seller', party: 'seller' }], 'acquisition');
+  assert.deepEqual(one.filter((f) => f.type === 'signature').map((f) => f.role), ['seller']);
+  assert.equal(one.filter((f) => f.type === 'initials').length, 1);
+  // With a seller on the paper too, the lone signer is the seller, not the contractor.
+  const both = detectFields([...items, run(2, 'Seller Signature: ______________________', 60, 740)], [page, page], [], { name: 'x', kind: 'other' }).found;
+  assert.ok(!assignRoles(both, [{ role: 'seller', label: 'Seller', party: 'seller' }], 'acquisition').some((f) => f.type === 'initials'), 'the contractor is someone else');
+});
+
+ok('a fillable TREC form: its own boxes, read by the words after them', () => {
+  // "The parties to this contract are [A] (Seller) and [B] (Buyer)", TREC-named after the text before each box.
+  const box = (x: number, y: number, w: number, h = 12) => ({ page: 1, x: x / W, y: y / H, w: w / W, h: h / H });
+  const items = [
+    run(1, '1. PARTIES: The parties to this contract are', 60, 100), run(1, '(Seller) and', 300, 100), run(1, '(Buyer).', 470, 100),
+    run(1, 'Initialed for identification by Buyer', 60, 760), run(1, 'and Seller', 316, 760),
+  ];
+  const widgets = [
+    { ...box(240, 90, 58), kind: 'text' as const, name: '1. PARTIES: The parties to this contract are' },
+    { ...box(362, 90, 106), kind: 'text' as const, name: 'Seller) and' },
+    { ...box(250, 750, 30), kind: 'text' as const, name: 'Initialed for identification by Buyer' },
+    { ...box(282, 750, 30), kind: 'text' as const, name: 'undefined_8' },
+    { ...box(370, 750, 30), kind: 'text' as const, name: 'and Seller' },
+    { ...box(402, 750, 30), kind: 'text' as const, name: 'undefined_9' },
+    { ...box(60, 300, 10, 10), kind: 'checkbox' as const, name: 'Check Box2' },
+    { ...box(100, 320, 200), kind: 'text' as const, name: 'Text12' },
+  ];
+  // TREC draws its initials boxes, as the real form does.
+  const shapes: Shape[] = [250, 282, 370, 402].map((x) => ({ page: 1, kind: 'box', x, y: 750, w: 30, h: 12 }));
+  const { found } = detectFields(items, [page], shapes, { name: 'TREC One to Four', kind: 'psa' });
+  const out = withFormFields(found, widgets, { side: 'acquisition', kind: 'psa', items, pages: [page] });
+  const near = (x: number, y: number) => out.find((f) => Math.abs(f.x * W - x) < 2 && Math.abs(f.y * H - y) < 2);
+  assert.equal(near(240, 90)?.variable_key, 'seller.name', '"____ (Seller)" is the seller\'s name, whatever TREC named the box');
+  assert.equal(near(362, 90)?.variable_key, 'company.entity', '"____ (Buyer)" is us on a purchase');
+  assert.equal(near(250, 750)?.type, 'initials');
+  assert.equal(near(282, 750), undefined, 'Acme Homes buys as one entity: no second buyer initials');
+  assert.deepEqual([near(370, 750)?.who, near(402, 750)?.who], ['seller', 'seller2'], 'the box after the seller\'s initials is the second seller\'s');
+  assert.equal(near(60, 300)?.type, 'checkbox');
+  const plain = near(100, 320);
+  assert.ok(plain && plain.type === 'text' && !plain.variable_key && !plain.label, 'a box named "Text12" is plain text, nothing guessed');
 });
 
 console.log(`pdf-autodetect: ${n} groups passed`);

@@ -23,6 +23,7 @@ import { supabase } from '@/lib/supabase';
 import { STATE_NAMES, stateOfZip } from '@/lib/market-geo';
 import { citiesIn, countiesIn, formatPop, searchPlaces, type GeoPlace } from '@/lib/us-cities';
 import { fillBuyBoxGaps, type BuyerProfileSeed } from '@/lib/call-profile';
+import { X } from '@/lib/icons';
 
 const MINT = '#0A8560';
 const label: React.CSSProperties = { display: 'block', fontSize: '11.5px', color: 'var(--meta, #71717a)', fontWeight: 600, marginBottom: '5px' };
@@ -172,7 +173,7 @@ function ProfileDialog({ buyerId, seed, workspaceId, userId, onClose, onSaved, o
             <span style={{ fontSize: '12.5px', color: 'var(--meta, #71717a)' }}>{buyerId ? 'Saving re-matches this buyer against active inventory.' : 'Lands in Buyers and is matched against active dispo inventory right away.'}</span>
             <span style={{ flex: 1 }} />
             <button type="button" aria-label="Close" onClick={() => void requestClose()} style={{ border: 0, background: 'none', cursor: 'pointer', color: 'var(--meta, #71717a)', width: '28px', height: '28px', display: 'grid', placeItems: 'center' }}>
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              <X aria-hidden size={16} />
             </button>
           </div>
           {seed ? (
@@ -190,7 +191,7 @@ function ProfileDialog({ buyerId, seed, workspaceId, userId, onClose, onSaved, o
           {loading ? <p style={{ fontSize: '12.5px', color: 'var(--meta, #71717a)' }}>Loading…</p> : null}
           {tab === 'Profile' && !buyerId ? (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
-              <Text l="Buyer name *" v={f.name} on={(v) => set('name', v)} ph="Drew Collins" />
+              <Text l="Buyer name *" v={f.name} on={(v) => set('name', v)} ph="Jordan Hale" />
               <Text l="Company" v={f.company} on={(v) => set('company', v)} ph="Company" />
               <Select l="Type" v={f.buyer_type} on={(v) => set('buyer_type', v)} opts={BUYER_TYPES} />
               <Select l="Entity" v={f.entity_type} on={(v) => set('entity_type', v)} opts={ENTITY_TYPES} />
@@ -477,7 +478,7 @@ function Locations({ prefs, on }: { prefs: LocationPref[]; on: (p: LocationPref[
               <span>{p.type === 'state' ? STATE_NAMES[p.name] ?? p.name : p.name}{p.state && p.type !== 'state' ? <span style={{ color: 'var(--meta, #71717a)' }}> ({p.state})</span> : null}</span>
               <Toggle l="" v={!!p.restricted} on={(v) => on(prefs.map((x, j) => (j === i ? { ...x, restricted: v } : x)))} red />
               <span style={{ color: 'var(--meta, #71717a)', textTransform: 'capitalize' }}>{p.type}</span>
-              <button type="button" onClick={() => on(prefs.filter((_, j) => j !== i))} aria-label="Remove this location" title="Remove" style={{ border: 0, background: 'none', color: 'var(--meta, #71717a)', cursor: 'pointer', width: '24px', height: '24px', display: 'grid', placeItems: 'center' }}><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12" /></svg></button>
+              <button type="button" onClick={() => on(prefs.filter((_, j) => j !== i))} aria-label="Remove this location" title="Remove" style={{ border: 0, background: 'none', color: 'var(--meta, #71717a)', cursor: 'pointer', width: '24px', height: '24px', display: 'grid', placeItems: 'center' }}><X aria-hidden size={14} /></button>
             </div>
           ))}
           <div style={{ padding: '6px 10px', borderTop: '1px solid var(--divider-2, #f0f0f1)', textAlign: 'right' }}><button type="button" onClick={() => on([])} style={{ border: 0, background: 'none', color: 'var(--tx-hot, #dc2626)', fontSize: '11.5px', cursor: 'pointer' }}>Remove all locations</button></div>

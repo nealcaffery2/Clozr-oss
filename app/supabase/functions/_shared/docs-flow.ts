@@ -15,6 +15,7 @@
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { type Any, type Company, applySent, emailSigners, ensureTcCc, logContractFeed, logEvent, signUrl, signingSender } from './docs.ts';
 import { needsApproval, pendingApprovals, recipientType, sendTo } from './signing-order.ts';
+import { noticeEmail } from './emails.ts';
 import { codeText, delegatedRole, insertAt, normalizeDelivery, phoneE164, signingText, wantsEmail, wantsSms } from './docs-people.ts';
 import { sendResend, transactionalFrom } from './resend.ts';
 import { signingResendEnv } from './workspace-email.ts';
@@ -23,6 +24,7 @@ import { type BlacklistDb, loadBlocked, textBlock } from '../../../lib/blacklist
 import { carrierCheck, carrierReport } from '../../../lib/carrier-safe.ts';
 import { gateTalkrWrite, readTalkrOrg, TALKR_NOT_CONNECTED } from './talkr-binding.ts';
 import { textingBinding } from './talkr-connect.ts';
+import { BAD_NUMBER, phoneBlocked } from './contact-gate.ts';
 
 export const SIGNER_COLS = 'id, workspace_id, contract_id, role, label, name, email, phone, status, sort, recipient_type, token, delivery, seller_id, buyer_id, vendor_id, user_id, signed_at, viewed_at, view_seconds, reminder_count, last_reminded_at, approved_at, rejected_at, reject_reason, delegated_from, delegated_to, delegate_reason';
 
@@ -74,7 +76,9 @@ export async function textRecipient(
   admin: SupabaseClient, row: Record<string, Any>, to: { phone?: string | null; seller_id?: number | null; buyer_id?: number | null; vendor_id?: number | null },
   body: string, senderId: string | null | undefined,
   /** Who else calls this: the AI agent sends on a line picked like a plan text (ai-agent aiTextLine), contractsLine false. */
-  opts: { fromPhoneNumberId?: string | null; contractsLine?: boolean } = {},
+  /** `asked`: the person asked for this text (a signing code or link), so a do-not-call number still gets it; a wrong or dead number never does. */
+  /** `dnc: false`: skip imported do-not-call tags (AI agents); a STOP reply is still blocked by the blacklist and opt-outs. */
+  opts: { fromPhoneNumberId?: string | null; contractsLine?: boolean; asked?: boolean; dnc?: boolean } = {},
 ): Promise<TextResult> {
   const phone = phoneE164(to.phone);
   if (!phone) return { ok: false, reason: 'no mobile number' };
@@ -88,6 +92,8 @@ export async function textRecipient(
   if (!listed.ok) console.error('textRecipient', listed.message);
   const block = textBlock(listed, to);
   if (block) return { ok: false, reason: block };
+  // Marked wrong, dead on the carrier, or do-not-call (migration 475).
+  if (await phoneBlocked(admin, Number(row.workspace_id), phone, to, { dnc: opts.dnc ?? !opts.asked })) return { ok: false, reason: BAD_NUMBER };
   const { data: ws } = await admin.from('workspaces').select('settings, owner_id').eq('id', row.workspace_id).maybeSingle();
   const settings = (ws?.settings ?? {}) as Record<string, Any>;
   const wsId = Number(row.workspace_id);
@@ -144,7 +150,7 @@ export async function textRecipient(
 
 /** The access code by text, for a recipient whose delivery is sms or both. */
 export async function textCode(admin: SupabaseClient, row: Record<string, Any>, signer: Any, company: Company, code: string): Promise<TextResult> {
-  return textRecipient(admin, row, signer, codeText(company.name, String(row.name ?? ''), code), row.created_by ?? null);
+  return textRecipient(admin, row, signer, codeText(company.name, String(row.name ?? ''), code, company.brand), row.created_by ?? null, { asked: true });
 }
 
 // -------------------------------------------------------------- deliveries
@@ -161,7 +167,7 @@ async function emailApprovers(admin: SupabaseClient, company: Company, row: Reco
     const ok = await sendResend({
       to: s.email, from: from.from, subject: `Approval needed: ${row.name}`,
       text: `${who ? `${who}, ` : ''}${row.name} needs your approval before it goes out for signature.\n\nReview it: ${s.url}\n\nApprove or reject it from that page (or from the Contracts screen in CLOZR).`,
-      html: `<p>${who ? `${esc(who)}, ` : ''}<strong>${esc(String(row.name))}</strong> needs your approval before it goes out for signature.</p><p><a href="${esc(s.url)}" style="display:inline-block;background:#0A8560;color:#fff;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:600">Review and approve</a></p><p style="color:#71717a;font-size:13px">You can approve or reject it from that page, or from the Contracts screen in CLOZR.</p>`,
+      html: noticeEmail(company, { heading: String(row.name), body: `${who ? `${who}, this` : 'This'} needs your approval before it goes out for signature. You can approve or reject it from the page, or from the Contracts screen in CLOZR.`, button: { label: 'Review and approve', url: s.url } }),
       replyTo: company.email || null, tags: { kind: 'signing_approval' },
     }, env);
     if (ok) sent++;
@@ -189,7 +195,7 @@ export async function deliverLinks(
       : await emailSigners(ctx.company, String(row.name), opts.message ?? row.message ?? null, mail, { reminder: opts.reminder, expiresAt: row.expires_at, cc, contractId: row.id, env: mailEnv, sender });
   }
   for (const s of withUrl.filter((x) => wantsSms(x))) {
-    const r = await textRecipient(admin, row, s, signingText({ company: ctx.company.name, name: s.name, doc: String(row.name ?? ''), url: s.url, reminder: opts.reminder, approve: opts.approve }), ctx.senderId ?? null);
+    const r = await textRecipient(admin, row, s, signingText({ company: ctx.company.name, brand: ctx.company.brand, name: s.name, doc: String(row.name ?? ''), url: s.url, reminder: opts.reminder, approve: opts.approve }), ctx.senderId ?? null, { asked: true });
     if (r.ok) out.texted++;
     else out.failed.push({ id: s.id, reason: r.reason });
   }

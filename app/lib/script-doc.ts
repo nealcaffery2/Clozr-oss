@@ -84,6 +84,14 @@ export function mergeFieldsFor(record: ClozrRecord | null, rep: { name?: string 
       last_purchase: fact(record, 'Last purchase'), deal_property: fact(record, 'On deal').replace(/\s*\([^)]*\)\s*$/, ''),
       asking: fact(record, 'Latest offer'),
     });
+    // Called about one deal: the pitch script reads that house, not the one they are already on.
+    const pitch = record.pitch;
+    if (pitch) {
+      Object.assign(out, {
+        deal_property: pitch.address, asking: pitch.price, arv: pitch.arv,
+        beds_baths: pitch.bedsBaths, sqft: pitch.sqft, condition: pitch.condition,
+      });
+    }
   }
   for (const [k, v] of Object.entries(extra)) if (v && v.trim()) out[k] = v;
   return out;

@@ -6,11 +6,12 @@
  * Every list runs on Talkr's server as a `parallel` campaign (talkr
  * docs/dialers.md §4), one to ten lines: Talkr picks who rings next
  * (suppression, the per-day cap and the lead's calling window are its
- * selection-time rules), REST-dials the lines with machine detection, and
- * rings this browser only when a person answers. The first answer is the
- * rep's; a second answer hears the rep's recording; machines hear it too. One
- * line is the same path with one seller at a time, which is what makes AMD
- * and the drop work on every call instead of only on batches.
+ * selection-time rules), REST-dials the lines, and rings this browser the
+ * moment anyone answers. The first answer is the rep's; a second answer hears
+ * the rep's recording. Machine detection runs behind the call, so nobody who
+ * picks up waits on it: when it hears a beep Talkr plays the recording to the
+ * machine and frees this line (lib/softphone.ts skips the wrap-up). One line
+ * is the same path with one seller at a time.
  *
  * Power is the rep pressing Next. Predictive presses it for them, with a
  * short countdown they can stop, and slows down before the abandonment cap
@@ -36,8 +37,8 @@ import { refusalText, type Softphone } from '@/lib/softphone';
 import { TalkrError } from '@/lib/talkr';
 import { openMic } from '@/lib/phone-audio';
 import {
-  ABANDON_CAP_PERCENT, STARTING_LINES, clampLines, isListCampaign, lineEvent, lineFromLabel, lineIsLive, lineStateFromStatus,
-  nextLineState, paceLines, sessionStats, winnerLine, type DialLine, type DialMode, type SessionStats,
+  ABANDON_CAP_PERCENT, MAX_LINES_PER_REP, STARTING_LINES, clampLines, isListCampaign, lineEvent, lineFromLabel, lineIsLive, lineStateFromReport, lineStateFromStatus,
+  nextLineState, paceLines, sessionStats, winnerLine, type DialLine, type DialMode, type LineState, type SessionStats,
 } from '@/lib/power-dialer';
 import { emptyTally, outcomeForDisposition, tallyOutcome, type SessionTally } from '@/lib/dial-session';
 import type { OutcomeKey } from '@/lib/call-outcomes';
@@ -170,6 +171,8 @@ export type PowerDialer = {
   busy: boolean;
   /** Lines per batch as the session runs them now (pacing can lower it between batches). */
   lineCount: number;
+  /** The server's cap on lines for this session (abandonment pacing), or null when it has none. */
+  lineLimit: number | null;
   /** Change the lines per batch for the next Next. */
   setLineCount: (n: number) => Promise<void>;
   /** Machine detection on the seller leg: off, and a machine rings through to the rep. */
@@ -221,6 +224,7 @@ export const EMPTY_POWER_DIALER: PowerDialer = {
   error: null,
   busy: false,
   lineCount: STARTING_LINES,
+  lineLimit: null,
   setLineCount: async () => undefined,
   amd: true,
   setAmd: async () => undefined,
@@ -243,6 +247,9 @@ export const EMPTY_POWER_DIALER: PowerDialer = {
   refresh: () => undefined,
   reloadCampaigns: () => undefined,
 };
+
+/** A session older than this was left behind, not paused: adopting it ends it. */
+const STALE_SESSION_MS = 12 * 60 * 60 * 1000;
 
 export function usePowerDialer({
   enabled,
@@ -278,6 +285,15 @@ export function usePowerDialer({
   const [session, setSession] = useState<DialSessionDto | null>(null);
   const [campaign, setCampaign] = useState<CampaignDto | null>(null);
   const [pickedMode, setPickedMode] = useState<DialMode | null>(null);
+  /** Latest values for the timers and waits that outlive a render. */
+  const modeRef = useRef<DialMode | null>(null);
+  const sessionStateRef = useRef<string | null>(null);
+  const phaseRef = useRef(sp.phase);
+  const dialSeq = useRef(0);
+  /** The dialSeq of the batch whose leg is parked (Talkr rang it with the batch), or 0. */
+  const hotBatch = useRef(0);
+  const nextRef = useRef<PowerDialer['next'] | null>(null);
+  useEffect(() => { modeRef.current = pickedMode; sessionStateRef.current = session?.state ?? null; phaseRef.current = sp.phase; });
   const [card, setCard] = useState<LeadCardDto | null>(null);
   const [campaigns, setCampaigns] = useState<CampaignDto[]>([]);
   const [remaining, setRemaining] = useState<number | null>(null);
@@ -350,6 +366,22 @@ export function usePowerDialer({
         if (!live) return;
         setSession(found);
         if (!found) {
+          setCampaign(null);
+          setCard(null);
+          setRemaining(null);
+          setLines([]);
+          setUpNext([]);
+          return;
+        }
+        // A session nobody ended (a closed tab, a laptop lid) is not a session
+        // to pick up tomorrow: it would block every new start with "a session
+        // is already running", and its list is a day stale. End it here.
+        // ponytail: age only. If shifts ever run past 12 hours, end on "no call in N hours" instead.
+        if (Date.now() - Date.parse(found.started_at) > STALE_SESSION_MS) {
+          await api.dialSessionAction(found.id, 'end').catch(() => null);
+          if (!live) return;
+          forgetMode(found.campaign_id);
+          setSession(null);
           setCampaign(null);
           setCard(null);
           setRemaining(null);
@@ -469,9 +501,76 @@ export function usePowerDialer({
   const spBridge = sp.awaitBridge;
   const spCancelBridge = sp.cancelBridgeWait;
   const spRetarget = sp.retarget;
+  const spRepark = sp.repark;
+  /** The call the softphone's leg is on, for asking Talkr about that line and not only the batch's winner. */
+  const onLine = useRef<string | null>(null);
+  const onLineId = sp.call?.id ?? null;
+  useEffect(() => { onLine.current = onLineId; }, [onLineId]);
   const currentId = session?.id ?? null;
   /** The last batch Next rang, with each line's card, so `bridged` can put the right person on screen. */
   const batchRef = useRef<{ call: CallDto; card: LeadCardDto | null }[]>([]);
+
+  /** The line of the batch already put on screen as the rep's call, so the stream and a resync do not both open it. */
+  const shownWinner = useRef<string | null>(null);
+
+  /** Move one line of the panel to what Talkr says it is now. */
+  const moveLine = useCallback((callId: string, incoming: LineState) => {
+    setLines((prev) => {
+      const i = prev.findIndex((l) => l.callId === callId);
+      if (i < 0) return prev;
+      const state = nextLineState(prev[i]!.state, incoming);
+      if (state === prev[i]!.state) return prev;
+      const copy = prev.slice();
+      const next = { ...prev[i]!, state, since: Date.now() };
+      copy[i] = next;
+      if (state === 'no_answer' || state === 'busy' || state === 'machine' || state === 'abandoned') {
+        queueMicrotask(() => onLinesDialed?.([next]));
+      }
+      return copy;
+    });
+  }, [onLinesDialed]);
+
+  /** Talkr named the line this browser is on: that person is the call on screen, not whichever the batch listed first. */
+  const showWinner = useCallback((callId: string) => {
+    if (shownWinner.current === callId) return;
+    const won = batchRef.current.find((l) => l.call.id === callId);
+    if (!won) return;
+    shownWinner.current = callId;
+    setCard(won.card);
+    spRetarget(won.call);
+    onCallOpened?.(won.call);
+  }, [spRetarget, onCallOpened]);
+
+  /**
+   * Ask Talkr where each line of the batch stands. The stream says the same
+   * things as they happen, but it reconnects about every 30 seconds and drops
+   * whatever fires meanwhile: a lost "that was a machine" opened a wrap-up for
+   * a call nobody was on, and the panel sat on "Dialing" (2026-11-24). Returns
+   * what answered the line this browser is on, for the softphone's wrap-up
+   * decision, or null when Talkr named no winner.
+   */
+  const resync = useCallback(async (final = false) => {
+    if (!currentId) return null;
+    const detail = await api.getDialSession(currentId).catch(() => null);
+    const report = (detail?.lines ?? []).filter((r) => batchRef.current.some((l) => l.call.id === r.id));
+    if (report.length === 0) return null;
+    for (const r of report) {
+      const state = lineStateFromReport(r);
+      if (state) moveLine(r.id, state);
+    }
+    const won = report.find((r) => r.winner) ?? null;
+    // The line this browser is on. A machine Talkr let go while other lines
+    // still ring is no longer the winner, and the rep's leg is waiting again:
+    // the stream says so (`parked`), and this is for when it was lost.
+    const mine = onLine.current ? report.find((r) => r.id === onLine.current) ?? null : null;
+    if (!final && mine && !mine.winner && lineStateFromReport(mine) === 'machine' && detail?.agent_leg === 'up') spRepark(mine.id);
+    // `final`: the leg just ended and the softphone is asking what it was. A
+    // wrap-up has to open on the person who was on it, even if the stream
+    // never said who. Any other time, only a line still up takes the screen.
+    if (won && (final || lineStateFromReport(won) === 'talking')) showWinner(won.id);
+    const asked = (final ? mine : null) ?? won;
+    return asked ? { answeredBy: asked.answered_by, abandoned: asked.abandoned } : null;
+  }, [currentId, moveLine, showWinner, spRepark]);
 
   const cancelCountdown = useCallback(() => {
     if (countdownTimer.current) clearInterval(countdownTimer.current);
@@ -494,6 +593,7 @@ export function usePowerDialer({
     const mic: Promise<MediaStream | null> = openMic(true);
     let handed = false;
     // A batch still waiting on an answer is over: this press is the next one.
+    const seq = ++dialSeq.current;
     spCancelBridge();
     try {
       const result = await act(async () => {
@@ -550,37 +650,54 @@ export function usePowerDialer({
         card: l.card ?? null,
       }));
       setLines(dialed);
+      shownWinner.current = null;
       batchRef.current = (result.lines ?? []).map((l) => ({ call: l.call, card: l.card ?? null }));
       onLinesDialed?.(dialed);
       if (campaign) loadUpNext(campaign.id);
       // Before the leg, so the screen is on the call while it is still ringing.
       onCallOpened?.(line.call);
       try {
-        // Talkr dialled the lines itself and rings this browser only when
-        // someone answers: wait for that invite.
-        await spBridge(line.call, mic);
+        // Talkr dialled the lines itself. It rings this browser when someone
+        // answers, or, where the org has the parked leg on, as soon as the
+        // softphone asks: that leg waits on Talkr's side and the seller who
+        // answers is put straight onto it, with no ring and pick-up between.
+        hotBatch.current = 0;
+        const batch = result.batch_id;
+        await spBridge(line.call, mic, {
+          ring: batch
+            ? () => api.ringAgentLeg(currentId, batch).then((r) => {
+                if (r.agent_leg && seq === dialSeq.current) hotBatch.current = seq;
+                return r.agent_leg;
+              })
+            : undefined,
+          settle: () => resync(true),
+        });
         handed = true;
       } catch (err) {
         // Nobody on the batch answered (or the rep moved on): the lines panel
         // already says so, and the screen comes back off a call nobody is on.
-        if ((err as { code?: string }).code !== 'no_answer') {
-          setError(err instanceof Error ? err.message : 'Could not open the call in this browser.');
-        }
+        const rangOut = (err as { code?: string }).code === 'no_answer';
+        if (!rangOut) setError(err instanceof Error ? err.message : 'Could not open the call in this browser.');
         onCallFailed?.();
+        // Predictive keeps dialing when a whole batch rings out. There is no
+        // call to wrap up, so nothing else would press Next. Not when the rep
+        // called the wait off (Next again, Pause, End): that bumps dialSeq.
+        if (rangOut && seq === dialSeq.current && modeRef.current === 'predictive') void nextRef.current?.({ auto: true });
       }
     } finally {
       // The softphone keeps the stream until hangup once the leg is up.
       // Stopping it here, while the call is live, is what leaves the mic on.
       if (!handed) void mic.then((s) => s?.getTracks().forEach((t) => t.stop()));
     }
-  }, [act, currentId, extensionHasPhone, spBridge, spCancelBridge, onCallOpened, onCallFailed, onLinesDialed, campaign, orgNumbers, loadUpNext]);
+  }, [act, currentId, extensionHasPhone, spBridge, spCancelBridge, onCallOpened, onCallFailed, onLinesDialed, campaign, orgNumbers, loadUpNext, resync]);
 
   const dialRef = useRef(dial);
   useEffect(() => { dialRef.current = dial; }, [dial]);
 
   const next = useCallback<PowerDialer['next']>(async (opts) => {
-    cancelCountdown();
-    if (!opts?.auto) return dial();
+    if (!opts?.auto) { cancelCountdown(); return dial(); }
+    // Two things can ask for the same automatic press (a saved outcome, a batch that rang out): one count.
+    if (countdownTimer.current) return;
     // Predictive's own press: a short count the rep can stop with Pause or End.
     setCountdown(AUTO_NEXT_SECONDS);
     let left = AUTO_NEXT_SECONDS;
@@ -590,14 +707,18 @@ export function usePowerDialer({
       if (countdownTimer.current) clearInterval(countdownTimer.current);
       countdownTimer.current = null;
       setCountdown(null);
+      // The count is three seconds of somebody else's time: a call picked up
+      // or placed meanwhile, or a pause, means this press no longer stands.
+      if (sessionStateRef.current !== 'active' || phaseRef.current !== 'idle') return;
       void dialRef.current();
     }, 1000);
   }, [cancelCountdown, dial]);
+  useEffect(() => { nextRef.current = next; }, [next]);
 
   const action = useCallback(
     (kind: 'pause' | 'resume' | 'end') => async () => {
       if (!currentId) return;
-      if (kind !== 'resume') { spCancelBridge(); cancelCountdown(); }
+      if (kind !== 'resume') { dialSeq.current += 1; spCancelBridge(); cancelCountdown(); }
       const result = await act(() => api.dialSessionAction(currentId, kind));
       if (!result) return;
       setSession(kind === 'end' ? null : result.session);
@@ -663,6 +784,19 @@ export function usePowerDialer({
   // duration and disposition once the leg has dropped. The talk clock counts
   // this browser's leg: the far end answered at `startedAt`, hung up at `endedAt`.
   const phase = sp.phase;
+  // A session leg that ended with nobody ever on it is not a call. The screen
+  // went onto it when the batch dialed (onCallOpened) and has to come back
+  // off. dial()'s catch does that for a leg that never arrived; a parked leg
+  // is up from the start, so its end (the batch rang out, was called off, or
+  // Talkr let it go) is only seen here. Without this the page sat on "On the
+  // line with" someone who never answered, Next locked, until the rep pressed
+  // End (2026-11-24, every batch that rang out with the parked leg on).
+  const lastPhase = useRef(phase);
+  useEffect(() => {
+    const was = lastPhase.current;
+    lastPhase.current = phase;
+    if (currentId && phase === 'idle' && (was === 'ringing' || was === 'connecting')) onCallFailed?.();
+  }, [phase, currentId, onCallFailed]);
   const wasInCall = useRef(false);
   /** The call on screen has been counted once (at wrap-up, or at idle when wrap-up was skipped). */
   const counted = useRef(false);
@@ -697,34 +831,46 @@ export function usePowerDialer({
     return onTalkrEvent((e) => {
       const hit = lineEvent(e);
       if (!hit) return;
-      // Talkr named the line it is bridging to this browser: that person is
-      // the call on screen, not whichever line the batch listed first.
-      if (hit.state === 'talking' && e.type === 'session.updated') {
-        const won = batchRef.current.find((l) => l.call.id === hit.callId);
-        if (won) {
-          setCard(won.card);
-          spRetarget(won.call);
-          onCallOpened?.(won.call);
-        }
-      }
-      setLines((prev) => {
-        const i = prev.findIndex((l) => l.callId === hit.callId);
-        if (i < 0) return prev;
-        const state = nextLineState(prev[i]!.state, hit.state);
-        if (state === prev[i]!.state) return prev;
-        const copy = prev.slice();
-        copy[i] = { ...prev[i]!, state, since: Date.now() };
-        return copy;
-      });
+      if (hit.state === 'talking' && e.type === 'session.updated') showWinner(hit.callId);
+      moveLine(hit.callId, hit.state);
     });
-  }, [enabled, currentId, spRetarget, onCallOpened]);
+  }, [enabled, currentId, moveLine, showWinner]);
+
+  // The stream is not the only way the panel hears about a line: while a
+  // batch is out, and the moment this browser is put on a call, Talkr is asked.
+  // A line the rep is talking on is asked about for its first seconds only,
+  // which is when a machine verdict lands; not every 2.5s of a long call.
+  const batchLive = lines.some((l) => (l.state === 'talking' ? now - l.since < 15_000 : lineIsLive(l.state)));
+  useEffect(() => {
+    if (!enabled || !currentId || !batchLive) return;
+    const t = setInterval(() => void resync(), 2_500);
+    return () => clearInterval(t);
+  }, [enabled, currentId, batchLive, resync]);
+  useEffect(() => {
+    if (!enabled || !currentId) return;
+    if (sp.phase === 'in_call') { void resync(); return; }
+    // The seller's leg outlives the rep's by a second or two, and nothing asks
+    // after the first seconds of a call: the line read "On the line" with its
+    // clock running all through the wrap-up.
+    if (sp.phase !== 'wrapup') return;
+    const t = setTimeout(() => void resync(), 3_000);
+    return () => clearTimeout(t);
+  }, [enabled, currentId, sp.phase, resync]);
 
   // Every line of the batch is at an outcome and none was bridged here: stop
   // waiting for an invite that is not coming, so Next is free again.
   useEffect(() => {
-    if (lines.length === 0 || sp.phase !== 'connecting') return;
+    if (lines.length === 0 || (sp.phase !== 'connecting' && sp.phase !== 'ringing')) return;
     if (lines.some((l) => lineIsLive(l.state))) return;
+    // Read before the cancel: a parked leg ends inside it.
+    const parkedRangOut = sp.phase === 'ringing' && hotBatch.current !== 0 && hotBatch.current === dialSeq.current;
     spCancelBridge();
+    // A parked leg's wait resolved the moment it was rung, so its ring-out is
+    // seen here and not in dial()'s catch: predictive presses Next from here.
+    if (parkedRangOut) {
+      hotBatch.current = 0;
+      if (modeRef.current === 'predictive') void nextRef.current?.({ auto: true });
+    }
   }, [lines, sp.phase, spCancelBridge]);
 
   // The tally: outcomes the rep saved, keyed by the number rung so one call counts once.
@@ -742,7 +888,10 @@ export function usePowerDialer({
   }, [logOutcome]);
 
   const dialMode: DialMode = pickedMode ?? (campaign?.mode === 'progressive' || campaign?.mode === 'predictive' ? 'predictive' : 'power');
-  const lineCount = clampLines(campaign?.settings.parallelLines ?? STARTING_LINES);
+  // Talkr pins a session to fewer lines once abandonment nears the cap (dial_sessions.current_line_limit):
+  // the number on screen is what the next batch will really ring.
+  const lineLimit = session?.line_limit ?? null;
+  const lineCount = clampLines(Math.min(campaign?.settings.parallelLines ?? STARTING_LINES, lineLimit ?? MAX_LINES_PER_REP));
   const amd = campaign?.settings.amdEnabled ?? true;
   const stats = useMemo(() => sessionStats({
     dialed: session?.dialed ?? 0,
@@ -761,13 +910,13 @@ export function usePowerDialer({
     () =>
       enabled
         ? {
-            session, campaign, dialMode, card, campaigns, remaining, lines, winner, idle, error, busy, lineCount, setLineCount, amd, setAmd,
+            session, campaign, dialMode, card, campaigns, remaining, lines, winner, idle, error, busy, lineCount, lineLimit, setLineCount, amd, setAmd,
             stats, tally, upNext, countdown, cancelCountdown, summary, dismissSummary, start, machines, capNote, next, pause, resume, end,
             logOutcome, logDisposition, refresh, reloadCampaigns,
           }
         : EMPTY_POWER_DIALER,
     [
-      enabled, session, campaign, dialMode, card, campaigns, remaining, lines, winner, idle, error, busy, lineCount, setLineCount, amd, setAmd,
+      enabled, session, campaign, dialMode, card, campaigns, remaining, lines, winner, idle, error, busy, lineCount, lineLimit, setLineCount, amd, setAmd,
       stats, tally, upNext, countdown, cancelCountdown, summary, dismissSummary, start, machines, capNote, next, pause, resume, end,
       logOutcome, logDisposition, refresh, reloadCampaigns,
     ],

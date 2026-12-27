@@ -118,6 +118,8 @@ export type SendEmailInput = {
   cc?: string; bcc?: string;
   /** Files: uploaded for this send, already on a deal, or on stored email (a forward). 18 MB in all. */
   attachments?: OutgoingFile[]; deal_file_ids?: number[]; email_attachment_ids?: number[];
+  /** Written from a template: sent in the Acme Homes frame with the logo (_shared/emails.ts brandedEmail). */
+  branded?: boolean;
   /** Read receipt and counted links. On by default for one-to-one mail. */
   track?: boolean;
   /** File it on this deal rather than the one the address points at. */
@@ -176,6 +178,24 @@ export type SendEmailResult = {
 /** One email from the signed-in member's own Gmail, logged on the record it was to. */
 export const sendEmail = (workspaceId: number, input: SendEmailInput) =>
   call<SendEmailResult>('google-sync', { workspace_id: workspaceId, action: 'send_email', ...input });
+
+/**
+ * The member's own Gmail signature (HTML), or null when Gmail has none or the
+ * connection cannot read it. Fetched once per workspace per page load: every
+ * composer opened after that signs at once. A failed read is not cached.
+ */
+const sigCache = new Map<number, Promise<string | null>>();
+export function gmailSignature(workspaceId: number): Promise<string | null> {
+  const hit = sigCache.get(workspaceId);
+  if (hit) return hit;
+  const p = call<{ ok?: boolean; signature: string | null }>('google-sync', { workspace_id: workspaceId, action: 'signature' })
+    .then((r) => {
+      if (!r.ok || r.data.ok === false) { sigCache.delete(workspaceId); return null; }
+      return r.data.signature ?? null;
+    }, () => { sigCache.delete(workspaceId); return null; });
+  sigCache.set(workspaceId, p);
+  return p;
+}
 
 /** Upload a file from the composer, ready to attach. Kept under ws/<workspace>/email/outgoing/. */
 export async function uploadOutgoing(workspaceId: number, file: File): Promise<Result<OutgoingFile>> {

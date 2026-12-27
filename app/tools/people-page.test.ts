@@ -1,7 +1,7 @@
 // npx tsx tools/people-page.test.ts
 // serverFilters: which lists and filters the server pages, and what it is asked.
 import assert from 'node:assert/strict';
-import { serverFilters } from '../lib/people-page.ts';
+import { mergeNear, serverFilters, wantsNear } from '../lib/people-page.ts';
 import { PICK_SEP } from '../lib/multi-filter.ts';
 
 const base = {
@@ -57,5 +57,17 @@ assert.deepEqual([byName.sort, byName.dir], ['name', 'asc']);
 const oldest = serverFilters({ ...base, pf: pf({ sort: 'Oldest' }) })!;
 assert.deepEqual([oldest.sort, oldest.dir], ['touch', 'asc']);
 assert.equal(serverFilters({ ...base, pf: pf({ sort: 'ARV (high to low)' }) }), null);
+
+
+// Few exact hits on a search's first page: the near misses are read and listed under them.
+assert.equal(wantsNear({ terms: ['jad', 'akawi'] }, 0, { total: 0 }), true);
+assert.equal(wantsNear({ terms: ['smith'] }, 0, { total: 40 }), false, 'plenty of exact hits');
+assert.equal(wantsNear({ terms: ['jad'] }, 1, { total: 3 }), false, 'first page only');
+assert.equal(wantsNear({}, 0, { total: 0 }), false, 'no search');
+assert.equal(wantsNear({ terms: ['jad'], near: true }, 0, { total: 0 }), false, 'already near');
+const row = (id: number) => ({ id } as never);
+const merged = mergeNear({ total: 2, rows: [row(1), row(2)] }, { total: 3, rows: [row(2), row(3), row(4)] }, 3);
+assert.deepEqual(merged.rows!.map((r) => (r as { id: number }).id), [1, 2, 3], 'exact first, no repeats, a page at most');
+assert.equal(merged.total, 3);
 
 console.log('people-page ok');

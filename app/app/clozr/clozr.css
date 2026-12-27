@@ -80,7 +80,7 @@ a.clozr-contact:hover{text-decoration:underline}
 @keyframes notifCheck{0%{transform:scale(.25)}55%{transform:scale(1.14)}100%{transform:scale(1)}}
 
 /* Product-coloured buttons are gone (DESIGN.md §2: product colours are marks,
-   never action fills). The Genius button keeps its hover while it lasts. */
+   never action fills). The buyer button keeps its hover while it lasts. */
 .clozr-genius-btn:hover{background:var(--c-genius-2) !important;border-color:var(--c-genius-2) !important}
 
 /* Workspace and list placeholders. The chrome is already there; the rows
@@ -141,3 +141,6 @@ a.clozr-contact:hover{text-decoration:underline}
 @media (prefers-reduced-motion:reduce){.clozr-thread-earlier{animation:none}}
 /* A phone keeps the fold to one line; the first message's time shows when it opens. */
 @media (max-width:480px){.clozr-thread-since{display:none}}
+/* Long text in a table column (notes, due diligence, motivation, any Podio field) wraps as a paragraph
+   inside the column instead of running off as one line you have to copy out to read. */
+.cz-wrap{display:block;min-width:200px;max-width:320px;white-space:normal;overflow-wrap:break-word;line-height:1.4;padding:6px 0}

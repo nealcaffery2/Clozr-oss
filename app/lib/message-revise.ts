@@ -4,7 +4,7 @@
 // carrier review a message gets before a push launches. No imports beyond
 // carrier-safe, so the message-revise edge function reads the same file.
 
-import { type CarrierCheck, type CarrierFinding, carrierCheck } from './carrier-safe.ts';
+import { type CarrierCheck, type CarrierFinding, PLAIN_TO, carrierCheck } from './carrier-safe.ts';
 
 /** Every {{field}} in a message, in order, each once. */
 export function mergeTokens(text: string): string[] {
@@ -77,12 +77,14 @@ export function reviewMessage(label: string, target: string, channel: 'sms' | 'e
     const all = text.match(new RegExp(word, 'gi'))?.length ?? 0;
     return all > 0 && (text.match(new RegExp(`\\b(?:not|no|never)\\s+${word}`, 'gi'))?.length ?? 0) >= all;
   };
+  // An email is not billed in SMS segments: its dashes and dots stay (the GSM-7 swap is a text's alone).
   const findings = channel === 'email'
-    ? raw.findings.filter((f) => !/^\d+ links$/.test(f.found) && !/all capitals/.test(f.why) && !negated(f))
+    ? raw.findings.filter((f) => !/^\d+ links$/.test(f.found) && !/all capitals/.test(f.why) && f.to !== PLAIN_TO && !negated(f))
     : raw.findings;
   if (!findings.length) return null;
   const check = { ...raw, findings };
-  return { label, target, channel, check, suggestion: raw.text !== text ? raw.text : null };
+  const suggested = channel === 'email' ? fixWords(text, findings) : raw.text;
+  return { label, target, channel, check, suggestion: suggested !== text ? suggested : null };
 }
 
 /** The check's swaps applied to other copies of the same words: each "found" becomes its "to", as written. */

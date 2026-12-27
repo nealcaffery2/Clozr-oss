@@ -100,7 +100,7 @@ function asSentence(text: string): string {
 }
 
 /** A refusal in the rep's words. Never returns a code, however odd the input. */
-function controlSentence(code: string | null, raw: string | null): string | null {
+export function controlSentence(code: string | null, raw: string | null): string | null {
   if (!code && !raw) return null;
   const mapped = code ? REFUSAL_SENTENCES[code] : undefined;
   if (mapped) return mapped;
@@ -201,7 +201,10 @@ function ControlButton({
   onClick,
   disabled,
   disabledReason,
+  hotkey,
 }: {
+  /** The key that presses it (components/talkr/CallHotkeys.tsx). */
+  hotkey?: string;
   icon: React.ReactNode;
   label: string;
   active?: boolean;
@@ -218,9 +221,11 @@ function ControlButton({
       aria-pressed={Boolean(active)}
       title={disabled ? disabledReason : undefined}
       className="ios-ctl"
+      data-hotkey={hotkey}
+      aria-keyshortcuts={hotkey?.toUpperCase()}
     >
       <span>{icon}</span>
-      <span>{label}</span>
+      <span>{label}{hotkey && <> <kbd className="dcn-k">{hotkey.toUpperCase()}</kbd></>}</span>
     </button>
   );
   // A disabled button swallows its own pointer events in several browsers, so
@@ -343,6 +348,8 @@ export function ActiveCall({
   onOpenRecord,
   callerId,
   sessionRows,
+  onDock,
+  onPopOut,
 }: {
   team: TeamMemberDto[];
   /**
@@ -356,8 +363,13 @@ export function ActiveCall({
    * 'card' (the default) is the desk's in-call card. 'phone' is the
    * full-screen phone's call screen (PhoneScreen.tsx): six round controls,
    * End always on screen, and every panel in a sheet instead of below.
+   * 'console' is the Dialer screen's dark phone (DialerDesk.tsx): who is on
+   * the call, the three big moves, a small grid of the rest, Hang up.
    */
-  variant?: 'card' | 'phone';
+  variant?: 'card' | 'phone' | 'console';
+  /** Console: leave the Dialer with the call docked in the footer bar, or in the pop-up dialer. */
+  onDock?: () => void;
+  onPopOut?: () => void;
   /** Phone: the glass card between the caller and the controls (the next question, the last line said). */
   peek?: ReactNode;
   /** Phone: open the call's context sheet, on a tab ('notes' for the notes). */
@@ -401,6 +413,8 @@ export function ActiveCall({
 
   const [elapsed, setElapsed] = useState(0);
   const [keypadOpen, setKeypadOpen] = useState(false);
+  /** Console: the Drop VM picker under the grid. */
+  const [vmOpen, setVmOpen] = useState(false);
   const [dtmf, setDtmf] = useState('');
   const [panel, setPanel] = useState<Panel>('none');
   const [mode, setMode] = useState<'warm' | 'blind'>('warm');
@@ -1222,6 +1236,91 @@ export function ActiveCall({
     );
   }
 
+  // ── The Dialer console's call (dialer-console.css .dcn-call) ─────────────
+  // Same state, handlers and panels as the card. Park and Pause recording are
+  // not here: the server has neither.
+  if (variant === 'console') {
+    const who = record?.name ?? named ?? formatPhone(counterparty);
+    return (
+      <section className="dcn-call" aria-label="Active call">
+        <div className="dcn-disp">
+          <span className="dcn-who">{who}{who !== formatPhone(counterparty) ? ` · ${formatPhone(counterparty)}` : ''}</span>
+          <span className="dcn-timer" aria-label="Call length" aria-live="off">{inCall ? duration(elapsed) : (serverStatus ?? callState).replace(/_/g, ' ')}</span>
+          <span className="dcn-meta">
+            {onHold && inCall ? 'On hold · ' : ''}from {formatPhone(active.record.from_number)}
+            {hasZone && <> · <ProspectTime e164={counterparty} now={now} size={11.5} tone="dark" /></>}
+          </span>
+          {recording && inCall && <span className="dcn-rec"><span className="dcn-dot red talkr-rec-dot" aria-hidden />Recording</span>}
+        </div>
+
+        {live.length > 0 && (
+          <div className="dcn-onc" role="list" aria-label="On this call">
+            {live.map((p) => {
+              const ringing = p.state === 'ringing';
+              const guest = p.role === 'teammate' || p.role === 'external';
+              return (
+                <div key={p.id} className="dcn-pp" role="listitem">
+                  <span className={`dcn-dot${p.state === 'joined' ? '' : ' amber'}`} aria-hidden />
+                  <b>{partyName(p)}</b>
+                  <span className="dcn-meta">{p.role === 'agent' ? 'You' : merged && p.state === 'joined' ? 'In conference' : STATE_LABELS[p.state]}</span>
+                  {/* Swap: the caller and the added party trade places on hold, which is what Hold does while a consult leg is up. */}
+                  {guest && !ringing && !merged && <button type="button" className="dcn-mini" onClick={() => void toggleHold()} title={onHold ? 'Back to the caller' : 'Put the caller on hold and talk to them'}>Swap</button>}
+                  {guest && !ringing && !merged && <button type="button" className="dcn-mini g" onClick={() => void merge()} disabled={Boolean(mergeReason)} title={mergeReason}>Merge</button>}
+                  {p.role !== 'agent' && (
+                    <button type="button" className="dcn-mini" onClick={() => void dropParticipant(p.provider_participant_id)} title={ringing ? `Stop ringing ${partyName(p)}` : `Hang up on ${partyName(p)}. Everyone else stays on.`}>{ringing ? 'Cancel' : 'Drop'}</button>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        <div className="dcn-big3">
+          <button type="button" data-hotkey="a" aria-keyshortcuts="A" className="dcn-bb" aria-pressed={panel === 'add'} disabled={!inCall} title={!inCall ? notInCallReason : undefined} onClick={() => setPanel((p) => (p === 'add' ? 'none' : 'add'))}><Icon name="plus" size={18} />Add caller<kbd className="dcn-k">A</kbd></button>
+          <button type="button" data-hotkey="t" aria-keyshortcuts="T" className="dcn-bb" aria-pressed={panel === 'transfer'} disabled={!inCall} title={!inCall ? notInCallReason : undefined} onClick={() => setPanel((p) => (p === 'transfer' ? 'none' : 'transfer'))}><Icon name="transfer" size={18} />Transfer<kbd className="dcn-k">T</kbd></button>
+          <button type="button" data-hotkey="c" aria-keyshortcuts="C" className="dcn-bb" aria-pressed={merged} disabled={Boolean(mergeReason)} title={mergeReason} onClick={() => void merge()}><Icon name="users" size={18} />Conference<kbd className="dcn-k">C</kbd></button>
+        </div>
+        {panel === 'add' && addPanel()}
+        {panel === 'transfer' && transferPanel()}
+        {warmPending && transferPending && warmPanel()}
+
+        <div className="dcn-ctl">
+          <button type="button" data-hotkey="m" aria-keyshortcuts="M" className="dcn-cb" aria-pressed={active.muted} onClick={toggleMute}><Icon name={active.muted ? 'mic-off' : 'mic'} size={15} />{active.muted ? 'Unmute' : 'Mute'}<kbd className="dcn-k">M</kbd></button>
+          <button type="button" data-hotkey="h" aria-keyshortcuts="H" className="dcn-cb" aria-pressed={onHold} onClick={() => void toggleHold()}><Icon name="pause" size={15} />{onHold ? 'Resume' : 'Hold'}<kbd className="dcn-k">H</kbd></button>
+          <button type="button" data-hotkey="k" aria-keyshortcuts="K" className="dcn-cb" aria-pressed={keypadOpen} onClick={() => { setKeypadOpen((v) => !v); setDtmf(''); }}><Icon name="grid" size={15} />Keypad<kbd className="dcn-k">K</kbd></button>
+          <button type="button" data-hotkey="v" aria-keyshortcuts="V" className="dcn-cb" aria-pressed={vmOpen} onClick={() => setVmOpen((v) => !v)}><Icon name="voicemail" size={15} />Drop VM<kbd className="dcn-k">V</kbd></button>
+          <button type="button" className="dcn-cb" aria-pressed={panel === 'audio'} disabled={audioDevices.length === 0 && inputDevices.length === 0} title={audioDevices.length === 0 && inputDevices.length === 0 ? 'No headset to switch to. Allow the mic, then reopen this.' : undefined} onClick={() => setPanel((x) => (x === 'audio' ? 'none' : 'audio'))}><Icon name="speaker" size={15} />Audio</button>
+        </div>
+        {/* Mounted while closed too, so the power dialer's D key still finds its button. */}
+        <div className="dcn-vm" hidden={!vmOpen}><VmDropButton /></div>
+        {keypadOpen && (
+          <div className="flex flex-col gap-2">
+            <span className="dcn-meta" style={{ textAlign: 'center' }}>Tone pad: presses keys on this call{dtmf ? ` · ${dtmf}` : ''}</span>
+            <div className="dcn-tones">
+              {KEYS.map(([d]) => (
+                <button key={d} type="button" aria-label={d === '*' ? 'star' : d === '#' ? 'pound' : d} onClick={() => { sendDigit(d); setDtmf((v) => (v + d).slice(-8)); }}>{d}</button>
+              ))}
+            </div>
+          </div>
+        )}
+        {panel === 'audio' && audioPanel()}
+        {message && panel === 'none' && <p role="status" className="dcn-note" style={{ color: 'var(--red)' }}>{message}</p>}
+
+        <div className="dcn-prow">
+          {onText && <button type="button" className="dcn-pbtn" disabled={!counterparty} onClick={() => onText(counterparty)}>Text</button>}
+          <button type="button" className="dcn-pbtn" onClick={openAppointment}>Appointment</button>
+        </div>
+        {(onDock || onPopOut) && (
+          <div className="dcn-prow">
+            {onDock && <button type="button" className="dcn-pbtn" onClick={onDock} title="Keep the call in the bar at the foot of the screen and go back to where you were">Dock to footer</button>}
+            {onPopOut && <button type="button" className="dcn-pbtn" onClick={onPopOut} title="Keep the call in the small pop-up dialer over any screen">Pop out</button>}
+          </div>
+        )}
+        <div className="dcn-prow"><button type="button" data-hotkey="e" aria-keyshortcuts="E" title="Press E twice to hang up" className="dcn-pbtn hang" onClick={hangup}>Hang up<kbd className="dcn-k">E E</kbd></button></div>
+      </section>
+    );
+  }
+
   // CLOZR: the iPhone Phone app's in-call screen — who and how long, centred;
   // six round controls in a 3-col grid; the round red End. Merge, the panels
   // and the roster keep Talkr's behaviour underneath.
@@ -1296,12 +1395,14 @@ export function ActiveCall({
         <ControlButton
           icon={<Icon name={active.muted ? 'mic-off' : 'mic'} size={24} />}
           label={active.muted ? 'Unmute' : 'Mute'}
+          hotkey="m"
           active={active.muted}
           onClick={toggleMute}
         />
         <ControlButton
           icon={<Icon name="grid" size={24} />}
           label="Keypad"
+          hotkey="k"
           active={keypadOpen}
           onClick={() => {
             setKeypadOpen((v) => !v);
@@ -1322,6 +1423,7 @@ export function ActiveCall({
         <ControlButton
           icon={<Icon name="plus" size={24} />}
           label="Add call"
+          hotkey="a"
           active={panel === 'add'}
           onClick={() => setPanel((p) => (p === 'add' ? 'none' : 'add'))}
           disabled={!inCall}
@@ -1330,12 +1432,14 @@ export function ActiveCall({
         <ControlButton
           icon={<Icon name="pause" size={24} />}
           label={onHold ? 'Resume' : 'Hold'}
+          hotkey="h"
           active={onHold}
           onClick={() => void toggleHold()}
         />
         <ControlButton
           icon={<Icon name="transfer" size={24} />}
           label="Transfer"
+          hotkey="t"
           active={panel === 'transfer'}
           onClick={() => setPanel((p) => (p === 'transfer' ? 'none' : 'transfer'))}
           disabled={!inCall}
@@ -1367,6 +1471,8 @@ export function ActiveCall({
           onClick={() => void merge()}
           disabled={Boolean(mergeReason)}
           title={mergeReason}
+          data-hotkey="c"
+          aria-keyshortcuts="C"
           className="mt-4 inline-flex items-center gap-2 disabled:opacity-50"
           style={{ ...PILL, ...(merged ? ON : {}) }}
         >
@@ -1381,7 +1487,9 @@ export function ActiveCall({
         type="button"
         onClick={hangup}
         aria-label="End call"
-        title="End call"
+        title="End call. Press E twice."
+        data-hotkey="e"
+        aria-keyshortcuts="E"
         className="ios-round mt-6"
         style={{ background: 'var(--red)' }}
       >

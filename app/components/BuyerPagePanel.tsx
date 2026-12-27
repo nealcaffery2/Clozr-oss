@@ -14,7 +14,7 @@
 // shows. On /demo (`demo` set) it reads a sample page and saves nothing.
 
 import React, { useEffect, useState } from 'react';
-import { type DealPublicLink, getPublicLink, listingUrl, publishDeal, updatePublicLink } from '@/lib/dispo';
+import { type DealPublicLink, getPublicLink, listingUrl, publishDeal, updatePublicLink, marketplaceUrl } from '@/lib/dispo';
 import { Btn, C, Disclosure, Eyebrow, Icon, Status, Svg, Switch } from './dispo-campaign/ui';
 
 export function BuyerPagePanel({
@@ -158,7 +158,7 @@ export function BuyerPagePanel({
                 <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                   <Btn size="sm" onClick={() => setEditing(true)} disabled={!canWrite} title={!canWrite ? 'A dispositions role is needed to edit' : undefined}>Edit headline and description</Btn>
                   {link.on_marketplace && link.active ? (demo ? <Btn size="sm" kind="quiet" onClick={() => onToast('The marketplace does not open outside a workspace (demo)')}>Open marketplace</Btn>
-                    : <a href="/marketplace" target="_blank" rel="noreferrer" className="mk-btn mk-btn--quiet mk-btn--sm mk-press">Open marketplace</a>) : null}
+                    : <a href={`${marketplaceUrl()}?deal=${encodeURIComponent(String(link.deal_id))}`} target="_blank" rel="noreferrer" className="mk-btn mk-btn--quiet mk-btn--sm mk-press">Open marketplace listing</a>) : null}
                 </div>
               </div>
             </Disclosure>

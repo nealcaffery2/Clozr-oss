@@ -211,8 +211,12 @@ export function MmsImage({ url, mine, kind: known, name: knownName }: {
       <video controls preload="metadata" src={url} style={{ ...box, display: 'block', maxHeight: 260 }} />
     );
   }
-  if (kind === 'file') {
-    const name = knownName ?? decodeURIComponent(url.split('?')[0]!.split('/').pop() ?? 'file');
+  // A voice note. AMR (what phones send) plays in no browser, so it is a link that downloads it.
+  if (kind === 'audio' && !/\.(amr|awb)$/i.test(url.split('?')[0]!)) {
+    return <audio controls preload="metadata" src={url} style={{ width: 230, maxWidth: '100%', display: 'block' }} />;
+  }
+  if (kind === 'file' || kind === 'audio') {
+    const name = kind === 'audio' ? 'Voice message' : knownName ?? decodeURIComponent(url.split('?')[0]!.split('/').pop() ?? 'file');
     return (
       <a
         href={url}

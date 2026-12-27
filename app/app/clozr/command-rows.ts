@@ -41,8 +41,10 @@ export type CmdDeal = {
   who?: string;
   /** The seller's own address: a deal with no contract on it is that seller's record, already listed under People. */
   ownAddr?: boolean;
-  /** Everything a query matches: the address, city, ZIP, stage, who. */
+  /** Everything a query matches (lib/deal-find): address, ZIP, seller, buyer, title, lender, agents, tracker #. */
   find?: string;
+  /** Off the board (archived, terminated): still found, listed after live deals. */
+  archived?: boolean;
 };
 /** `personId` is the seller the task is on ('' for none). Checklist tasks may only have `dealId`. */
 export type CmdTask = { id: string; title: string; due: string; who: string; personId?: string; dealId?: string | null; buyerId?: string | null };
@@ -97,11 +99,16 @@ export type CmdAction =
   | { t: 'filter'; q: string }
   | { t: 'go'; screen: string }
   | { t: 'theme' }
+  /** A Settings section, `<group>/<section>` (lib/settings-sections.ts). */
+  | { t: 'settings'; section: string }
   | { t: 'lane'; pid: string | null }
   /** Stays in the bar: a second list (more actions, a rep, a stage). */
   | { t: 'step'; step: string }
   /** Stays in the bar: completes the input ("ta" → "task "). */
   | { t: 'type'; text: string };
+
+/** The AI agents' Settings section (Autopilot and the phone agent). */
+const AGENTS_ROW = { label: 'AI agents', sub: 'Autopilot and the phone agent', mark: 'neutral' as Mark, action: { t: 'settings', section: 'workspace/ai-agent' } as CmdAction };
 
 export type CmdRow = {
   /** Unique within one result, for aria-activedescendant. */
@@ -207,7 +214,7 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
     const call: CmdAction = { t: 'call', name: b.name, phone: b.phone, buyerId: b.id };
     const open: CmdAction = { t: 'open', rec: 'buyer', id: b.id };
     const more = 'buyer:' + b.id;
-    if (v === 'open') return { label: b.name, sub: ['Buyer', b.company, b.status].filter(Boolean).join(' · '), mark: 'genius', action: open, alt: { label: 'Call', action: call }, more };
+    if (v === 'open') return { label: b.name, sub: ['Buyer', b.company, b.status].filter(Boolean).join(' · '), mark: 'neutral', action: open, alt: { label: 'Call', action: call }, more };
     if (v === 'call') return { verb: 'Call', label: b.name, sub: phoneLine(b.phone, b.company), num: true, mark: 'talkr', action: call, alt: { label: 'Open record', action: open }, more };
     // Opens the buyer's record, where the text box is: the row says so rather than promising a text.
     return { verb: 'Open', label: b.name, sub: phoneLine(b.phone, 'to text from the record'), num: true, mark: 'talkr', action: open, alt: { label: 'Call', action: call }, more };
@@ -228,7 +235,7 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
         : inDispo ? { label: 'Open in Dispo', action: { t: 'deal', id: d.id, where: 'dispo', ...pin } as CmdAction }
           : inTc ? { label: 'Open the closing file', action: { t: 'deal', id: d.id, where: 'tc', ...pin } as CmdAction } : undefined;
     // A submission has no contract or close date yet: who sent it says more.
-    const sub = d.contract || d.close ? [d.stage, 'close ' + (d.close || 'TBD')] : [d.stage, d.who];
+    const sub = [d.archived ? 'Archived' : '', ...(d.contract || d.close ? [d.stage, 'close ' + (d.close || 'TBD')] : [d.stage, d.who])];
     return { label: d.addr + (d.contract ? ' · ' + d.contract : ''), sub: sub.filter(Boolean).join(' · '), mark: 'neutral', dot: d.dot, action: { t: 'deal', id: d.id, where: dealWhere, ...pin }, ...(alt ? { alt } : {}), ...(d.id ? { more: 'person:' + d.id } : {}) };
   };
 
@@ -303,7 +310,6 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
       g('Tools', [
         fp && allowed('underwrite') ? null : { label: 'COMPR', sub: 'Type underwrite and a seller', mark: 'compr', action: { t: 'type', text: 'underwrite ' } },
         allowed('lane') ? { label: 'Lane', sub: 'The TC assistant, on the file · L', mark: 'lane', action: { t: 'lane', pid: fp?.id ?? null } } : null,
-        allowed('dealMachine') ? { label: 'Deal Machine', sub: 'The scraper: run, pause, its log and finds', mark: 'dealMachine', action: { t: 'go', screen: 'dealMachine' } } : null,
         { label: 'Go to a screen…', sub: 'Type go and its name', mark: 'neutral', action: { t: 'type', text: 'go ' } },
         { label: 'Toggle dark mode', sub: 'Light or dark for this browser · Settings › Account has System', mark: 'neutral', action: { t: 'theme' } },
       ]),
@@ -392,9 +398,7 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
         : data.peopleQ ? [{ verb: 'Clear', label: 'the filter ‘' + data.peopleQ + '’', sub: 'Shows the whole list again', mark: 'neutral', action: { t: 'filter', q: '' } }] : [];
       return done([g('People list', rows)], null, 'Search or type a command', 'Type what to filter People for');
     }
-    // Deal Machine.
-    const screen = 'dealMachine';
-    return done([g(verb.label, [{ verb: 'Open', label: verb.label, sub: verb.hint, mark: verb.mark, action: { t: 'go', screen } }]), alsoRecords(new Set())]);
+    return done([alsoRecords(new Set())]);
   }
 
   // ---- no verb: records, with the top hit's verbs first ----------------------
@@ -418,8 +422,10 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
   // Every deal and submission by its own address. One with no contract on the
   // seller's own address is that seller's record, already a People row.
   const listed = new Set(people.slice(0, 6).map((p) => p.id));
+  // Live deals first, then archived ones, each best match first.
   const deals = rankRecords(data.deals, q, (d) => ({ name: d.addr, find: d.find ?? d.stage }))
-    .filter((d) => !(d.ownAddr && !d.contract && listed.has(d.id))).slice(0, 4).map(dealRow);
+    .filter((d) => !(d.ownAddr && !d.contract && listed.has(d.id)))
+    .sort((a, b) => Number(!!a.archived) - Number(!!b.archived)).slice(0, 5).map(dealRow);
   // A task opens the record it is on (seller, deal's seller, or buyer); one on nobody, the Tasks list.
   const taskLook = {
     hasPerson: (id: string) => !!person(id),
@@ -453,7 +459,10 @@ export function buildCommandRows(data: CmdData, raw: string, step: string | null
     g('Vendors', vendors),
     g('Tasks', tasks),
     g('Go to', screens),
-    g('Tools', /\b(dark|light|theme)\b/i.test(q) ? [{ label: 'Toggle dark mode', sub: 'Light or dark for this browser · Settings › Account has System', mark: 'neutral' as Mark, action: { t: 'theme' } as CmdAction }] : []),
+    g('Tools', [
+      ...(/\b(agents?|autopilot)\b/i.test(q) ? [AGENTS_ROW] : []),
+      ...(/\b(dark|light|theme)\b/i.test(q) ? [{ label: 'Toggle dark mode', sub: 'Light or dark for this browser · Settings › Account has System', mark: 'neutral' as Mark, action: { t: 'theme' } as CmdAction }] : []),
+    ]),
   ];
   // Nothing found: offer to make it. (Filtering the People list for it is not a match.)
   if (!groups.some((x) => x.rows.length)) {

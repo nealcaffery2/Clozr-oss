@@ -91,7 +91,7 @@ assert.equal(geniusBuyerMatch(
 assert.equal(geniusBuyerMatch(
   { id: 4, name: 'Chris Anderson', company: null, source: 'Manual' },
   { owner_name: 'Chris Anderson' },
-), false, 'a name match is not enough unless Genius or Buyr filed them, or the run links the buyer');
+), false, 'a name match is not enough unless a discovery run filed them, or the run links the buyer');
 const fromGenius = purchasesFor(
   { id: 4, name: 'Chris Anderson', company: 'Quick Flip LLC', notes: null, source: 'genius' },
   [],
@@ -149,6 +149,9 @@ assert.equal(localHM(opens, tz).hour, 9);
 assert.equal(localHM(opens, tz).minute, 0);
 const inside = new Date('2026-09-13T17:00:00Z'); // noon Chicago
 assert.equal(intoWindow(inside, tz).getTime(), inside.getTime());
+assert.equal(intoWindow(new Date('2026-03-08T02:30:00Z'), tz).toISOString(), '2026-03-08T14:00:00.000Z');
+assert.deepEqual(localHM(inside, 'invalid-zone'), localHM(inside, 'UTC'));
+assert.equal(intoWindow(new Date(NaN), tz).getTime(), NaN);
 assert.equal(bestReplyTime(['2026-09-01T19:10:00Z', '2026-09-02T19:40:00Z'], tz), null, 'under three replies');
 const best = bestReplyTime(['2026-09-01T19:10:00Z', '2026-09-02T19:40:00Z', '2026-09-03T19:05:00Z', '2026-09-03T14:00:00Z'], tz);
 assert.deepEqual(best, { hour: 14, weekday: null });

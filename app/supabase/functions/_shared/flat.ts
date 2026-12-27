@@ -9,7 +9,10 @@
  * Contract: docs/webhooks.md
  */
 
-export const FLAT_EVENTS = ['lead.create', 'buyer.create', 'wholesaler.create', 'note.add', 'activity.log', 'email.opened'] as const;
+import { stateCode } from './podio-keys.ts';
+import { OFFER_KIND, offerLogFromFlat, offerSellerFill, offerTitle, writeOfferBody, type OfferSellerFill } from './instant-offer.ts';
+
+export const FLAT_EVENTS = ['lead.create', 'buyer.create', 'wholesaler.create', 'note.add', 'activity.log', 'email.opened', 'offer.made', 'instant_offer.log', 'call.log'] as const;
 export type FlatEvent = (typeof FLAT_EVENTS)[number];
 export type Flat = Record<string, unknown>;
 export type IngestCreates = 'seller' | 'buyer' | 'wholesaler';
@@ -26,13 +29,14 @@ export type FlatEnvelope = {
   source_id: string;
   type: FlatEvent;
   occurred_at?: string;
-  mode: 'lead' | 'buyer' | 'wholesaler' | 'attach';
+  mode: 'lead' | 'buyer' | 'wholesaler' | 'attach' | 'offer';
   property?: {
     line1?: string; city?: string; state?: string; zip?: string;
     beds?: number; baths?: number; sqft?: number; year_built?: number; property_type?: string;
   };
   person?: { name?: string; phone?: string; email?: string };
-  deal?: { asking_price?: number; motivation?: string; notes?: string; arv?: number; rehab?: number; garage_spaces?: number };
+  /** lead_source: deals.lead_source on the submission (flat `deal_lead_source`; flat `lead_source` stays a note line). */
+  deal?: { asking_price?: number; motivation?: string; notes?: string; arv?: number; rehab?: number; garage_spaces?: number; lead_source?: string };
   /** Seller columns the disposition form fills: occupancy, closing date, timeline, condition. */
   seller?: { occupancy?: string; desired_close?: string; timeline?: string; condition?: string };
   intake?: FlatIntake;
@@ -42,6 +46,12 @@ export type FlatEnvelope = {
     markets?: string[]; max_purchase_price?: number; notes?: string; tags?: string[];
   };
   activity?: { kind: string; title: string; body?: string };
+  /** instant_offer.log: answers for the seller's own columns, filled only where blank (the ingest function, not SQL). */
+  fill?: OfferSellerFill;
+  /** call.log: the voice agent conversation to file as a call on the person (the ingest function, not SQL). */
+  call?: { conversation_id: string };
+  /** offer.made: our offer on a lead already filed, found by that lead's own source and source_id (migration 469). */
+  offer?: { ref_source?: string; ref_id?: string; amount?: number; report_url?: string; basis?: string; notes?: string };
   raw: unknown;
 };
 
@@ -126,6 +136,7 @@ export function flatToEnvelope(source: string, input: Flat, sourceId: string): F
       deal: clean({
         asking_price: num(f.asking_price), motivation: str(f.motivation), notes,
         arv: asNum(f.arv), rehab: asNum(f.rehab), garage_spaces: asNum(f.garage_spaces),
+        lead_source: str(f.deal_lead_source),
       }),
       seller: clean({
         occupancy: str(f.occupancy), desired_close: str(f.desired_close),
@@ -159,6 +170,48 @@ export function flatToEnvelope(source: string, input: Flat, sourceId: string): F
     };
   }
 
+  // offer.made: an offer we made on a lead already filed (the website's instant offer).
+  if (event === 'offer.made') {
+    const amount = num(f.offer_amount);
+    if (!amount || amount < 1000) return { error: 'offer.made needs an offer_amount' };
+    if (!str(f.ref_id) && !phone && !email) return { error: 'offer.made needs a ref_id, phone or email to find the lead' };
+    return {
+      ...base,
+      mode: 'offer',
+      person: { phone, email },
+      offer: clean({
+        ref_source: str(f.ref_source), ref_id: str(f.ref_id), amount,
+        report_url: str(f.compr_report_url), basis: str(f.basis), notes: str(f.notes),
+      }),
+      lead: clean({ tags: list(f.tags) }),
+    };
+  }
+
+  // instant_offer.log: the website's offer as one entry on the person's log (kind instant_offer).
+  if (event === 'instant_offer.log') {
+    if (!phone && !email) return { error: 'instant_offer.log needs an email or phone to match on' };
+    const log = offerLogFromFlat(f);
+    if (!log) return { error: 'instant_offer.log needs a stage, an offer_amount or answers' };
+    return {
+      ...base,
+      mode: 'attach',
+      person: { phone, email },
+      activity: { kind: OFFER_KIND, title: str(f.subject) ?? offerTitle(log), body: writeOfferBody(log) },
+      lead: clean({ tags: list(f.tags) }),
+      fill: clean(offerSellerFill(f)),
+      call: str(f.conversation_id) ? { conversation_id: str(f.conversation_id)! } : undefined,
+    };
+  }
+
+  // call.log: a voice agent's web call, pulled from the agent platform and filed as a call. Nothing is ledgered,
+  // so the sender may post it again until the audio is ready.
+  if (event === 'call.log') {
+    const conversation = str(f.conversation_id);
+    if (!conversation || !/^[A-Za-z0-9_-]{8,80}$/.test(conversation)) return { error: 'call.log needs a conversation_id' };
+    if (!phone && !email) return { error: 'call.log needs an email or phone to match on' };
+    return { ...base, mode: 'attach', person: { phone, email }, call: { conversation_id: conversation } };
+  }
+
   // note.add / activity.log / email.opened: attach to someone who already exists, never create.
   if (!phone && !email) return { error: `${event} needs an email or phone to match on` };
   const title = str(f.subject) ?? (event === 'email.opened' ? 'Email opened' : event === 'note.add' ? 'Note' : 'Activity');
@@ -172,6 +225,29 @@ export function flatToEnvelope(source: string, input: Flat, sourceId: string): F
       body: str([str(f.body), notes].filter(Boolean).join('\n')),
     },
   };
+}
+
+/**
+ * A key's own tags and lead source (ingest_sources.settings.tags and
+ * .lead_source) on every lead it files: the /dealsubmit Jotform key stamps
+ * deal-submit and "Deal Submit" this way, since Jotform cannot add fields.
+ */
+export function withKeyDefaults(input: Flat, settings: { tags?: unknown; lead_source?: unknown } | null): Flat {
+  const f = normalizeFlat(input);
+  const tags = [str(f.tags), str(settings?.tags)].filter(Boolean).join(',');
+  const source = str(f.deal_lead_source) ?? str(settings?.lead_source);
+  return { ...f, ...(tags ? { tags } : {}), ...(source ? { deal_lead_source: source } : {}) };
+}
+
+/**
+ * Whether a key may post under this source name: its own name, or one listed in
+ * settings.also_sources (one sender, one key, several feeds, e.g. Compr's free
+ * report key also carrying its webinar signups as "compr-webinar").
+ */
+export function keyTakesSource(keyName: string, settings: { also_sources?: unknown } | null, bodySource: string): boolean {
+  if (bodySource === keyName) return true;
+  const also = settings?.also_sources;
+  return Array.isArray(also) && also.includes(bodySource);
 }
 
 // ---- Jotform --------------------------------------------------------------
@@ -371,17 +447,83 @@ export type BuyBox = Partial<{
   year_built_min: number; year_built_max: number; preferred_channel: string;
 }>;
 
+// A form's wording → the codes lib/buyer-profile.ts stores (call-profile STRATEGY_CODES /
+// PROPERTY_TYPE_CODES), keyed by the answer squashed to letters and digits. The matcher
+// compares codes, so "Single Family Residential" never met a single_family deal.
+const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9+]/g, '');
+const STRATEGY_FROM: Record<string, string> = {
+  fixandflip: 'fix_and_flip', fixnflip: 'fix_and_flip', flip: 'fix_and_flip', fixflip: 'fix_and_flip',
+  buyandhold: 'buy_and_hold', buynhold: 'buy_and_hold', rental: 'buy_and_hold', brrrr: 'brrrr',
+  shorttermrental: 'short_term_rental', str: 'short_term_rental', airbnb: 'short_term_rental',
+  wholetail: 'wholetail', subjectto: 'subject_to', subto: 'subject_to', subjecttocreative: 'subject_to', creative: 'subject_to',
+  newconstruction: 'new_construction', newdevelopments: 'new_construction', newdevelopment: 'new_construction',
+  ownerfinance: 'owner_finance', sellerfinance: 'owner_finance', landdevelopment: 'land_development',
+};
+const PROPERTY_FROM: Record<string, string> = {
+  singlefamily: 'single_family', singlefamilyresidential: 'single_family', sfr: 'single_family',
+  multifamily24: 'multi_family_2_4', multifamily24units: 'multi_family_2_4',
+  multifamily5plus: 'multi_family_5_plus', 'multifamily5+': 'multi_family_5_plus', 'multifamily5+units': 'multi_family_5_plus',
+  townhouse: 'townhouse', condo: 'condo', mobilehome: 'mobile_home', manufactured: 'mobile_home', manufacturedhomes: 'mobile_home',
+  manufacturedhome: 'mobile_home', land: 'land', commercial: 'commercial',
+};
+/** Codes for the answers that have one; an answer with no Clozr code ("Addition Plays") stays in the notes only. */
+function codes(v: string[] | undefined, map: Record<string, string>): string[] | undefined {
+  const out = [...new Set((v ?? []).map((s) => map[squash(s)]).filter(Boolean))];
+  return out.length ? out : undefined;
+}
+
 /** Buy-box answers on a flat buyer.create → buyers columns. Unknown or blank answers are left out. */
 export function buyBoxFromFlat(input: Flat): BuyBox {
   const f = normalizeFlat(input);
   const channel = str(f.preferred_channel)?.toLowerCase();
   return clean<BuyBox>({
-    property_types: list(f.property_types), strategy_types: list(f.strategy_types),
+    property_types: codes(list(f.property_types), PROPERTY_FROM), strategy_types: codes(list(f.strategy_types), STRATEGY_FROM),
     min_purchase_price: num(f.min_purchase_price), max_purchase_price: num(f.max_purchase_price),
     beds_min: num(f.beds_min), baths_min: num(f.baths_min), sqft_min: num(f.sqft_min), sqft_max: num(f.sqft_max),
     year_built_min: num(f.year_built_min), year_built_max: num(f.year_built_max),
     preferred_channel: channel === 'sms' || channel === 'email' ? channel : undefined,
   }) ?? {};
+}
+
+type LocationPref = { name: string; type: 'city' | 'county' | 'state' | 'zip'; state?: string; restricted: false };
+
+/** "Cleveland, OH" / "Cuyahoga County, OH" / "Ohio" / "44113" → a buyer-profile location pref. */
+export function locationPref(raw: string): LocationPref | null {
+  const m = raw.trim().replace(/\s+/g, ' ');
+  if (!m) return null;
+  if (/^\d{5}$/.test(m)) return { name: m, type: 'zip', restricted: false };
+  const st = stateCode(m);
+  if (st) return { name: st, type: 'state', restricted: false };
+  const [name, tail] = m.split(',').map((x) => x.trim());
+  if (!name) return null;
+  const state = tail ? stateCode(tail.replace(/\s+\d{5}$/, '')) ?? undefined : undefined;
+  const county = /\b(county|parish)$/i.test(name);
+  return { name, type: county ? 'county' : 'city', ...(state ? { state } : {}), restricted: false };
+}
+
+/**
+ * The parts of buyers.criteria a buy-box form fills that no column carries:
+ * where they buy (location_prefs plus the `locations` the matcher reads, the
+ * shape lib/buyer-profile normalizeBuyBox writes) and the strategies the
+ * profile shows. build_buyer_criteria copies the columns in on save.
+ */
+export function buyBoxCriteriaFromFlat(input: Flat): Record<string, unknown> {
+  const f = normalizeFlat(input);
+  const prefs = (list(f.markets) ?? []).map(locationPref).filter((p): p is LocationPref => !!p).slice(0, 300);
+  const out: Record<string, unknown> = {};
+  if (prefs.length) {
+    const loc = { cities: [] as string[], counties: [] as string[], states: [] as string[], zips: [] as string[] };
+    const add = (k: keyof typeof loc, v: string) => { if (!loc[k].includes(v)) loc[k].push(v); };
+    for (const p of prefs) {
+      add(p.type === 'city' ? 'cities' : p.type === 'county' ? 'counties' : p.type === 'state' ? 'states' : 'zips', p.name);
+      if (p.state) add('states', p.state);
+    }
+    out.location_prefs = prefs;
+    out.locations = loc;
+  }
+  const strategies = codes(list(f.strategy_types), STRATEGY_FROM);
+  if (strategies) out.strategies = strategies;
+  return out;
 }
 
 /** Only what the buyer row does not already have: CLOZR is the system of record, a form is a source. */

@@ -50,7 +50,7 @@ const deal = {
 };
 const diff = dealDiff({
   kind: 'psa', deal,
-  context: { titleCompany: 'Carolina Title', propertyAddress: '912 Cordial Rd' },
+  context: { titleCompany: 'Carolina Title', propertyAddress: '912 Sample Oak Rd' },
   extractions: [
     x('close_date', 'October 21, 2026', { page: 3 }),
     x('purchase_price', '$85,000.00'),                       // same money
@@ -60,7 +60,7 @@ const diff = dealDiff({
     x('title_email', 'jane@title.example'),                  // same email
     x('title_phone', '210.555.0100'),                        // same phone
     x('title_company', 'Carolina Title Company, LLC'),       // same name
-    x('property_address', '912 Cordial Rd, Eden, NC 27288'), // same street
+    x('property_address', '912 Sample Oak Rd, Eden, NC 27288'), // same street
     x('seller', 'Sam Seller'),                               // parties are not diffed
     x('assignment_fee', '$12,500', { dismissed_at: '2026-09-30T00:00:00Z' }), // dismissed
     x('close_date', 'October 22, 2026', { applied_to_deal_at: '2026-09-30T00:00:00Z' }), // applied

@@ -7,7 +7,8 @@
 // call back to them. Publish keeps Talkr's per-line overflow target in step
 // with the agents that have the switch on (syncOverflowLines).
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import { phoneKey } from './voice-agent.ts';
+import { phoneKey, type Candidate } from './voice-agent.ts';
+import { loadCandidates } from './voice-agent-db.ts';
 import type { AgentSettings } from './voice-agent-settings.ts';
 import { activeTalkrBinding } from './talkr-binding.ts';
 import { loadTalkrConnections } from './talkr-connect.ts';
@@ -52,6 +53,15 @@ export function coversTitle(role: string, title: string | null | undefined): boo
   return theirs === team || (team === 'lead_manager' && theirs === null);
 }
 
+/**
+ * A rep's main line: the one they call from (`is_caller_id`), or any line of
+ * theirs named "<Name> Main". Company lines ("Acme Homes main") are not.
+ */
+export function isMainLine(l: { is_caller_id?: boolean | null; label?: string | null }): boolean {
+  const label = String(l.label ?? '').trim();
+  return !!l.is_caller_id || (/\bmain$/i.test(label) && !/^(acme homes|company)\b/i.test(label));
+}
+
 export type OverflowSetting = AgentSettings['call_handling']['overflow'];
 export type LinePatch = { phone_e164: string; overflow_to_e164: string; ring_timeout_seconds: number | null };
 
@@ -59,12 +69,13 @@ export type LinePatch = { phone_e164: string; overflow_to_e164: string; ring_tim
  * What Talkr's per-line overflow should be after this publish: every covered
  * rep's line points at the agent's number while the switch is on; a line the
  * agent covered before (`prevLines`) and no longer does is cleared. A line
- * CLOZR tracks as an AI line is never a target.
+ * CLOZR tracks as an AI line is never a target, and neither is a rep's main
+ * line: a call to someone's own number rings them, then their voicemail.
  */
 export function overflowLinePatches(
   on: OverflowSetting,
   agentNumber: string | null,
-  covered: { phone_e164: string; label?: string | null }[],
+  covered: { phone_e164: string; label?: string | null; main?: boolean }[],
   prevLines: string[],
 ): LinePatch[] {
   const now = new Set<string>();
@@ -72,6 +83,7 @@ export function overflowLinePatches(
   if (on.enabled && agentNumber) {
     for (const l of covered) {
       if (/^AI\s*·/i.test(String(l.label ?? '').trim())) continue;
+      if (l.main) continue;
       if (now.has(l.phone_e164)) continue;
       now.add(l.phone_e164);
       out.push({ phone_e164: l.phone_e164, overflow_to_e164: agentNumber, ring_timeout_seconds: on.ring_seconds });
@@ -114,11 +126,63 @@ const toE164Loose = (raw: string | null | undefined): string | null => {
 
 export type OverflowNotice = { from?: string; to?: string; overflow_to?: string; partner_subject?: string | null; call_id?: string; reason?: string };
 
-/** Talkr's call.overflow notice, as talkr-webhook stores it. The rep is the line's owner here, else the partner id Talkr sent. Returns a note on failure. */
-export async function storeOverflow(admin: SupabaseClient, ws: number, n: OverflowNotice): Promise<string | null> {
+export type CallerType = 'seller' | 'buyer' | 'vendor';
+
+/**
+ * Who is calling, for picking the agent that picks up: a live seller first,
+ * then a buyer, then a vendor (a wholesaler or partner on the Vendors list).
+ * Null when we do not know them; the line's own overflow agent answers then.
+ */
+export function callerTypeOf(candidates: Pick<Candidate, 'kind' | 'archived_at'>[], isVendor: boolean): CallerType | null {
+  const live = candidates.filter((c) => !c.archived_at);
+  if (live.some((c) => c.kind === 'seller')) return 'seller';
+  if (live.some((c) => c.kind === 'buyer')) return 'buyer';
+  return isVendor ? 'vendor' : null;
+}
+
+/** The agent roles that take a caller of this type: buyers go to the buyer agent, sellers and vendors to acquisitions. */
+export function rolesFor(t: CallerType): string[] {
+  return t === 'buyer' ? ['buyer_assistant', 'jr_dispo'] : ['acquisitions'];
+}
+
+/**
+ * The AI line that should pick up this caller, by who they are, or null to
+ * keep Talkr's default for the line. Only a live, switched-on agent with a
+ * live number. Best effort: Talkr waits 2.5 s for our answer.
+ */
+export async function overflowLineFor(admin: SupabaseClient, ws: number, from: string | null | undefined): Promise<string | null> {
+  const theirs = phoneKey(from);
+  if (!theirs) return null;
+  try {
+    const [cands, vendors] = await Promise.all([
+      loadCandidates(admin, ws, theirs),
+      admin.from('vendors').select('phone').eq('workspace_id', ws).not('phone', 'is', null).limit(5000),
+    ]);
+    const isVendor = ((vendors.data ?? []) as Any[]).some((v) => phoneKey(v.phone) === theirs);
+    const type = callerTypeOf(cands, isVendor);
+    if (!type) return null;
+    const { data: agents } = await admin.from('voice_agent_settings').select('agent_key, role').eq('workspace_id', ws).eq('enabled', true).eq('status', 'live')
+      .in('role', rolesFor(type)).order('agent_key');
+    for (const a of (agents ?? []) as Any[]) {
+      const n = await agentNumber(admin, ws, String(a.agent_key));
+      if (n) return n;
+    }
+  } catch { /* keep Talkr's default */ }
+  return null;
+}
+
+/**
+ * Talkr's call.overflow notice, as talkr-webhook stores it. The rep is the
+ * line's owner here, else the partner id Talkr sent. `overflow_to` is the
+ * agent line we want instead of Talkr's default (by caller type), and the row
+ * is stored under the line the caller will actually reach. `note` on failure.
+ */
+export async function storeOverflow(admin: SupabaseClient, ws: number, n: OverflowNotice): Promise<{ note: string | null; overflow_to: string | null }> {
   const caller = phoneKey(n.from);
-  const line = phoneKey(n.overflow_to);
-  if (!caller || !line) return 'overflow notice without a caller or an overflow line';
+  const pick = await overflowLineFor(admin, ws, n.from);
+  const redirect = pick && phoneKey(pick) !== phoneKey(n.overflow_to) ? pick : null;
+  const line = phoneKey(redirect ?? n.overflow_to);
+  if (!caller || !line) return { note: 'overflow notice without a caller or an overflow line', overflow_to: null };
   let rep: string | null = null;
   const repLine = toE164Loose(n.to);
   if (repLine) {
@@ -132,22 +196,22 @@ export async function storeOverflow(admin: SupabaseClient, ws: number, n: Overfl
   const { error } = await admin.from('voice_agent_overflow').upsert({
     workspace_id: ws, caller_key: caller, line_key: line, rep_id: rep, rep_line: repLine, talkr_call_id: n.call_id ?? null, reason: n.reason ?? null, created_at: new Date().toISOString(),
   }, { onConflict: 'workspace_id,caller_key,line_key' });
-  return error ? error.message : null;
+  return { note: error ? error.message : null, overflow_to: redirect };
 }
 
 /**
  * The lines this agent covers today: every rep_phone_numbers row of a
  * teammate whose title the agent's role covers.
  */
-export async function coveredLines(admin: SupabaseClient, ws: number, role: string): Promise<{ phone_e164: string; label: string | null; user_id: string }[]> {
+export async function coveredLines(admin: SupabaseClient, ws: number, role: string): Promise<{ phone_e164: string; label: string | null; user_id: string; main: boolean }[]> {
   const { data: members } = await admin.from('workspace_members').select('user_id').eq('workspace_id', ws);
   const ids = ((members ?? []) as Any[]).map((m) => String(m.user_id));
   if (!ids.length) return [];
   const { data: people } = await admin.from('profiles').select('id, title').in('id', ids);
   const covered = new Set(((people ?? []) as Any[]).filter((p) => coversTitle(role, p.title)).map((p) => String(p.id)));
   if (!covered.size) return [];
-  const { data: lines } = await admin.from('rep_phone_numbers').select('phone_e164, label, user_id').eq('workspace_id', ws).in('user_id', [...covered]);
-  return ((lines ?? []) as Any[]).map((l) => ({ phone_e164: String(l.phone_e164), label: l.label ?? null, user_id: String(l.user_id) }));
+  const { data: lines } = await admin.from('rep_phone_numbers').select('phone_e164, label, user_id, is_caller_id').eq('workspace_id', ws).in('user_id', [...covered]);
+  return ((lines ?? []) as Any[]).map((l) => ({ phone_e164: String(l.phone_e164), label: l.label ?? null, user_id: String(l.user_id), main: isMainLine(l) }));
 }
 
 /** The agent's own live number: the first live local presence number it answers. */

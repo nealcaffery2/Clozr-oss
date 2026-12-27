@@ -1,6 +1,9 @@
 // lib/inbox-folders.ts: the Inbox's folders, suggested labels and thread filter.
 // Run with:  npx tsx tools/inbox-folders.test.ts
-import { EMPTY_FILTER, type FolderItem, areaCodeOf, ackOnly, automatedSender, closedBy, filterCount, folderCounts, foldersFor, inFolder, leftCampaign, matchesFilter, optedOutOf, quietOptOuts, suggestLabel } from '../lib/inbox-folders';
+import { EMPTY_FILTER, type FolderItem, areaCodeOf, ackOnly, automatedSender, closedBy, filterCount, folderCounts, foldersFor, inFolder, leftCampaign, matchesFilter, matchesInboxName, matchesInboxSearch, optedOutOf, quietOptOuts, searchFolder, suggestLabel } from '../lib/inbox-folders';
+import { demoConversations } from '../lib/inbox-demo';
+import { smsFolderItem, smsKey, smsLastInboundAt } from '../lib/inbox-state';
+
 
 let failed = 0;
 let passed = 0;
@@ -27,16 +30,36 @@ check('a pending scheduled text files under Scheduled', inFolder(item({ schedule
 const counts = folderCounts([item({ unread: true, theyLast: true }), item({}), item({ kind: 'call', missed: true, theyLast: true }), item({ archived: true })]);
 check('counts', counts.all === 3 && counts.unread === 1 && counts.unreplied === 1 && counts.awaiting === 1 && counts.missed === 1 && counts.archived === 1, counts);
 
+// ---- search spans folders ----
+check('a search broadens a browsing folder to the whole inbox', searchFolder('unreplied', true) === 'all' && searchFolder('unread', true) === 'all');
+check('without a query the folder is unchanged', searchFolder('unreplied', false) === 'unreplied');
+check('searching inside Archived stays in Archived', searchFolder('archived', true) === 'archived');
+
+const outgoing = { ...demoConversations().find((c) => c.id === 'demo-marvin')!, last_inbound_at: undefined };
+const history = new Map([[smsKey(outgoing.their_number) + '|' + smsKey(outgoing.our_number), '2026-10-17T20:00:00Z']]);
+const differentLine = { ...outgoing, our_number: '+12105550001' };
+check('Awaiting needs an earlier inbound text on the same line',
+  inFolder(smsFolderItem(outgoing, smsLastInboundAt(outgoing, history)), 'awaiting')
+  && !inFolder(smsFolderItem(differentLine, smsLastInboundAt(differentLine, history)), 'awaiting'));
+
 // ---- per-channel rail ----
-const mixed = [item({ unread: true, theyLast: true }), item({ kind: 'email', unread: true, theyLast: true }), item({ kind: 'call', missed: true, theyLast: true }), item({ scheduled: true }), item({ kind: 'email', archived: true })];
+const mixed = [item({ unread: true, theyLast: true }), item({ kind: 'email', unread: true, theyLast: true }), item({ kind: 'call', unread: true, missed: true, theyLast: true }), item({ scheduled: true }), item({ kind: 'email', archived: true })];
 const sms = folderCounts(mixed, 'sms');
 check('SMS tab counts only texts', sms.all === 2 && sms.unread === 1 && sms.unreplied === 1 && sms.scheduled === 1 && sms.missed === 0 && sms.archived === 0, sms);
 const mail = folderCounts(mixed, 'email');
 check('Email tab counts only mail', mail.all === 1 && mail.unread === 1 && mail.archived === 1 && mail.optout === 0 && mail.missed === 0, mail);
 const call = folderCounts(mixed, 'call');
-check('Calls tab counts only calls, Missed included', call.all === 1 && call.missed === 1 && call.unread === 0 && call.unreplied === 0, call);
+check('Calls tab counts only calls, Missed included', call.all === 1 && call.missed === 1 && call.unread === 1 && call.unreplied === 0, call);
 check('All tab counts everything as before', folderCounts(mixed).all === 4 && folderCounts(mixed, null).missed === 1);
-check('folders hidden where they cannot apply', !foldersFor('sms').some((f) => f.id === 'missed') && !foldersFor('email').some((f) => f.id === 'optout' || f.id === 'missed') && foldersFor('call').map((f) => f.id).join() === 'all,missed,archived' && foldersFor(null).length === 8);
+check('folders hidden where they cannot apply', !foldersFor('sms').some((f) => f.id === 'missed') && !foldersFor('email').some((f) => f.id === 'optout' || f.id === 'missed') && foldersFor('call').map((f) => f.id).join() === 'all,unread,missed,archived' && foldersFor(null).length === 8);
+
+check('Unread and Missed count the same open voicemail on Calls and All',
+  call.unread === 1 && folderCounts(mixed).unread === 3 && mixed.filter((i) => inFolder(i, 'unread')).length === 3);
+check('search matches the CRM name even when the text has no name',
+  matchesInboxSearch('  JOSE   Nunez ', 'wrong display name', 'José Núñez', 'Can you send the offer?')
+  && !matchesInboxSearch('Jose', 'Can you send the offer?'));
+check('name search accepts a missing middle initial and reversed order',
+  matchesInboxName('Marsh Glenn', 'Glenn L. Marsh') && !matchesInboxName('Glenn Cole', 'Glenn L. Marsh', 'Marvin Cole'));
 
 // ---- opted out ----
 check('dnc status is opted out', optedOutOf('dnc', []));
@@ -68,6 +91,9 @@ check('include any', matchesFilter(row, { ...EMPTY_FILTER, include: ['Follow up'
 check('include all needs every label', !matchesFilter(row, { ...EMPTY_FILTER, include: ['Follow up', 'Hot'], includeMode: 'all' }) && matchesFilter(row, { ...EMPTY_FILTER, include: ['lead', 'hot'], includeMode: 'all' }));
 check('exclude', !matchesFilter(row, { ...EMPTY_FILTER, exclude: ['Hot'] }));
 check('response date range', matchesFilter(row, { ...EMPTY_FILTER, from: '2026-10-17', to: '2026-10-17' }) && !matchesFilter(row, { ...EMPTY_FILTER, from: '2026-10-18' }));
+check('response date follows Central time across UTC midnight',
+  matchesFilter({ ...row, lastTheirsAt: '2026-10-18T02:00:00Z' }, { ...EMPTY_FILTER, to: '2026-10-17' })
+  && !matchesFilter({ ...row, lastTheirsAt: '2026-10-18T06:00:00Z' }, { ...EMPTY_FILTER, to: '2026-10-17' }));
 check('no response ever fails a date range', !matchesFilter({ ...row, lastTheirsAt: '' }, { ...EMPTY_FILTER, to: '2026-12-31' }));
 check('area code', matchesFilter(row, { ...EMPTY_FILTER, areaCode: '210' }) && !matchesFilter(row, { ...EMPTY_FILTER, areaCode: '713' }) && areaCodeOf('(210) 555-0136') === '210' && areaCodeOf(null) === '');
 check('tag, owner, channel', matchesFilter(row, { ...EMPTY_FILTER, tag: 'Fall-Blast', owner: 'taylor reed', channel: 'sms' }) && !matchesFilter(row, { ...EMPTY_FILTER, channel: 'email' }));

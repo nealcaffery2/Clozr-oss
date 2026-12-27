@@ -9,7 +9,7 @@
 
 import { WRITING_RULE } from './no-ai-slop.ts';
 import { appLink, appPath } from './app-paths.ts';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import type { SupabaseClient } from 'jsr:@supabase/supabase-js@2';
 import { DEFAULT_TZ, buildLeaderboard, periodRange, type LeaderboardRaw } from './leaderboard.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, toolRule } from './models.ts';

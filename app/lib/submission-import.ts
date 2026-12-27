@@ -12,13 +12,14 @@
 // fills that deal's blanks, and COMPR is not pulled for it again
 // (lib/submission-match).
 //
-// A sheet that names its partner per row (Podio "Entity Name", Chris's
+// A sheet that names its partner per row (Podio "Entity Name", The Team's
 // "Vendor Entity Name") puts each row on that partner. Spellings fold the
 // same way Podio does ("Mark Spain - NC", "CHH") onto the vendor already in
 // CLOZR. Rows with no partner go to the vendor picked for the file.
 
 import { DISPLAY, cleanEntity, entityKey } from '../supabase/functions/_shared/podio-keys';
 import { supabase } from './supabase';
+import { resolveOrCreateSeller } from './seller-resolve';
 import { logActivity } from './crm-write';
 import { logRun, notifyUser } from './data-runs';
 import { type ImportRecord, type ImportResult, type ReportRow, importProperty, resolveImportProperties } from './import';
@@ -27,6 +28,8 @@ import { attachPhotoLinks } from './deal-files';
 import { toE164 } from './talkr';
 import { patchFor } from './import-dedupe';
 import { normalizePlace } from './place-names';
+import { submissionInsert } from './stages';
+import { submitterRole } from './deal-parties';
 import { type ExistingSubmission, type SubmissionIndex, addSubmission as indexDeal, indexSubmissions, matchSubmission } from './submission-match';
 
 /** The vendor types a submission list comes from, as vendors.service_type stores them. */
@@ -235,36 +238,53 @@ async function resolveVendor(
   return { id: created.id, name: createdName };
 }
 
+/** How to reach a partner: its vendor row's contact, ready for a seller or a deal party. */
+/** `role`: the seat the partner takes on each deal (lib/deal-parties submitterRole): a realtor is the listing agent, else the wholesaler. */
+export type PartnerReach = { name: string | null; phone: string | null; email: string | null; role: 'listing_agent' | 'wholesaler' };
+
 /**
  * The partner's one contact (migration 49): the seller its submissions already
- * hang on, else a seller with its name, else a new one.
+ * hang on, else a seller with its name, else a new one. The contact shows on
+ * every one of its deals as the seller, so it takes the vendor's phone and
+ * email when it has none (a contact made by name only left 714 Hawthorn Ln
+ * with no way to reach Maplegrove). `reach` is that contact, for the deal's
+ * wholesaler row.
  */
-async function resolveContact(workspaceId: number, userId: string | null, vendor: { id: number; name: string }, owner: string | null): Promise<number> {
-  const found = await findContact(workspaceId, vendor);
-  if (found != null) return found;
-  const { data, error } = await supabase!.from('sellers').insert({
-    workspace_id: workspaceId, name: vendor.name, lead_stage: 'New Submission', source: vendor.name,
-    tags: ['Partner'], created_by: userId, assigned_to: owner,
-  }).select('id').single();
+async function resolveContact(
+  workspaceId: number, userId: string | null, vendor: { id: number; name: string }, owner: string | null,
+): Promise<{ sellerId: number; reach: PartnerReach }> {
+  const sb = supabase!;
+  const { data: v } = await sb.from('vendors').select('contact_name, phone, email, service_type').eq('id', vendor.id).maybeSingle();
+  const reach: PartnerReach = {
+    role: submitterRole(v?.service_type),
+    name: v?.contact_name?.trim() || null,
+    phone: v?.phone ? toE164(v.phone) ?? v.phone : null,
+    email: v?.email ? v.email.trim().toLowerCase() : null,
+  };
+  const fill = async (id: number) => {
+    // Each on its own: a phone another seller already holds (sellers_phone_uniq)
+    // is refused without costing the email, and never fails the submission.
+    if (reach.phone) await sb.from('sellers').update({ phone: reach.phone }).eq('id', id).is('phone', null);
+    if (reach.email) await sb.from('sellers').update({ email: reach.email }).eq('id', id).is('email', null);
+  };
+  // The company seller for this vendor through the one matcher (571): its
+  // linked seller, the one its submissions sit on, or a new company seller.
+  const { data, error } = await resolveOrCreateSeller(sb, workspaceId, {
+    company: vendor.name, vendorId: vendor.id, mode: 'wholesaler', source: vendor.name,
+    fields: { lead_stage: 'New Submission', tags: ['Partner'], created_by: userId, assigned_to: owner },
+  });
   if (error) throw new Error(error.message);
-  return data.id;
+  if (data?.seller_id == null) throw new Error('Could not find or make the partner contact for ' + vendor.name + '.');
+  await fill(data.seller_id);
+  return { sellerId: data.seller_id, reach };
 }
 
-/** The partner's contact if it has one yet; null when the import would create it. Reads only. */
+/** The partner's contact if it has one yet; null when the import would create it. Reads only (571 lookup). */
 async function findContact(workspaceId: number, vendor: { id: number; name: string }): Promise<number | null> {
-  const sb = supabase!;
-  const { data: parties } = await sb.from('deal_parties').select('deals(seller_id)')
-    .eq('workspace_id', workspaceId).eq('vendor_id', vendor.id).eq('role', 'wholesaler').limit(50);
-  const counts = new Map<number, number>();
-  for (const p of (parties ?? []) as unknown as { deals: { seller_id: number | null } | null }[]) {
-    const id = p.deals?.seller_id;
-    if (id != null) counts.set(id, (counts.get(id) ?? 0) + 1);
-  }
-  const top = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
-  if (top != null) return top;
-  const { data: named } = await sb.from('sellers').select('id').eq('workspace_id', workspaceId).is('archived_at', null)
-    .ilike('name', vendor.name).order('id').limit(1);
-  return named?.[0]?.id ?? null;
+  const { data } = await resolveOrCreateSeller(supabase!, workspaceId, {
+    company: vendor.name, vendorId: vendor.id, mode: 'wholesaler', lookupOnly: true,
+  });
+  return data?.seller_id ?? null;
 }
 
 /** Every deal already on these partner contacts, 1000 at a time (PostgREST caps a read). */
@@ -351,7 +371,7 @@ export async function runSubmissionImport(
   const keys = names.map(foldKey);
   const existingVendors = await loadVendors(workspaceId);
   const vendorIndex = indexVendors(existingVendors ?? []);
-  const byName = new Map<string, { vendor: { id: number; name: string }; sellerId: number; count: number }>();
+  const byName = new Map<string, { vendor: { id: number; name: string }; sellerId: number; reach: PartnerReach; count: number }>();
   const errorOf = new Map<string, string>();
   for (let i = 0; i < records.length; i++) {
     const key = keys[i];
@@ -361,8 +381,8 @@ export async function runSubmissionImport(
       const r = records[i];
       const vendor = await resolveVendor(workspaceId, userId, { ...opts, vendorId: picked ? opts.vendorId : null, vendorName: names[i] },
         vendorIndex, r.submitter ? { name: r.name || null, phone: r.phone, email: r.email } : undefined, picked);
-      const sellerId = await resolveContact(workspaceId, userId, vendor, plan[i]?.owner ?? userId);
-      byName.set(key, { vendor, sellerId, count: 0 });
+      const { sellerId, reach } = await resolveContact(workspaceId, userId, vendor, plan[i]?.owner ?? userId);
+      byName.set(key, { vendor, sellerId, reach, count: 0 });
     } catch (e) {
       errorOf.set(key, (e as Error).message);
       result.errors.push(`${names[i]}: ${(e as Error).message}`);
@@ -393,7 +413,7 @@ export async function runSubmissionImport(
       report.push({ ...base, action: 'create', result: 'skipped', id: null, detail: errorOf.get(keys[i]) ?? 'No vendor for this row' });
       return;
     }
-    const { vendor, sellerId } = to;
+    const { vendor, sellerId, reach } = to;
     try {
       // The house's facts fill what the property does not have yet; a partner's sheet never overrides it.
       const propertyHit = propertyHits?.get(i);
@@ -432,7 +452,8 @@ export async function runSubmissionImport(
       // A later row of this file sending the same house again finds this one.
       indexDeal(known, { id: dealId, sellerId, propertyId, sourceId: r.source_id, archived: false });
       await sb.from('deal_parties').insert({
-        workspace_id: workspaceId, deal_id: dealId, role: 'wholesaler', vendor_id: vendor.id, company: vendor.name, source: 'import',
+        workspace_id: workspaceId, deal_id: dealId, role: reach.role, is_poc: true, vendor_id: vendor.id, company: vendor.name, source: 'import',
+        name: reach.name, phone: reach.phone, email: reach.email,
       });
       // An image is a photo. A Drive / Dropbox folder or a listing page is a link under photos (the folder is read into its images).
       await attachPhotoLinks(workspaceId, dealId, r.photos);
@@ -475,7 +496,28 @@ export async function runSubmissionImport(
   return { result, report, vendorId: main.vendor.id, sellerId: main.sellerId, dealIds, dealSellerIds, updatedDealIds };
 }
 
-/** One house added by hand to a vendor's submissions (Quick Add › New property, tied to a vendor). */
+/**
+ * One house in as a submission: a Prospect deal on its lead stage, dated now.
+ * Every hand-added house goes through here (a vendor's, Quick Add › Property
+ * on a seller, a new seller or nobody), so each lands on the Submissions lists.
+ */
+export async function insertSubmissionDeal(
+  row: { workspace_id: number; seller_id: number | null; property_id: number; owner_id: string | null; created_by: string | null; source: string; photos_url?: string | null; asking_price?: number | null },
+  picked: string | null | undefined,
+): Promise<{ data: { id: number } | null; error: { message: string } | null }> {
+  if (!supabase) return { data: null, error: { message: 'Supabase is not configured.' } };
+  const { insert, move } = submissionInsert(picked);
+  const { data, error } = await supabase.from('deals').insert({
+    ...row, stage: 'Prospect', lead_stage: insert, submitted_at: new Date().toISOString(),
+  }).select('id').single();
+  if (error || !data) return { data: null, error: error ?? { message: 'Could not save the submission.' } };
+  if (move) {
+    const { error: moveErr } = await supabase.from('deals').update({ lead_stage: move }).eq('id', data.id);
+    if (moveErr) return { data, error: { message: 'Saved at New Submission, but not moved to ' + move + ': ' + moveErr.message } };
+  }
+  return { data, error: null };
+}
+
 export async function addSubmission(
   workspaceId: number, userId: string | null, vendorId: number, propertyId: number,
   opts: { owner: string | null; stage: string },
@@ -485,13 +527,16 @@ export async function addSubmission(
   if (!v) return { ok: false, message: 'That vendor is not in this workspace.' };
   try {
     const vendor = { id: v.id, name: v.business_name };
-    const sellerId = await resolveContact(workspaceId, userId, vendor, opts.owner);
-    const { data: deal, error } = await supabase.from('deals').insert({
-      workspace_id: workspaceId, seller_id: sellerId, property_id: propertyId, stage: 'Prospect', lead_stage: opts.stage,
-      submitted_at: new Date().toISOString(), owner_id: opts.owner, created_by: userId, source: vendor.name,
-    }).select('id').single();
-    if (error) return { ok: false, message: error.message };
-    await supabase.from('deal_parties').insert({ workspace_id: workspaceId, deal_id: deal.id, role: 'wholesaler', vendor_id: vendor.id, company: vendor.name, source: 'manual' });
+    const { sellerId, reach } = await resolveContact(workspaceId, userId, vendor, opts.owner);
+    const { data: deal, error } = await insertSubmissionDeal({
+      workspace_id: workspaceId, seller_id: sellerId, property_id: propertyId,
+      owner_id: opts.owner, created_by: userId, source: vendor.name,
+    }, opts.stage);
+    if (error || !deal) return { ok: false, message: error?.message || 'Could not save the submission.' };
+    await supabase.from('deal_parties').insert({
+      workspace_id: workspaceId, deal_id: deal.id, role: reach.role, is_poc: true, vendor_id: vendor.id, company: vendor.name, source: 'manual',
+      name: reach.name, phone: reach.phone, email: reach.email,
+    });
     return { ok: true, id: sellerId, dealId: deal.id };
   } catch (e) {
     return { ok: false, message: (e as Error).message };

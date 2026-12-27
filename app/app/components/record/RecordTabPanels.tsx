@@ -103,7 +103,7 @@ export function DetailsPanel({ V, hasSubmission }: { V: ClozrView; hasSubmission
           <span style={label}>{V.liveIds && !V.liveIds.canWrite ? 'Read-only' : 'Click a value to edit'}</span>
         </div>
         {/* The form's answers sit on the Submission tab when the record has one. */}
-        <WhatWeKnow V={V} bare omit={hasSubmission ? ['form'] : undefined} />
+        <WhatWeKnow V={V} bare omit={[...(hasSubmission ? ['form' as const] : []), ...(V.isMobile ? [] : ['property' as const])]} />
       </section>
     </div>
   );

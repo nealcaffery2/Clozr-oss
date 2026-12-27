@@ -4,6 +4,7 @@
 // reach them — Call, Text, Email — plus More for everything that moved off
 // the page. On a phone: back, the name, a 44px Call, then the same toolbar.
 
+import { CopyButton } from '@/app/components/talkr/CopyPhone';
 import { EditableName } from './PropertyCard';
 import { BackLink } from '@/components/ds/BackLink';
 import React from 'react';
@@ -13,16 +14,18 @@ import { MoreMenu, type MoreItem } from './MoreMenu';
 import { AiAgentToggle } from '@/app/components/ai-agent/AiAgentToggle';
 import { dbId } from '@/lib/crm';
 import { CalendarIcon } from '@/app/components/meeting/MeetingInvite';
-import { Mail, MessageSquare } from 'lucide-react';
+import { Mail, MessageSquare } from '@/lib/icons';
+import { PenLine, Phone } from '@/lib/icons';
+import { OfferBadge } from './InstantOfferEntry';
 
 const PhoneIcon = ({ size = 13 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.57 2.81.7A2 2 0 0 1 22 16.92z" />
-  </svg>
+  <Phone aria-hidden size={size} />
 );
 
 export function RecordHeader({ V, onText, onEmail, onMeet, moreItems, showBack = false }: { V: ClozrView; onText: () => void; onEmail: () => void; onMeet?: () => void; moreItems: MoreItem[]; showBack?: boolean }) {
   const first = V.P.name.split(' ')[0];
+  // They came through the website's instant offer: on a phone it sits under the address (the desk shows it beside the name, PropertyCard).
+  const offerChip = V.P.tags.some((x) => /^instant offer/i.test(x.t)) ? <OfferBadge tags={V.P.tags.map((x) => x.t)} /> : null;
   // The AI agent switch (migration 123): live records only; the sample graph has no database ids.
   const aiAgent = (mobile: boolean) => (
     <AiAgentToggle workspaceId={V.liveIds?.workspaceId} kind="seller" recordId={V.liveIds && V.P.id ? dbId(V.P.id) : null}
@@ -85,8 +88,12 @@ export function RecordHeader({ V, onText, onEmail, onMeet, moreItems, showBack =
           <span style={{ minWidth: 0, flex: 1, textAlign: 'center' }}>
             {/* The back link already names where you came from, so the title is the name alone. */}
             <h1 className="ds-title" style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}><EditableName as="span" V={V} style={{ font: 'inherit', letterSpacing: 'inherit' }} /></h1>
-            <span title={V.P.addr} style={{ display: 'block', fontSize: '12.5px', fontWeight: 500, color: 'var(--ink-3, #3f3f46)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{V.P.addr}</span>
+            <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '2px', minWidth: 0 }}>
+              <span title={V.P.addr} style={{ minWidth: 0, fontSize: '12.5px', fontWeight: 500, color: 'var(--ink-3, #3f3f46)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{V.P.addr}</span>
+              {V.P.addr && V.P.addr !== '—' ? <CopyButton value={V.P.addr} label="Copy address" size={22} /> : null}
+            </span>
             {V.recordDate ? <span data-testid="record-date" style={{ display: 'block', fontSize: '11.5px', color: 'var(--meta, #71717a)' }}>{V.recordDate}</span> : null}
+            {offerChip ? <span style={{ display: 'flex', justifyContent: 'center', marginTop: '3px' }}>{offerChip}</span> : null}
           </span>
           <Button kind="solid" onClick={V.callPerson} aria-label={'Call ' + first} title="Call" icon={<PhoneIcon size={16} />}
             style={{ height: '44px', padding: '0 14px' }}>
@@ -108,13 +115,12 @@ export function RecordHeader({ V, onText, onEmail, onMeet, moreItems, showBack =
         ) : null}
         {aiAgent(false)}
         <span title={V.P.addr} style={{ flex: '0 1 auto', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{V.P.addr}</span>
+        {V.P.addr && V.P.addr !== '—' ? <CopyButton value={V.P.addr} label="Copy address" size={22} /> : null}
         {V.canEditAddress ? (
           <button type="button" data-testid="edit-address" className="rec-press" onClick={V.editAddress}
             title={V.hasAddress ? 'Edit address' : 'Set address'} aria-label={V.hasAddress ? 'Edit address' : 'Set address'}
             style={{ flex: 'none', width: '24px', height: '24px', display: 'inline-grid', placeItems: 'center', border: 0, borderRadius: '6px', background: 'none', padding: 0, color: 'var(--meta, #71717a)', cursor: 'pointer' }}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
+            <PenLine aria-hidden size={13} />
           </button>
         ) : null}
         {V.recordDate ? <span data-testid="record-date" style={{ flex: 'none', fontSize: '12px', fontWeight: 500, color: 'var(--meta, #71717a)', whiteSpace: 'nowrap' }}>{V.recordDate}</span> : null}

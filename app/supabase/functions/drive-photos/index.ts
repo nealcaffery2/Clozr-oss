@@ -26,9 +26,10 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient } from 'jsr:@supabase/supabase-js@2';
 import { corsFor, jsonWith, rateLimit, serverError, tooMany, isServiceCaller } from '../_shared/security.ts';
-import { driveLinks, resolveDrivePhotos } from '../_shared/drive-photos.ts';
+import { driveApiLister, driveLinks, resolveDrivePhotos } from '../_shared/drive-photos.ts';
 import { type DriveItem, FOLDER_MIME, fileRow, folderAddress, folderIdOf, galleryFolder } from '../_shared/drive-tree.ts';
-import { SCOPE, accessFor, has } from '../_shared/google.ts';
+import { SCOPE, accessFor, has, workspaceDriveToken } from '../_shared/google.ts';
+import { copyDrivePhotos } from '../_shared/drive-copy.ts';
 
 type Any = any;
 type Outcome = { linked: boolean; skipped?: 'compr'; photos: number; urls: string[]; hero_url: string | null; failed: number };
@@ -45,7 +46,20 @@ async function syncDeal(admin: Any, dealId: number, force: boolean): Promise<Out
   const drive = driveLinks(((links ?? []) as string[]).join('\n'));
   if (!drive.length) return none;
 
-  const r = await resolveDrivePhotos(drive);
+  let r = await resolveDrivePhotos(drive);
+  // Not shared with anyone with the link: an agent's folder shared only with
+  // us. Read it with the workspace's Drive login (6455 Sample Ln, 2026-11-23).
+  if (!r.photos.length && r.failed) {
+    const { data: d } = await admin.from('deals').select('workspace_id').eq('id', dealId).maybeSingle();
+    const ws = d ? Number(d.workspace_id) : null;
+    const token = ws != null ? await workspaceDriveToken(admin, ws).catch(() => null) : null;
+    if (token && ws != null) {
+      r = await resolveDrivePhotos(drive, { list: driveApiLister(token) });
+      // Their lh3 links open only for that Google account, so the gallery drew
+      // blanks: each goes on the deal as a signed copy instead (fail-open).
+      if (r.photos.length) r = { ...r, photos: (await copyDrivePhotos(admin, token, ws, dealId, r.photos, { cap: 200, budgetMs: 60_000 })).photos };
+    }
+  }
   // Every folder failed (unshared, deleted, Google erroring): keep what the
   // deal already shows rather than wiping it on a bad minute.
   if (!r.photos.length && r.failed) {

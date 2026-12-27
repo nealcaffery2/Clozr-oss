@@ -13,6 +13,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Mark } from '@/components/ds/mark';
+import { ChevronLeft, ChevronRight, Image, Link, Mail, MessageSquare, Mic, Pencil, Phone, Play, Plus, RefreshCw, ShieldCheck, Square, Upload, Users, Voicemail, Wand2, X, type AppIcon } from '@/lib/icons';
 
 export const C = {
   ink: 'var(--ink, #18181b)', ink2: 'var(--ink-2, #27272a)', muted: 'var(--muted, #52525b)', muted2: 'var(--meta, #71717a)', subtle: 'var(--subtle, #a1a1aa)',
@@ -197,9 +198,7 @@ export function Switch({ on, set, children, disabled, hint }: { on: boolean; set
   );
 }
 
-const Chevron = () => (
-  <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M6 3.5 10.5 8 6 12.5" /></svg>
-);
+const Chevron = () => <ChevronRight size={12} aria-hidden />;
 
 /** Options that most campaigns never touch: shut by default, one press away. */
 export function Disclosure({ title, summary, open, onToggle, children, testId }: { title: string; summary?: string; open: boolean; onToggle: () => void; children: React.ReactNode; testId?: string }) {
@@ -271,26 +270,24 @@ export function Note({ level, children, action }: { level: 'block' | 'warn' | 'i
 }
 
 export const Icon = {
-  text: 'M2.5 3.5h11v7.5h-6l-3 2.5V11h-2z',
-  mail: 'M2.5 4h11v8h-11zM2.5 4.5 8 9l5.5-4.5',
-  phone: 'M3.5 2.5h2.2l1.1 3-1.5 1a8 8 0 0 0 4.2 4.2l1-1.5 3 1.1v2.2a1.5 1.5 0 0 1-1.6 1.5A11.5 11.5 0 0 1 2 4.1a1.5 1.5 0 0 1 1.5-1.6z',
-  refresh: 'M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3',
-  left: 'M10 3.5 5.5 8 10 12.5',
-  right: 'M6 3.5 10.5 8 6 12.5',
-  link: 'M6.5 9.5l3-3M7 4.5l1-1a2.8 2.8 0 0 1 4 4l-1 1M9 11.5l-1 1a2.8 2.8 0 0 1-4-4l1-1',
-  plus: 'M8 3v10M3 8h10',
-  mic: 'M8 1.8a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0v-4a2 2 0 0 1 2-2zM4.2 7.5a3.8 3.8 0 0 0 7.6 0M8 11.3v2.9',
-  stop: 'M4.5 4.5h7v7h-7z',
-  play: 'M5 3.5v9l7-4.5z',
-  users: 'M6 7.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM1.8 13.5a4.2 4.2 0 0 1 8.4 0M10.5 2.7a2.5 2.5 0 0 1 0 4.6M12 9.6a4.2 4.2 0 0 1 2.2 3.9',
-  voicemail: 'M4.5 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM11.5 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM4.5 10.5h7',
-  close: 'M4 4l8 8M12 4l-8 8',
-  image: 'M2.5 3.5h11v9h-11zM2.5 10.5l3-3 2.5 2.5 2-2 3.5 3.5M10.5 6.2a.8.8 0 1 0 0-1.6.8.8 0 0 0 0 1.6z',
-  upload: 'M8 10.5V2.8M5 5.5l3-3 3 3M2.8 10.5v2.7h10.4v-2.7',
-  wand: 'M2.5 13.5l7.5-7.5M9 2.5l.6 1.4 1.4.6-1.4.6L9 6.5l-.6-1.4L7 4.5l1.4-.6zM12.5 7l.4 1 1 .4-1 .4-.4 1-.4-1-1-.4 1-.4z',
-  edit: 'M10.5 3l2.5 2.5L6 12.5H3.5V10zM9 4.5l2.5 2.5',
-  shield: 'M8 1.8l5 1.9v3.8c0 3-2.1 5.4-5 6.7-2.9-1.3-5-3.7-5-6.7V3.7z',
+  text: MessageSquare,
+  mail: Mail,
+  phone: Phone,
+  refresh: RefreshCw,
+  left: ChevronLeft,
+  right: ChevronRight,
+  link: Link,
+  plus: Plus,
+  mic: Mic,
+  stop: Square,
+  play: Play,
+  users: Users,
+  voicemail: Voicemail,
+  close: X,
+  image: Image,
+  upload: Upload,
+  wand: Wand2,
+  edit: Pencil,
+  shield: ShieldCheck,
 };
-export const Svg = ({ d, size = 14, color = 'currentColor' }: { d: string; size?: number; color?: string }) => (
-  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden style={{ flex: 'none' }}><path d={d} /></svg>
-);
+export const Svg = ({ d: Glyph, size = 14, color = 'currentColor' }: { d: AppIcon; size?: number; color?: string }) => <Glyph size={size} color={color} aria-hidden />;

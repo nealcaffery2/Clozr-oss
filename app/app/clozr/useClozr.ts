@@ -10,27 +10,31 @@ import { isProtectedBuyer } from '@/lib/ai-agent-client';
 import { callSeconds, endedCallClock, type CallTimer } from '@/lib/call-clock';
 import type { BulkRecord } from '@/app/components/ai-agent/BulkAgentPanel';
 import { emailGist, looksHtml } from '@/lib/email-text';
-import { requestInboxSms, requestInboxThread, threadKeyFor } from '@/app/clozr/screens/inboxHandoff';
+import { requestInboxCall, requestInboxEmail, requestInboxSms, requestInboxThread, threadKeyFor } from '@/app/clozr/screens/inboxHandoff';
 import { closeBadge, closeSortKey } from '@/lib/close-date';
 import type React from 'react';
 import { startTransition, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { newDesignOn, subscribeNewDesign, writeNewDesign } from './prefs';
 import { D as MOCK, type ActionPlan, type Buyer, type Communication, type Deal, type Enrollment, type InboxItem, type Notification, type Person, type PlanStep, type Stage, type Property, type Rep, type Task, type TimelineEntry, type Vendor } from '@/lib/clozr-types';
 import { LANE_PROMPTS, LANE_START, askLane, deleteLaneChat, laneContext, laneDrive, listLaneChats, loadLaneMessages, type LaneAction, type LaneCard, type LaneChat, type LaneDraft, type LaneRefTarget, type LaneTurn } from '@/lib/lane';
 import { openResources } from '@/lib/resources';
 import { TOOL_LABEL, askClozr, type AskCard, type AskCardKind, type AskFocusItem, type AskTurn } from '@/lib/ask-clozr';
 import {
-  applyCallFacts, applyComprReport, saveOfferBand as saveOfferBandWrite, archiveBuyers, archiveDeals, archiveSellers, archiveVendors, setVendorLocation, setVendorMainPoc, setVendorTitle, assignSellers, assignBuyers, setSellerUnderwriter, createCommunication, createTask, deletePlan as deletePlanWrite,
+  applyCallFacts, applyComprReport, saveOfferBand as saveOfferBandWrite, archiveBuyers, archiveDeals, archiveSellers, archiveVendors, setVendorLocation, setVendorMainPoc, setVendorTitle, setVendorField, assignSellers, assignBuyers, setSellerUnderwriter, createCommunication, createTask, deletePlan as deletePlanWrite,
   claimSeller, createAppointment, parseDue,
   enrollInPlan, enrollBuyerInPlan, logActivity, markNotificationsRead, markAllNotificationsRead, pauseEnrollment, pinTimelineEntry, resumeEnrollment, saveAdd, savePlan as savePlanWrite,
   setStage as setStageWrite, setDealStage as setDealStageWrite, setSubmissionStage, assignDeals, setDealUnderwriter, matchDeal as matchDealWrite, setTaskDone, setTasksDone, setTaskDue, setTcGate, setTcTick, tagSellers, untagSellers, tagBuyers, untagBuyers, saveWhatWeKnow, saveDealPropertyFact, updateSellerDetails, updateTcFile,
   setStageMany, enrollSellersInPlan, enrollManyBuyers, pauseEnrollments, openDealOnProperty, updateTask, deleteTask, updateNote, deleteNote, deleteCallLog, type TaskPatch, type FieldValue, type WriteResult } from '@/lib/crm-write';
 import { useConfirm } from '@/components/ds/Confirm';
+import { UNDERWRITE_DECLINED_STAGE, declineQuickReasons } from '@/lib/underwrite-decline';
+import { queueUnderwriteDeclines } from '@/lib/underwrite-decline-write';
 import { buyersForPipelineDeal, pipelineDealOptions } from '@/lib/buyer-pipeline';
 import { ENDING_STAGES, fridayOverrideAsk, isFridayIso, readyToMarketChecks, tcFileBlockers } from '@/lib/deal-close';
 import { rememberPlan, stopEnrollment, stopEnrollments, triggerLabel } from '@/lib/plans';
 import { SMART_LIST_QUIET_MIN, isDeadLeadStage, isReactivationLead } from '@/lib/reactivation';
-import { buyerStagesFor, PIPELINE_STAGES, PODIO_NEW_SUBMISSIONS, PODIO_SUBMISSION_STAGES, PODIO_TOTAL_SUBMISSIONS, SELLER_STAGES, podioItemInList, podioRowStage, type PodioSubmission, SELLER_STAGE_LABELS, dealStageColor, isDealStage, offDispo, onDispoBoard, sellerStageColor, sellerStageForDeal, sellerStageGroup, sellerUnderContract, nativeSubmissionDeals, submissionListMatch, isDeadStage, opensDeal, leadStagePicks } from '@/lib/stages';
+import { FLYING_DUTCHMAN, buyerStagesFor, PIPELINE_STAGES, PODIO_NEW_SUBMISSIONS, PODIO_SUBMISSION_STAGES, PODIO_TOTAL_SUBMISSIONS, SELLER_STAGES, podioItemInList, podioRowStage, type PodioSubmission, SELLER_STAGE_LABELS, dealStageColor, isDealStage, offDispo, onDispoBoard, sellerStageColor, sellerStageForDeal, sellerStageGroup, sellerUnderContract, nativeSubmissionDeals, submissionListMatch, submissionStageOf, isDeadStage, opensDeal, leadStagePicks } from '@/lib/stages';
+import { TOUCH_FILTERS, touchCell, touchesIn } from '@/lib/touches';
+import { csvOf, exportCols } from '@/lib/csv-export';
+import { downloadCsv } from '@/lib/csv-export';
 import { submissionIdentity, submissionOpenTarget } from '@/lib/vendor-sellers';
 import { formatPhone, toE164 } from '@/lib/talkr';
 import {
@@ -52,18 +56,19 @@ import { TALKR_LIST_MAX, talkrPushRows } from '@/lib/talkr-push';
 import { messageTargets } from '@/lib/sub-senders';
 import { api as talkrApi } from '@/lib/talkr-web/api';
 import { sessionSettings } from './usePowerDialer';
-import { recentOutboundFromNumbers, spinOrgCallerId } from '@/lib/caller-spin';
+import { callerOverrideFor, recentOutboundFromNumbers, smartCallerPin, spinOrgCallerId } from '@/lib/caller-spin';
 import { loadLinePools } from '@/lib/line-pools';
 import { marketState } from '@/lib/rvm-pool';
-import { buildToday, dueTaskFor, mergeTodayAi, tasksByPerson, todayCandidates, TODAY_GROUPS, type TodayAiRank, type TodayDone, type TodayRow } from '@/lib/today';
-import { rankToday, todayAiKey } from '@/lib/today-ai';
+import { buildToday, dueTaskFor, mergeTodayAi, tasksByPerson, TODAY_GROUPS, type TodayDone, type TodayRow } from '@/lib/today';
+import { todayAiKey } from '@/lib/today-ai';
+import { useTodayAi } from '@/lib/today-ai-rank';
 import { zoneForNumber } from '@/lib/talkr-web/time';
 import { comprLeadOfDealNow, pullCompr, runCompr, runComprMany, sendComprReport, syncComprMarketing } from '@/lib/compr';
 import { type ComprReport, comprLeadIdFromUrl, comprLeadIdOfDeal, comprUrl, parseComprMessage } from '@/lib/compr-embed';
 import { comprReportDealId } from '@/lib/compr-sync';
 import { adoptComprWindow, claimComprPull, comprReportHref, comprRunEnded, comprRunInFlight, comprRunStarted, comprWaitHref, comprWindowDeal, comprWindowSpoke, navigateComprWindow, showComprReport } from '@/lib/compr-window';
 import { adjacentOpenRow, adjacentRecordId, adjacentStage, openRowId, stepIndex, stepLabel, submissionRowKey } from '@/lib/people-keys';
-import { deleteSmartList, insertSmartList, loadSmartLists, renameSmartList, smartListVisible } from '@/lib/smart-lists';
+import { deleteSmartList, insertSmartList, loadSmartLists, renameSmartList, smartListColorHex, smartListVisible } from '@/lib/smart-lists';
 import { COMPR_IN_PLAN_TAG, COMPR_TRIAL_TAG, buyerListIds, isComprPaying, buyerListLabelOf, effectiveBuyerList, inBuyerList, useBuyerListProfile } from '@/lib/buyer-list-profile';
 import { loadPeopleMemoryRaw, readPeopleMemory, writePeopleMemory } from '@/lib/people-memory';
 import { DEFAULT_PEOPLE_SIDE, loadPeopleSide, noteSide, peopleSideFor, savePeopleSide, sideLanding, type PeopleSide, type PeopleSideMemory } from '@/lib/people-side';
@@ -72,6 +77,7 @@ import { dealPinsFor, isArchivedRecord, recordListOf, urlDealOf, workspaceOfReco
 import { type NavRef, FROM_SCREENS, backAction, formatFrom, parseFrom, sameRef } from '@/lib/nav-hash';
 import { type NavContext, type Place as NavPlace, SCREEN_LABELS, deskNav, deskRowKeys, litKey, phoneNav, phoneKeys } from '@/lib/nav-model';
 import { RECORD_KEY, URL_SCREENS, type RouteTarget, type ShellBase, type UrlScreen, cleanFrom, historyStem, isBasePath, legacyTarget, linkTarget as routeLinkTarget, parseLegacy, parsePath, pathFor, reportLabel, reportSlug } from '@/lib/routes';
+import { linkTo, parseSlugPath, recordLinkIndex } from '@/lib/slug-links';
 import { DEFAULT_SETTINGS_SECTION, OPEN_SETTINGS_EVENT, lastSettingsSection, normalSettingsSection } from '@/lib/settings-sections';
 import { onShellPopstate } from '@/lib/shell-history';
 import type { BackTarget } from '@/components/ds/BackLink';
@@ -82,9 +88,10 @@ import { dealTypeLabel } from '@/lib/deal-types';
 import { DEFAULT_PINNED_LISTS, applySmartListDrop, layoutSmartLists, togglePinnedList } from '@/lib/smart-list-layout';
 import { plansForRecord } from '@/lib/action-plan-catalog';
 import { loadDismissedNotifs, mergeDismissed, notificationDbIds, saveDismissedNotifs, visibleNotifs, forRep } from '@/lib/notif-dismiss';
+import { bannerCandidates, dealCardCandidates } from '@/lib/sms-banner';
 import { loadBellDismissals, saveBellDismissals } from '@/lib/bell-dismissals';
 import { isBellCatMuted, loadBellMutes, saveBellMutes, setBellMuteUser } from '@/lib/bell-mute-prefs';
-import { bellNotifEvent, bellSoundDedupeKey, BELL_CAT_NOTIFY_EVENTS } from '@/lib/bell-sound';
+import { bellNotifEvent, bellSoundDedupeKey, BELL_CAT_NOTIFY_EVENTS, shouldPlayBellSound } from '@/lib/bell-sound';
 import { phoneTail } from '@/lib/bell-events';
 import { getAudioPrefs, playEvent, setAudioPrefs, setBellMuteChecker } from '@/lib/phone-audio';
 import { withFloorBellMutes } from '@/lib/floor-notify';
@@ -101,10 +108,13 @@ import { sendEmail } from '@/lib/google';
 import { openReach } from '@/app/components/record/reach';
 import { emailPlain, looksLikeHtml } from '@/lib/email-html';
 import { prefillCampaign } from '@/lib/dispo-campaign';
-import { loadRealtorCorpus, loadRealtorMarkets } from '@/lib/crm';
+import { loadRealtorCorpus, lotLabel } from '@/lib/crm';
+import { useRealtorCorpus, REALTOR_PAGE } from '@/lib/realtor-corpus';
 import type { PatchTable } from '@/lib/use-crm';
 import { factFields, specsLine } from '@/lib/merge-gaps';
 import { dispoFields, emailSafeUrl } from '@/lib/dispo-fields';
+import { keepOffSpokenFor } from '@/lib/buyer-overlap';
+import { blastPrice } from '@/lib/dispo-price';
 import { listingUrl } from '@/lib/dispo';
 import { demoFor } from '@/components/dispo-campaign/demo-data';
 import { indexByPhone, syncTalkrToRecords } from '@/lib/talkr-sync';
@@ -115,11 +125,15 @@ import { generateOffer as generateOfferWrite, logOffer as logOfferWrite, offerMo
 import { useCallQueue, type QueueKind } from '@/lib/call-queue';
 import { marketTiming } from '@/lib/dispo-sop';
 import { sampleEmailRows } from '@/lib/sample-mail';
-import { dbId, dealRank, taskDueFields, loadBuyerTimeline, loadPhoneTexts, loadRecordFeedRows, recordCommsFrom, recordTimelineFrom, type RecordFeedRows, mergeThread, personMarket, type PhoneText, relative, type MatchView, type OfferGap, type OfferGapPerson } from '@/lib/crm';
+import { dbId, dealRank, taskDueFields, recordCommsFrom, recordTimelineFrom, mergeThread, personMarket, relative, type MatchView, type OfferGap, type OfferGapPerson } from '@/lib/crm';
+import { useRecordTexts } from '@/lib/record-texts';
+import { useOffMarketBuyers } from '@/lib/off-market-buyers';
+import { useRecordFeed } from '@/lib/record-feed';
 import { marketLabel, stateCodeOf as placeStateCode, stateNameOf } from '@/lib/place-names';
 import { serverFilters, usePeoplePage } from '@/lib/people-page';
 import { HISTORY_TYPES, isAutomationRow } from '@/app/components/record/record-tabs';
-import { historyWindow, loadStageHistory, stageEventEntry, stageHistoryIds, type HistoryMatch, type StageEvent } from '@/lib/stage-history';
+import { historyWindow, stageEventEntry, stageHistoryIds, type HistoryMatch } from '@/lib/stage-history';
+import { useRecordStages, useBuyerRecordTimeline } from '@/lib/record-history';
 import { HISTORY_WHEN, MONEY_BUCKETS, PROPERTY_STEPS, STACK_STEPS, SUBMISSION_STEPS, anyInRange, atLeastOf, listStack, moneyRange } from '@/lib/people-stack';
 import { GAP_WITHIN, closeCallsNeeded, gapOf, withinOf } from '@/lib/offer-gap';
 import { inDateWindow } from '@/lib/date-window';
@@ -130,7 +144,8 @@ import {
 } from '@/lib/submission-uwtriage';
 import { BUY_BOX_FILTER, buyBoxVerdict } from '@/lib/buy-box';
 import { SUBMISSION_VIEWS } from '@/lib/submission-views';
-import { offerBand } from '@/lib/offer-band';
+import { heldOverMao, offerBand } from '@/lib/offer-band';
+import { conditionLabel, guessDecline } from '@/lib/offer-email';
 import { addedOn, cmpSort, inDrawnOrder, peopleColumnSort, peopleSortColumn, type SortDir } from '@/lib/list-sort';
 import { recall } from '@/lib/screen-memory';
 import { REP_TASK_VIEWS, TASK_VIEWS, dueLabel, inTaskView, nextTaskMayMove, openShownIds, overdueFirst, revertFailed, taskVisible } from '@/lib/task-views';
@@ -144,24 +159,24 @@ import { openPopup, propertyLinks, streetViewImage } from '@/lib/property-links'
 import { collectPhotos, demoGallery, photoIndexOf } from '@/lib/house-photos';
 import { loadDealAlbum, pullDrivePhotos } from '@/lib/deal-files';
 import { ADMIN_REPORT_TABS, CUSTOM_TAB, TEAM_STOPLIGHT_TAB, REPORT_RANGES, REPORT_TABS, type Kpi, type ReportRaw, buildReport, homeKpis, rangeOf, reportCsv, sampleReportRaw } from '@/lib/reporting';
-import { COMPR, DEAL_MACHINE, LANE, TALKR_INK, TALKR_TINT } from '@/app/clozr/brand';
+import { COMPR, LANE, TALKR_INK, TALKR_TINT } from '@/app/clozr/brand';
 import { boardFace } from '@/lib/rep-art';
 import { BADGES, DEFAULT_TZ, type Goals, PERIODS as LB_PERIODS, type SalesPerson, applyLeaderboardResets, badgesFor, buildBadgeContext, buildLeaderboard, calculatePoints, getCalls, getContracts, getConversations, resolveTitles } from '@/lib/leaderboard';
 import { getLeaderboardResetRev, getLeaderboardResets, getMonthlyPrize, subscribeLeaderboardResets } from '@/lib/floor-store';
 import { confirmDialerReady } from '@/lib/dialer-readiness';
 import { calledKey, parseCalled, readPrefs, uncalled } from '@/lib/dial-session';
+import { recordDialOutcome, skipDialState } from '@/lib/dial-rotation';
 import { markPrimaryWrong, markSellerPhone, noteDialled } from '@/lib/seller-phones';
 import { setDialerView } from '@/lib/dialer-view';
 import { buyerStatusTone, typeTone } from '@/lib/people-colors';
-import { isDmProspect } from '@/lib/prospect-lists';
 import { BLACKLIST_MESSAGE, blockReason, isBlacklisted, type BlockReason, type Contactable } from '@/lib/blacklist';
 import { isSecretBlacklisted, SECRET_BLACKLIST_TAG, visibleTags } from '@/lib/secret-list';
 import { saveBlacklistReason } from '@/lib/blacklist-reasons';
 import { isTireKicker } from '@/lib/tire-kicker';
-import type { ClozrRecord } from '@/app/components/talkr/CallContext';
+import type { ClozrRecord, PitchDeal } from '@/app/components/talkr/CallContext';
 import { READ_ONLY_MESSAGE } from '@/lib/read-only';
 import { buyerContactProblem } from '@/lib/buyer-contact';
-import { sellersSharingProperty, dueDateOf, VENDOR_KINDS } from '@/lib/crm-write';
+import { sellersSharingProperty, dueDateOf, VENDOR_KINDS, lotSqftOf } from '@/lib/crm-write';
 import { writeCallOutcome } from '@/lib/call-outcome-write';
 import { useAlternateOwners } from '@/lib/contact-alternates';
 import { findQuickAddDuplicate, mergeQuickAdd, mergeToast, type QuickDupe } from '@/lib/quick-add-dupes';
@@ -169,15 +184,20 @@ import { dbPhoneKey } from '@/lib/import-dedupe';
 import { type AddDrafts, draftFor, dropDraft, hasTyped, keepDraft } from '@/lib/quick-add-draft';
 import type { CmdAction, CmdData } from './command-rows';
 import { parseSearch, wordsStart } from '@/lib/list-search';
+import { matcherFor, searchHay } from '@/lib/command';
+import { dealFind } from '@/lib/deal-find';
 import { buyerFind, cachedBuyerKey, cachedPersonKey, recentIndex, recentRecords, recordKey, recordRank, recordRanker, searchList, searchRecords, type RecordKey } from '@/lib/record-search';
 import { onWorkspaceReset } from '@/lib/active-workspace';
 import { filterActivityByUser } from '@/lib/activity-user-filter';
 import { foldEmailThreads } from '@/lib/email-thread';
 import { useRecordFeedLive } from './useRecordFeedLive';
 import { heat, heatText, responseTone, tempText } from '@/lib/heat';
+import { isCleared, useInboxState } from '@/lib/inbox-state';
 import { type RequestContext, type RequestDeal, addressLine, pickBuyerDeal } from '@/lib/contract-request';
 import { setPendingContract } from '@/lib/contract-request-store';
 import { parseDollars } from '@/lib/money';
+/** Built-in smart lists that wear a colour on the People rail: the product they come from. */
+const BUILTIN_LIST_DOTS: Record<string, string> = {};
 
 /** Every record type Quick Add can create. */
 /** A blank address: null, empty or the "—" placeholder. */
@@ -206,10 +226,6 @@ const SELLER_VIEW_FIELD: Record<string, string> = {
 };
 /** People's list, filters and search, kept per tab (sessionStorage). */
 const PEOPLE_VIEW_KEY = 'clozr.peopleView';
-// ponytail: one hardcoded tag. Compr's Realtors smart list (~137k, mostly the
-// free-agent corpus the shell never loads) pages on the server instead of the
-// in-memory filter. Make it a set if another tag outgrows the shell.
-const REALTOR_AVATAR_TAG = 'avatar-realtor';
 
 /** The People toolbar filter set. 'Any' means the filter is off. */
 export type PeopleFilters = {
@@ -234,8 +250,12 @@ export type PeopleFilters = {
   submitter?: string;
   /** 'Any' | 'Has phone' | 'No phone'. */
   phone?: string;
+  /** Migration 479: 'Any' | 'On the list' | 'Off the list' | 'Exhausted'. */
+  dial?: string;
   /** 'Any' | 'Has email' | 'No email'. */
   email?: string;
+  /** Migration 474: how much we have sent them, lib/touches TOUCH_FILTERS ('Any' | 'None' | '1 to 5' | …). */
+  touches?: string;
   /**
    * Stage history (migration 125): a stage they have ever been at, whatever
    * they are at now, and when they reached it. `historyWhen` and the two
@@ -296,6 +316,8 @@ export type ArchiveAsk = {
   fromRecord: boolean;
   /** A deal whose seller has no other open deal: the seller can go too, if ticked. */
   seller?: { id: string; name: string } | null;
+  /** Submission rows (deals) ticked on People beside the people: archived with them, always. */
+  subs?: { id: string; addr: string }[];
 };
 
 type QueueRunItem = { target: CallTarget; queueItemId?: string; claim?: boolean; n?: number; of?: number };
@@ -306,7 +328,7 @@ export type WrapKey = 'motivation' | 'timeline' | 'price_expectation' | 'objecti
  * What an outcome save has done so far. A retry skips every step already
  * `ok`, so it never stacks a second task; `failed` names what did not land.
  */
-export type OutcomeLedger = { ok: Record<string, true>; failed: { step: string; label: string; message: string }[]; saved: boolean };
+export type OutcomeLedger = { ok: Record<string, true>; failed: { step: string; label: string; message: string }[]; saved: boolean; dialCallId?: string };
 export type OutcomeSaveOpts = {
   /** The call notes: written as a Call note, and sent to Talkr with the disposition. */
   notes: string;
@@ -334,7 +356,7 @@ export const LAST_IMPORT = 'Last import';
 export const subKey = (id: string) => (id.startsWith('sub:') ? id.split('~')[0] : id);
 const subDealId = (id: string) => subKey(id).slice(4);
 /** The lists that render a vendor table rather than people (vendorsFor in useClozr). */
-const VENDOR_LIST_NAMES = new Set(['Vendors', 'Lenders', 'Title Companies', 'Photographers / Notaries', 'Wholesalers', 'Partners']);
+const VENDOR_LIST_NAMES = new Set(['Vendors', 'Lenders', 'Title Companies', 'Photographers / Notaries', 'Wholesalers', 'Realtors', 'Partners']);
 /** Rows per server-side People page (lib/people-page.ts). */
 const PEOPLE_PAGE_SIZE = 50;
 /** Every People column; `kind` tells the table how to render the cell, and 'name' is always shown. */
@@ -347,6 +369,11 @@ const PEOPLE_COLUMNS: { key: string; label: string; kind: string; locked?: boole
   { key: 'source', label: 'Source', kind: 'muted' },
   { key: 'lastComm', label: 'Last communication', kind: 'muted' },
   { key: 'nextTask', label: 'Next task', kind: 'text' },
+  // Migration 474: calls, texts, emails and voicemail drops sent. Off by default.
+  { key: 'touches', label: 'Touches', kind: 'muted' },
+  // Migration 479. Off by default; the Exhausted view turns them on.
+  { key: 'dial', label: 'Call list', kind: 'muted' },
+  { key: 'passes', label: 'Passes', kind: 'muted' },
   { key: 'score', label: 'Lead score', kind: 'score' },
   { key: 'offer', label: 'Offer', kind: 'strong' },
   { key: 'created', label: 'Date added', kind: 'muted' },
@@ -448,14 +475,14 @@ export type ClozrState = {
   comprRunning: string[];
   /** An offer just logged on a record, shown on it at once; the reload that follows carries the same price. */
   offerPatches: Record<string, string>;
-  /** Buyers (database ids) waiting on the AI agent picker from Genius or a deal's campaign builder. */
+  /** Buyers (database ids) waiting on the AI agent picker from the Buyers list or a deal's campaign builder. */
   agentPick: number[] | null;
   /** Gmail-style quick text or email, anchored on the Talkr button. */
   quickReach: { channel: 'text' | 'email'; personId: string } | null;
   /** Email compose on the buyer record. Text uses the bar already on the page. */
   buyerCompose: 'email' | null;
   /** Centered slideshow of the photos we have on one property. */
-  photoShow: { id: number; title: string; photos: string[]; index: number } | null;
+  photoShow: { id: number; dealId?: number | null; title: string; photos: string[]; index: number } | null;
   /** Photos just read out of a deal's Drive folder, by deal row id, until the next workspace load carries them. */
   drivePhotos: Record<string, string[]>;
   /** Visible column keys per smart list, so a column choice saves with the list. */
@@ -463,7 +490,7 @@ export type ClozrState = {
   colsOpen: boolean;
   peopleSel: Record<string, boolean>;
   peopleQ: string;
-  /** Buyers list: which list chip is on, the arrow-key row, and list search/Genius filter. */
+  /** Buyers list: which list chip is on, the arrow-key row, and the search and discovered filter. */
   buyerList: string;
   buyerCursor: number;
   buyerCursorList: string;
@@ -625,7 +652,7 @@ export type ClozrState = {
   planId: string;
   planDraft: { name: string; trigger: string; steps: PlanStep[] } | null;
   /** Smart lists saved from the current filter set. */
-  savedLists: { id: string; name: string; filters: PeopleFilters; cols: string[]; access?: string[]; mine?: boolean; group?: string }[];
+  savedLists: { id: string; name: string; filters: PeopleFilters; cols: string[]; access?: string[]; mine?: boolean; group?: string; color?: string }[];
   /** People toolbar filters. */
   pf: PeopleFilters;
   pfOpen: string | null;
@@ -657,6 +684,8 @@ export type ClozrState = {
     buyerType: string; buyerStatus: string; buyerStage: string;
     /** 'Any' | 'Has phone' | 'No phone' and the email pair. */
     buyerPhone: string; buyerEmail: string;
+    /** Migration 474: how much we have sent them (lib/touches TOUCH_FILTERS). */
+    buyerTouches?: string;
     /** When the buyer was added. */
     buyerAdded?: string; buyerAddedFrom?: string; buyerAddedTo?: string;
     /** Who the buyer is assigned to (migration 128): rep names and/or 'Unassigned'. */
@@ -708,7 +737,7 @@ export type ClozrState = {
   /** Suggested-queue people already called this session, so suggestions move on to someone else. */
   queueCalled: Record<string, boolean>;
   /** Which bulk-action picker is open above the People list. */
-  bulkMenu: null | 'assign' | 'stage' | 'tag' | 'plan';
+  bulkMenu: null | 'assign' | 'stage' | 'tag' | 'plan' | 'export';
   /** The channel the People bulk composer is open on, or null when it is closed. */
   bulkSend: null | 'sms' | 'email' | 'rvm';
   /** Where "Start action plan" came from, so the builder can send you back. */
@@ -787,10 +816,6 @@ export function comprCheckOnly(stage: string): boolean {
   return /contract|escrow|ready to market|clos|dead|lost|sold|terminat|archiv/i.test(stage || '');
 }
 
-/** The same rows read back (a re-read after a save); compared as JSON so a changed field counts. */
-function sameRows(a: unknown[], b: unknown[]): boolean {
-  return a.length === b.length && JSON.stringify(a) === JSON.stringify(b);
-}
 
 const INITIAL: ClozrState = {
   screen: 'home', personId: 'p1', buyerId: 'b1', dispoId: 'p6', tcId: 'p6',
@@ -818,7 +843,7 @@ const INITIAL: ClozrState = {
   pf: {
     owner: 'Any', stage: 'Any', source: 'Any', tag: 'Any', date: 'Any', compr: 'Any', heat: 'Any', sort: 'Recent',
     gapBasis: 'Either', gapWithin: 'Within $20k', closeCalls: 'Any', declined: 'Any', submitter: 'Any',
-    phone: 'Any', email: 'Any',
+    phone: 'Any', email: 'Any', dial: 'Any',
     history: 'Any', historyWhen: 'Ever', historyFrom: 'Any', historyTo: 'Any',
     addedWhen: 'Any', addedFrom: 'Any', addedTo: 'Any', attackGap: 'Any', attackBasis: 'Our offer', uwTriage: 'Any', buybox: 'Any',
     offer: 'Any', offerMin: 'Any', offerMax: 'Any', arv: 'Any', arvMin: 'Any', arvMax: 'Any',
@@ -827,7 +852,7 @@ const INITIAL: ClozrState = {
 
   pfOpen: null, gapOpen: null, pfMoreOpen: false,
   calView: 'Week', isMobile: false, moreOpen: false, taskEdit: null, notifCat: 'Important', buyerTab: 'Activity', dismissedAlerts: {},
-  gf: { dealOwner: 'Any', dealMarket: 'Any', dealStatus: 'Any', dealAdded: 'Any', dealAddedFrom: 'Any', dealAddedTo: 'Any', dealGap: 'Any', dealGapBasis: 'Our offer', dispoMarket: 'Any', dispoRep: 'Any', buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerStage: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerAdded: 'Any', buyerAddedFrom: 'Any', buyerAddedTo: 'Any', buyerOwner: 'Any', buyerHistory: 'Any', buyerHistoryWhen: 'Any', buyerHistoryFrom: 'Any', buyerHistoryTo: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any', taskType: 'Any', taskAssigned: 'Any' },
+  gf: { dealOwner: 'Any', dealMarket: 'Any', dealStatus: 'Any', dealAdded: 'Any', dealAddedFrom: 'Any', dealAddedTo: 'Any', dealGap: 'Any', dealGapBasis: 'Our offer', dispoMarket: 'Any', dispoRep: 'Any', buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerStage: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerTouches: 'Any', buyerAdded: 'Any', buyerAddedFrom: 'Any', buyerAddedTo: 'Any', buyerOwner: 'Any', buyerHistory: 'Any', buyerHistoryWhen: 'Any', buyerHistoryFrom: 'Any', buyerHistoryTo: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any', taskType: 'Any', taskAssigned: 'Any' },
   addOpen: null, addForm: {}, sent: {}, queueCleared: {}, queueCalled: {}, bulkMenu: null, bulkSend: null, planReturnTo: null, planDrafting: false,
   commsChannel: 'All', recordUser: 'Any', pins: {}, pinsOpen: true,
   laneOpen: false, lanePersonId: null, laneQ: '', laneThread: [], laneBusy: false, laneChats: [], laneChatId: null, laneList: false, laneLocal: {},
@@ -923,7 +948,7 @@ function reachBody(t: { body?: string; email?: { body?: string } | null }): stri
 /** A place as the address carries it: its path, the place itself (with the seller a deal-keyed path drops) and `from`. */
 type Addr = { path: string; ref: NavRef; from: string | null; key: string };
 /** What an address names, before the shell has checked it against the records and the role. */
-type AddrTarget = RouteTarget;
+type AddrTarget = RouteTarget & { slugMissing?: boolean };
 /** The section part of an address: a screen's tab (`dialer/numbers`, `team`, `sms`) and, on Contracts, the open contract. */
 type AddrSection = { tab: string | null; id: string | null };
 function addrFor(base: string, ref: NavRef, from: string | null, sec?: AddrSection): Addr {
@@ -999,6 +1024,8 @@ const HOME_QUEUE_ROWS = 100;
 /** Task rows Today's band is handed (screens/Today.tsx draws eight at most). */
 const BAND_TASK_ROWS = 20;
 
+/** An id no row has: what a record scan matches when no record is open (Bk, Pk in the view model). */
+const NO_RECORD = '\u0000none';
 const BLANK_PERSON: Person = {
   id: '', name: '—', stage: 'New Lead', score: 0, assigned: null, source: '—',
   phone: '—', email: '—', lastComm: '—', lastCommTs: null, nextTask: '—',
@@ -1088,7 +1115,15 @@ function cachedStagePick(feed: object, key: string, pick: () => StagePick): Stag
 const NO_WORKSPACES: readonly { id: number; name: string }[] = [];
 
 /** Per-buyer derived fields for buyerIndex, keyed on the buyer object (see there). */
+/** One deal's search hay (lib/deal-find), per deal object; rebuilt when its seller row is a new object. */
+const dealFindCache = new WeakMap<object, { p: Person | undefined; hay: string }>();
 const buyerDerivedCache = new WeakMap<Buyer, { gaz: Gazetteer; places: Place[]; entity: EntityKind; search: ReturnType<typeof buyerSearchKey> }>();
+/**
+ * recordForContact and what it was built from, per people list. The view is rebuilt on every
+ * state change; while these are the same objects the lookup and its index are too, so a rebuild
+ * does not walk every contact again (about 100 ms with the Inbox open) or redraw every Inbox row.
+ */
+const contactLookupCache = new WeakMap<object, { key: readonly unknown[]; fn: unknown }>();
 /** Each buyer's Buyers row and bulk entry, and what they were built with (buyerIndex). */
 const buyerRowCache = new WeakMap<Buyer, { gaz: Gazetteer; owner: string; open: unknown; row: unknown; bulk: unknown }>();
 
@@ -1201,10 +1236,6 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     });
     return () => { cancel = true; };
   }, []);
-  // Settings › Try new design, per user (prefs.ts): the deal page and the
-  // desk Dialer's new layout when on, the classic ones when off (the default).
-  // An external store, so flipping it re-renders every screen at once.
-  const newDesign = useSyncExternalStore(subscribeNewDesign, () => newDesignOn(me), () => false);
   // Leads or Submissions on the People rail, per browser (lib/people-side).
   const peopleSideLoaded = useRef(false);
   useEffect(() => {
@@ -1286,23 +1317,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // hundred across everyone and only by seller, so a deal's email with its
   // buyer or title company, or an older thread, never reached the record.
   // One read feeds both recordTimeline and recordComms (commsFor below).
-  const [recordFeedRows, setRecordFeedRows] = useState<{ pid: string; rows: RecordFeedRows } | null>(null);
-  // The same for an open buyer record (loadBuyerTimeline).
-  const [buyerRecordTimeline, setBuyerRecordTimeline] = useState<{ bid: string; rows: TimelineEntry[] } | null>(null);
   // The rep's own call queue (lib/call-queue.ts, migration 79): one per rep,
   // each seller or buyer on it once.
   const cq = useCallQueue(workspaceId, me);
-  const REALTOR_PAGE = 50;
-  const [realtorPin, setRealtorPin] = useState<Buyer | null>(null);
-  const [realtorOffset, setRealtorOffset] = useState(0);
-  const [realtorCorpusTotal, setRealtorCorpusTotal] = useState(0);
-  const [realtorPage, setRealtorPage] = useState<{ rows: Buyer[]; total: number; loading: boolean }>({ rows: [], total: 0, loading: false });
-  const [realtorMarkets, setRealtorMarkets] = useState<{ city: string; state: string; count: number }[]>([]);
   // Once per workspace: keyed on `live` itself, every save's reload re-ran two
   // RPCs over the six-figure realtor table.
   const liveOn = !!live;
   // Real-estate buyers or Compr customers on Buyers (migration 249).
   const buyerProfile = useBuyerListProfile(liveOn ? workspaceId : null);
+  // The free-agent realtor corpus (Realtors / Compr's realtor tag): server
+  // paging, the workspace count and markets. Carved out of this hook (#6).
+  const { pin: realtorPin, setPin: setRealtorPin, offset: realtorOffset, setOffset: setRealtorOffset, corpusTotal: realtorCorpusTotal, setCorpusTotal: setRealtorCorpusTotal, page: realtorPage, setPage: setRealtorPage, markets: realtorMarkets, setMarkets: setRealtorMarkets, realtorTag } = useRealtorCorpus({ live, workspaceId, screen: s.screen, buyerList: s.buyerList, buyerQ: s.buyerQ, buyerProfile, buyerState: s.gf.buyerState, buyerCity: s.gf.buyerCity, buyerTag: s.gf.buyerTag });
   // Saved smart lists (lib/smart-lists.ts): the workspace's own once signed in,
   // this browser's in the demo. A failed read keeps what the session holds.
   const [smartListsReady, setSmartListsReady] = useState(false);
@@ -1313,78 +1338,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       if (rows) {
         setS((st) => ({
           ...st,
-          savedLists: rows.map((l) => ({ id: l.id, name: l.name, filters: { ...INITIAL.pf, ...l.filters }, cols: l.cols, access: l.access, mine: l.mine, group: l.group })),
+          savedLists: rows.map((l) => ({ id: l.id, name: l.name, filters: { ...INITIAL.pf, ...l.filters }, cols: l.cols, access: l.access, mine: l.mine, group: l.group, color: l.color })),
         }));
       }
       setSmartListsReady(true);
     });
     return () => { alive = false; };
   }, [liveOn, workspaceId, me]);
-  // The realtor count is shown only on the People and Buyers rails (Agents,
-  // Realtors), so it is read the first time one of them opens, once per
-  // workspace, as the markets below are. A failed read is asked again on the next visit.
-  const onBuyersScreen = s.screen === 'buyers';
-  const corpusShown = onBuyersScreen || s.screen === 'people';
-  const corpusFor = useRef<number | null>(null);
-  useEffect(() => {
-    if (!liveOn || workspaceId == null || !corpusShown || corpusFor.current === workspaceId) return;
-    const ws = workspaceId;
-    corpusFor.current = ws;
-    void loadRealtorCorpus(ws, { q: '', limit: 0, offset: 0 }).then((res) => {
-      if (corpusFor.current !== ws) return;
-      if (res.ok) setRealtorCorpusTotal(res.total);
-      else corpusFor.current = null;
-    });
-  }, [liveOn, workspaceId, corpusShown]);
-  // The markets walk the whole realtor corpus and only Buyers reads them (the
-  // Realtors city and state filters, the map), so they load the first time
-  // Buyers opens rather than on every app load. An empty answer (the RPC
-  // failed or timed out) is asked again on the next visit.
-  const marketsFor = useRef<number | null>(null);
-  useEffect(() => {
-    if (!liveOn || workspaceId == null || !onBuyersScreen || marketsFor.current === workspaceId) return;
-    const ws = workspaceId;
-    marketsFor.current = ws;
-    void loadRealtorMarkets(ws).then((m) => {
-      if (marketsFor.current !== ws) return;
-      setRealtorMarkets(m);
-      if (!m.length) marketsFor.current = null;
-    });
-  }, [liveOn, workspaceId, onBuyersScreen]);
-  // Compr workspace with the realtor tag picked: that list pages on the server
-  // like Realtors does (search, state, city); other filters do not apply there.
-  const realtorTag = buyerProfile === 'compr' && picksOf(s.gf.buyerTag).includes(REALTOR_AVATAR_TAG) ? REALTOR_AVATAR_TAG : '';
-  useEffect(() => { setRealtorOffset(0); }, [realtorTag]);
-  useEffect(() => {
-    if (!live || workspaceId == null || !((s.buyerList === 'realtors' && buyerProfile === 'default') || realtorTag)) {
-      let cancel = false;
-      queueMicrotask(() => {
-        if (cancel) return;
-        setRealtorPage((cur) => (cur.rows.length || cur.loading ? { ...cur, rows: [], loading: false } : cur));
-      });
-      return () => { cancel = true; };
-    }
-    let cancel = false;
-    const q = s.buyerQ.trim();
-    // The Buyers city and state filters apply to the realtor page on the server.
-    // The corpus is searched one state and city at a time: the first pick stands in for several.
-    const stateName = picksOf(s.gf.buyerState)[0] ?? '';
-    const geoState = stateName ? Object.keys(STATE_NAMES).find((c) => STATE_NAMES[c] === stateName) ?? '' : '';
-    const geoCity = picksOf(s.gf.buyerCity)[0] ?? '';
-    const handle = window.setTimeout(() => {
-      setRealtorPage((cur) => ({ ...cur, loading: true }));
-      void loadRealtorCorpus(workspaceId, { q, offset: realtorOffset, limit: REALTOR_PAGE, state: geoState, city: geoCity, tag: realtorTag }).then((res) => {
-        if (cancel) return;
-        if (!res.ok) {
-          setRealtorPage((cur) => ({ ...cur, loading: false }));
-          return;
-        }
-        setRealtorPage({ rows: res.rows, total: res.total, loading: false });
-        if (!q && !geoState && !geoCity && !realtorTag) setRealtorCorpusTotal(res.total);
-      });
-    }, q ? 280 : 0);
-    return () => { cancel = true; window.clearTimeout(handle); };
-  }, [live, workspaceId, s.buyerList, buyerProfile, realtorTag, s.buyerQ, realtorOffset, s.gf.buyerState, s.gf.buyerCity]);
   const recordPid = live && workspaceId != null && s.screen === 'person' && s.personId ? s.personId : null;
   const recordBid = live && workspaceId != null && s.screen === 'buyer' && s.buyerId ? s.buyerId : null;
   // A reply synced from Gmail, a text or a call filed on the open record redraws its feed.
@@ -1404,16 +1364,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // seller with every one of its deals, or the buyer. Read again when the
   // seller record changes (above); a buyer's with the workspace.
   const stageRecord: unknown = recordPid ? recordPerson : D;
-  const [recordStages, setRecordStages] = useState<{ key: string; rows: StageEvent[] } | null>(null);
   const stageKey = recordPid ? 's:' + recordPid : live && workspaceId != null && s.screen === 'buyer' && s.buyerId ? 'b:' + s.buyerId : null;
-  useEffect(() => {
-    if (!stageKey || workspaceId == null) return;
-    let alive = true;
-    const [kind, id] = stageKey.split(':');
-    void loadStageHistory(workspaceId, kind === 's' ? 'seller' : 'buyer', dbId(id))
-      .then((rows) => { if (alive && rows) setRecordStages((cur) => (cur && cur.key === stageKey && sameRows(cur.rows, rows) ? cur : { key: stageKey, rows })); });
-    return () => { alive = false; };
-  }, [stageKey, workspaceId, stageRecord, recordDealStages]);
+  const { recordStages, setRecordStages } = useRecordStages({ stageKey, stageRecord, workspaceId, recordDealStages });
 
   // "Ever been at this stage", for the People and Buyers filters: the database
   // answers with ids (lib/stage-history), held against the question asked so
@@ -1444,47 +1396,25 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     return () => { alive = false; };
   }, [peopleHistoryKey, buyerHistoryKey, workspaceId, historyStages]);
   const recordDealIds = useMemo(
-    () => (recordPid ? [...D.deals, ...s.newDeals].filter((d) => d.personId === recordPid).map((d) => dbId(d.id)) : []),
-    [recordPid, D.deals, s.newDeals],
+    () => (recordPid ? [...D.deals, ...s.newDeals].filter((d) => d.personId === recordPid && (!s.personDealId || d.id === s.personDealId)).map((d) => dbId(d.id)) : []),
+    [recordPid, D.deals, s.newDeals, s.personDealId],
   );
   const recordDealKey = recordDealIds.join(',');
-  // The workspace load has one cover photo per deal (migration 226); the open
-  // seller record or Dispo property reads its deals' whole galleries. Only
-  // deals still showing one photo or none are asked for, so a gallery
-  // already loaded (it survives a record refresh) is not read again.
+  // Read the open record's galleries and refresh signed upload URLs on reopen.
   const galleryPid = live && workspaceId != null
     ? (s.screen === 'person' ? s.personId : s.screen === 'dispoProperty' ? s.dispoId : null) || null
     : null;
   const galleryKey = galleryPid
-    ? D.deals.filter((d) => d.personId === galleryPid && (d.photos?.length ?? 0) <= 1).map((d) => dbId(d.id)).filter(Number.isFinite).join(',')
+    ? D.deals.filter((d) => d.personId === galleryPid && (s.screen !== 'person' || !s.personDealId || d.id === s.personDealId)).map((d) => dbId(d.id)).filter(Number.isFinite).join(',')
     : '';
   useEffect(() => {
     if (!galleryKey || !loadGallery) return;
     void loadGallery(galleryKey.split(',').map(Number));
   }, [galleryKey, loadGallery]);
   const recordName = recordPerson?.name || '';
-  // The open record's feed, read by one loader so a send can read it too (settle,
-  // below) and hand the rows over in the same render that drops its optimistic row.
-  const loadFeed = useCallback((): Promise<{ pid: string; rows: RecordFeedRows } | null> => {
-    if (!recordPid || workspaceId == null) return Promise.resolve(null);
-    const pid = recordPid;
-    return loadRecordFeedRows(workspaceId, dbId(pid), recordDealKey ? recordDealKey.split(',').map(Number) : [])
-      .then((rows) => (rows ? { pid, rows } : null), () => null);
-  }, [recordPid, workspaceId, recordDealKey]);
-  // Rows that read back as what is already shown are left alone: the seller
-  // slice refresh after a send and the realtime bump for its row each re-read
-  // the feed, and setting the same rows again rebuilt the whole view for nothing.
-  const applyFeedRows = useCallback((pid: string, rows: RecordFeedRows) => {
-    setRecordFeedRows((cur) => (cur && cur.pid === pid && sameRows(cur.rows.acts, rows.acts) && sameRows(cur.rows.comms, rows.comms) ? cur : { pid, rows }));
-  }, []);
-  // Not on s.newComms: an optimistic row's arrival and departure were two more
-  // reads per send. A send reads the feed itself once the row is saved.
-  useEffect(() => {
-    if (!recordPid || workspaceId == null) return;
-    let alive = true;
-    void loadFeed().then((r) => { if (alive && r) applyFeedRows(r.pid, r.rows); });
-    return () => { alive = false; };
-  }, [recordPid, workspaceId, loadFeed, applyFeedRows, recordPerson, recordDealStages, feedNonce]);
+  // The open record's feed (recordFeedRows + loadFeed/applyFeedRows): carved out of
+  // this hook (#6-B). recordComms and recordTimeline below still derive from it.
+  const { recordFeedRows, setRecordFeedRows, loadFeed, applyFeedRows } = useRecordFeed({ recordPid, workspaceId, recordDealKey, recordPerson, recordDealStages, feedNonce });
   const recordComms = useMemo(
     () => (recordFeedRows ? { pid: recordFeedRows.pid, rows: recordCommsFrom(recordFeedRows.rows, recordName) } : null),
     [recordFeedRows, recordName],
@@ -1504,8 +1434,18 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
    */
   // The view-model's phone lookup, for the callbacks above it (onCallOpened).
   const dialerRecordForRef = useRef<((number: string) => { target: CallTarget } | null) | null>(null);
+  /**
+   * The running list, by number: who a line is, as they were queued. A number
+   * alone finds a record only by its main phone and knows nothing of the deal
+   * a buyer was queued from, so a second number rang with no record on screen
+   * and a buyer call never showed the house being pitched (2026-11-24).
+   */
+  const runTargetRef = useRef<((number: string) => CallTarget | null) | null>(null);
   const onCallOpened = useCallback((call: CallDto) => {
-    const other = call.direction === 'outbound' ? call.to_number : call.from_number;
+    // Only an inbound call's other side is its caller. A dial session's record
+    // came without a direction, which read as inbound and put our own caller
+    // ID on the screen and on the wrap-up instead of the seller (2026-11-24).
+    const other = call.direction === 'inbound' ? call.from_number : call.to_number;
     const shown = formatPhone(other);
     // The person behind the number, so the call is filed on them at hang-up
     // (setRecordTarget), the AI context knows who it is, and the wrap-up writes
@@ -1540,9 +1480,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   const onLinesDialed = useCallback((lines: DialLine[]) => linesDialedRef.current?.(lines), []);
 
   const phone = useTalkrPhone({ enabled: phoneEnabled, talkrUrl, aiEnabled: s.ai, onCallOpened, onCallFailed, onLinesDialed });
+  // Voicemails a rep has cleared, on the same per-user rows as the Inbox (key call:<id>), so clearing one here clears it there.
+  const vmState = useInboxState(workspaceId, me);
   const alternates = useAlternateOwners(live ? workspaceId : null);
   const sp = phone.sp;
-  const ME = me ?? 'taylor';
+  const ME = me ?? 'dana';
   /**
    * Writes persist only when this is a real workspace. The demo runs the same
    * code paths against session state and saves nothing, which is what makes it
@@ -1615,13 +1557,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       .map((x) => x.t);
     return { pid: recordTimeline.pid, rows };
   }, [live, D.timeline, recordTimeline]);
-  useEffect(() => {
-    if (!recordBid || workspaceId == null) return;
-    let alive = true;
-    void loadBuyerTimeline(workspaceId, dbId(recordBid), (id) => repName(id))
-      .then((rows) => { if (alive && rows) setBuyerRecordTimeline({ bid: recordBid, rows }); });
-    return () => { alive = false; };
-  }, [recordBid, workspaceId, D, repName, feedNonce]);
+  const { buyerRecordTimeline } = useBuyerRecordTimeline({ recordBid, workspaceId, data: D, repName, feedNonce });
   /** Monotonic id source. A ref, not Date.now(), so render stays pure. */
   const uidRef = useRef(0);
   const nextId = useCallback((prefix: string) => prefix + '_' + (++uidRef.current).toString(36) + Math.random().toString(36).slice(2, 6), []);
@@ -1656,7 +1592,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // (demo)", "Sign in to …", "… runs on a signed-in workspace." In a View-as
   // preview none of that is true — the admin is signed in, and nothing saved —
   // so those answers are swapped here, once, for the read-only one.
-  const { confirm, confirmReason } = useConfirm();
+  const { confirm, confirmReason, confirmDecline } = useConfirm();
   /** A TC note being saved (sendTcMsg), so a second Enter does not post it twice. */
   const tcNoteBusy = useRef(false);
   // The toast lives in toastStore, not in `s`: raising one no longer rebuilds
@@ -1905,6 +1841,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     () => REPORT_TABS.filter((t) => isAdmin(role) || !ADMIN_REPORT_TABS.includes(t)),
     [buyerProfile, role],
   );
+  const recordLinks = useMemo(() => recordLinkIndex({
+    people: D.people, archivedPeople: D.archivedPeople, deals: D.deals, buyers: D.buyers, vendors: D.vendors,
+  }), [D.people, D.archivedPeople, D.deals, D.buyers, D.vendors]);
+  const addressFor = useCallback((ref: NavRef, from: string | null, sec?: AddrSection): Addr => {
+    const address = addrFor(base, ref, from, sec);
+    const readingSlug = typeof window !== 'undefined' && !!parseSlugPath(window.location.pathname, base);
+    const path = base === '/app' && (!crmPartial || readingSlug)
+      ? recordLinks.path({ ...ref, deal: ref.deal ?? null })
+      : null;
+    return path ? { ...address, path, key: [path, formatFrom(ref) ?? '', from ?? ''].join(' ') } : address;
+  }, [base, crmPartial, recordLinks]);
   /**
    * The section a state's address names (lib/routes SCREEN_TABS): Settings'
    * section, the Reporting tab (none for the first), the Inbox channel, the
@@ -1932,7 +1879,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // A record screen with no record open has nothing to link to; point the
     // address at the list it came from so a reload doesn't fail.
     if (k && !st[k]) return addrFor(base, { screen: st.screen === 'buyer' ? 'buyers' : st.screen === 'dispoProperty' ? 'dispo' : st.screen === 'tc' ? 'deals' : 'people', id: null }, null);
-    return addrFor(base, { screen: st.screen, id: k ? st[k] ?? null : null, deal }, from, sectionOf(st));
+    return addressFor({ screen: st.screen, id: k ? st[k] ?? null : null, deal }, from, sectionOf(st));
   };
   /** What the address bar says right now, so a state that matches it is not pushed again. */
   const urlKeyRef = useRef<string | null>(null);
@@ -1975,7 +1922,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
    */
   const readTarget = useCallback((): AddrTarget => {
     const { pathname } = window.location;
-    const want = parsePath(pathname, base);
+    const slug = base === '/app' ? parseSlugPath(pathname, base) : null;
+    const resolved = slug ? recordLinks.resolve(pathname) : null;
+    if (slug && !resolved) {
+      const screen = slug.kind === 'deal' ? 'deals' : slug.kind === 'buyer' ? 'buyers' : 'people';
+      return { want: parsePath(base + '/' + screen, base), from: null, unknown: true, slugMissing: true };
+    }
+    const want = resolved?.hit.route ?? parsePath(pathname, base);
     if (!want) return { want: null, from: null, unknown: !isBasePath(pathname, base) };
     const st = window.history.state as { clozrRef?: unknown; clozrFrom?: unknown } | null;
     const ref = parseFrom(typeof st?.clozrRef === 'string' ? st.clozrRef : null);
@@ -1985,7 +1938,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       from: FROM_SCREENS.has(want.screen) ? cleanFrom(typeof st?.clozrFrom === 'string' ? st.clozrFrom : null) : null,
       unknown: false,
     };
-  }, [base]);
+  }, [base, recordLinks]);
 
   /**
    * Put a place on screen, or the landing when this role cannot see it. A
@@ -2011,9 +1964,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // it by id and says so if it is gone.
     const bareSheet = want?.screen === 'dealSheet' && !want.id && !!want.deal;
     // A vendor record reads its own row (archived ones too) and says so when it is gone.
-    const found = !key || bareSheet || (!!want?.id && (key === 'vendorId' ? /^v\d+$/.test(want.id) : key === 'buyerId'
+    const pinned = want?.screen !== 'person' || !want.deal
+      || [...D.deals, ...prev.newDeals].some((d) => d.id === want?.deal && d.personId === want?.id);
+    const found = pinned && (!key || bareSheet || (!!want?.id && (key === 'vendorId' ? /^v\d+$/.test(want.id) : key === 'buyerId'
       ? buyers.some((b) => b.id === want.id)
-      : people.some((p) => p.id === want.id)));
+      : people.some((p) => p.id === want.id))));
     const ok = !!want && canSee(role, want.screen) && found;
     // A record that is not loaded: archived records are never loaded up front,
     // so look this one up and say which it is, on the list it belongs to.
@@ -2073,11 +2028,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     }));
     // Leaving a screen empties the shared composer; the record Composer keeps its own draft.
     if (sRef.current.screen !== screen) setComposerText('');
-    return addrFor(base, { screen, id: ok && want!.id && key ? want!.id : null, deal }, ok && FROM_SCREENS.has(screen) ? t.from : null,
+    return addressFor({ screen, id: ok && want!.id && key ? want!.id : null, deal }, ok && FROM_SCREENS.has(screen) ? t.from : null,
       sectionOf({ ...prev, screen, ...sections }));
     // sectionOf reads only reportTabsHere, a dependency here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [D, role, toast, landing, workspaceId, workspaces, switchWorkspace, base, reportTabsHere]);
+  }, [D, role, toast, landing, workspaceId, workspaces, switchWorkspace, addressFor, reportTabsHere]);
 
   // State → URL. Declared before the restore below so that, in the commit
   // where the restore runs, this sees the not-yet-restored state and waits.
@@ -2100,7 +2055,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // changed is the same place: the entry is updated, not another pushed.
     // So is a change the history rule says replaces (lib/routes historyStem):
     // the Inbox channel, a contract opened over the Contracts list.
-    if (replaceNextRef.current || historyStem(window.location.pathname) === historyStem(herePath)) {
+    const currentRef = (window.history.state as { clozrRef?: string } | null)?.clozrRef;
+    const sameRecord = currentRef === hereRef && (!!parseSlugPath(herePath) || !!parseSlugPath(window.location.pathname));
+    if (replaceNextRef.current || sameRecord || historyStem(window.location.pathname) === historyStem(herePath)) {
       replaceNextRef.current = false;
       noteEntry(navIdxRef.current, ref);
       window.history.replaceState(entryState(navIdxRef.current, a), '', url);
@@ -2129,6 +2086,20 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       }, '', legacyTarget(legacy, window.location.search, base));
     }
     const t: AddrTarget = legacy && !legacy.route ? { want: null, from: null, unknown: true } : readTarget();
+    // The first paint holds only the newest 1,000 sellers (the shell read). A
+    // shared link to an older seller or deal isn't in it yet, so wait for the
+    // full read instead of bouncing to the list with "isn't in this workspace".
+    const want = t.want;
+    const key = want ? RECORD_KEY[want.screen] : undefined;
+    const loaded = !want || !key || key === 'vendorId'
+      || (want.id
+        ? (key === 'buyerId' ? D.buyers.some((b) => b.id === want.id) : [...D.people, ...(D.archivedPeople ?? [])].some((p) => p.id === want.id))
+        : !want.deal || D.deals.some((d) => d.id === want.deal));
+    const waitingForDeal = want?.screen === 'person' && !!want.deal && !D.deals.some((d) => d.id === want.deal && d.personId === want.id);
+    if (crmPartial && (!loaded || waitingForDeal || t.slugMissing)) {
+      restoredRef.current = false;
+      return;
+    }
     // A bare address is the role's landing, where the app starts anyway (or
     // Today, for acquisitions); leave the state alone rather than undo
     // anything opened while the data loaded. The address is replaced with the
@@ -2139,7 +2110,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       return;
     }
     stampEntry(idx, applyRoute(t), true);
-  }, [ready, applyRoute, readTarget, landing, base]);
+  }, [ready, crmPartial, D, applyRoute, readTarget, landing, base]);
 
   // The other workspace is open and its records are in: follow the link again.
   useEffect(() => {
@@ -2208,14 +2179,21 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       if (!restoredRef.current || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
       const el = e.target instanceof Element ? e.target.closest('a[href]') : null;
       if (!(el instanceof HTMLAnchorElement) || (el.target && el.target !== '_self') || el.hasAttribute('download')) return;
-      const target = linkTarget(el.getAttribute('href') ?? '', el.href, base);
+      let url: URL;
+      try { url = new URL(el.href); } catch { return; }
+      const resolved = base === '/app' && url.origin === window.location.origin ? recordLinks.resolve(url.pathname) : null;
+      const target = resolved
+        ? { want: resolved.hit.route, from: null, unknown: false }
+        : url.origin === window.location.origin && parseSlugPath(url.pathname, base) && base === '/app'
+          ? null
+          : linkTarget(el.getAttribute('href') ?? '', el.href, base);
       if (!target) return;
       e.preventDefault();
       followLink(target);
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);
-  }, [base, followLink]);
+  }, [base, followLink, recordLinks]);
 
   // An old #screen= address typed into the bar, or a fragment link nothing
   // above caught: the browser has added an entry for it; that entry becomes
@@ -2267,6 +2245,27 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   const resetPhone = phone.reset;
   /** Open the leg in this tab: the ordinary click-to-call. */
   const meNow = phone.data.me;
+  /**
+   * Which line a click-to-call to this number leaves from (lib/caller-spin smartCallerPin):
+   * someone reached before sees the line that reached them, else the default line; a cold number keeps the rep's setting.
+   */
+  const callHistory = phone.data.history;
+  const callRecent = phone.data.recent;
+  const callerPlan = useCallback((to: string, target?: Pick<CallTarget, 'personId' | 'buyerId'> | null) => {
+    const lead = target?.personId ? [...D.people, ...s.newPeople].find((p) => p.id === target.personId) : undefined;
+    const buyerRec = !lead && target?.buyerId ? [...D.buyers, ...s.newBuyers].find((b) => b.id === target.buyerId) : undefined;
+    return smartCallerPin({
+      dest: to,
+      lines: meNow?.org_numbers ?? [],
+      // ponytail: only what the phone has loaded (this rep's recent calls and texts) plus the record's last-touch stamp.
+      // A contact last reached by a teammate on another line gets the default line; a per-contact "last line" from Talkr would close that.
+      touches: [...callHistory, ...callRecent.map((c) => ({ direction: c.direction, from_number: c.from_number, to_number: c.to_number, at: c.created_at, duration_seconds: c.duration_seconds }))],
+      knownContact: lead ? lead.lastCommTs != null : !!buyerRec && !!buyerRec.lastActivity && buyerRec.lastActivity !== '—',
+      mode: meNow?.caller_id_mode ?? null,
+      defaultLineId: meNow?.default_phone_number_id ?? meNow?.numbers[0]?.id ?? null,
+      override: callerOverrideFor(to),
+    });
+  }, [meNow, callHistory, callRecent, D.people, D.buyers, s.newPeople, s.newBuyers]);
   const dialHere = useCallback((to: string, target?: CallTarget | null, opts?: { session?: boolean }) => {
     const shown = formatPhone(to);
     set((prev) => ({
@@ -2276,9 +2275,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       dialNumber: shown, keypadOpen: false, transferOpen: null, callerIdOpen: false,
     }));
     const lines = meNow?.org_numbers ?? [];
-    // A dedicated pin is the number the rep chose for one-off calls. A list
-    // ignores it and rotates, so the list does not burn that one line.
-    const pin = !opts?.session && meNow?.caller_id_mode === 'dedicated' ? meNow.default_phone_number_id : null;
+    // A one-off call pins a line: the one that last reached them, or the rep's
+    // dedicated number. A list ignores it and rotates, so the list does not burn that one line.
+    const pin = opts?.session ? null : callerPlan(to, target).pin;
     // The lead's state, so a same-state dialer-pool line is preferred when no line shares their area code.
     const lead = target?.personId ? [...D.people, ...s.newPeople].find((p) => p.id === target.personId) : undefined;
     const buyerRec = !lead && target?.buyerId ? [...D.buyers, ...s.newBuyers].find((b) => b.id === target.buyerId) : undefined;
@@ -2312,7 +2311,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       set({ callState: 'idle' });
       toast(err instanceof Error ? err.message : 'No Telnyx line is available for live calls.', 'error');
     });
-  }, [set, placeCall, toast, meNow, D, workspaceId, s.newPeople, s.newBuyers]);
+  }, [set, placeCall, toast, meNow, D, workspaceId, s.newPeople, s.newBuyers, callerPlan]);
 
   /**
    * The seller or buyer behind a number that CLOZR itself says not to call: a
@@ -2329,8 +2328,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // The blacklist first (secret tag, buyer blacklisted_at): the Blacklist
     // button only writes the secret tag, which the DNC pattern never matched.
     const hit = [...sellers, ...D.buyers, ...s.newBuyers].flatMap((x) => (same(x.id, x.phone) ? [{ name: x.name, reason: blockReason(x) }] : []));
-    const found = hit.find((h) => h.reason === 'blacklisted') ?? hit.find((h) => h.reason);
-    return found ? { name: found.name, reason: found.reason! } : null;
+    // An imported do-not-call tag does not block a dial. The blacklist still does.
+    const found = hit.find((h) => h.reason === 'blacklisted');
+    if (found) return { name: found.name, reason: found.reason! };
+    const stopped = sellers.find((x) => same(x.id, x.phone) && (x.dialStateReason === 'opt_out' || x.dialStateReason === 'dnc'));
+    return stopped ? { name: stopped.name, reason: 'do_not_call' } : null;
   }, [D.people, D.buyers, s.newPeople, s.newBuyers]);
 
   const talkrStatus = phone.data.status;
@@ -2577,7 +2579,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // A TC adding a lead or a deal is its TC unless she picked someone else.
     const f = role === 'tc' && (kind === 'seller' || kind === 'deal') && !typed.tc && me ? { ...typed, tc: me } : typed;
     set({ addBusy: ADD_SAVING, addAsk: null, addError: null });
-    void saveAdd(workspaceId, kind, f, me).then((r) => {
+    void saveAdd(workspaceId, kind, f, me).then(async (r) => {
       // Still the dialog that sent it, not one put away or opened afresh meanwhile.
       const still = sRef.current.addOpen === kind && sRef.current.addBusy === ADD_SAVING;
       if (!r.ok) {
@@ -2592,21 +2594,37 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // buyer. An appointment, a vendor, a house on nobody, or an address
       // moved for everyone on it still re-reads the workspace.
       const onRecord = kind === 'note' || (kind === 'address' && f.scope !== 'everyone') || kind === 'deal';
-      if (onRecord && f.personId) void refreshPerson(f.personId);
+      const hasPropertySeller = kind === 'property' && Boolean(f.personId || f.vendorId || f.name?.trim());
+      if (hasPropertySeller && r.id != null) await refreshPerson('s' + r.id);
+      else if (onRecord && f.personId) void refreshPerson(f.personId);
       else if ((kind === 'seller' || kind === 'coseller') && r.id != null) void refreshPerson('s' + r.id);
-      else if (kind === 'property' && (f.personId || f.vendorId || f.name?.trim()) && r.id != null) void refreshPerson('s' + r.id);
       else if (kind === 'task' && r.id != null && refreshTask) void refreshTask(r.id);
       else if (kind === 'buyer' && r.id != null && refreshBuyer) void refreshBuyer(r.id);
       else reload?.();
-      toast(kind === 'address' ? r.message || 'Address saved' : ADD_SAVED[kind] ?? 'Saved', 'success');
+      toast(r.matched && r.message ? r.message
+        : kind === 'address' ? r.message || 'Address saved'
+        : kind === 'property' ? 'Property added · Submissions › ' + submissionStageOf(f.stage)
+        : ADD_SAVED[kind] ?? 'Saved', 'success');
       // Straight to what was made, as the demo does. A task, an appointment or a
       // note stays where it was made; so does a property with nobody on it.
       if (r.id != null) {
         if (kind === 'seller') openPerson('s' + r.id);
         else if (kind === 'buyer') openBuyer('b' + r.id);
         else if (kind === 'deal' && f.personId) openPersonDeal(f.personId, r.dealId != null ? 'd' + r.dealId : null);
-        else if (kind === 'property' && (f.personId || f.vendorId)) openPersonDeal('s' + r.id, r.dealId != null ? 'd' + r.dealId : null);
-        else if (kind === 'property' && f.name?.trim()) openPerson('s' + r.id);
+        else if (hasPropertySeller && r.dealId != null) openPersonDeal('s' + r.id, 'd' + r.dealId);
+      }
+      // An address edit moved the seller's open deals to the new house, and the
+      // database dropped the old house's report and numbers (migration 499):
+      // COMPR runs each one on the new address so the card fills again.
+      if (kind === 'address' && f.scope !== 'everyone' && f.personId && r.dealIds?.length) {
+        const sid = dbId(f.personId);
+        for (const id of r.dealIds) {
+          refreshDealOf(id);
+          void runCompr(workspaceId, sid, id).then((c) => {
+            toast(c.ok ? 'COMPR ran the new address · numbers on the record' : 'COMPR: ' + c.message, c.ok ? 'success' : 'error');
+            refreshDealOf(id, true);
+          });
+        }
       }
       // COMPR runs on its own for a new lead, property or deal unless the form switched it off.
       // A property with nobody on it answers with the property's id, not a seller's.
@@ -2614,7 +2632,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const sellerId = kind === 'deal' ? (f.personId ? dbId(f.personId) : NaN) : bare ? NaN : r.id ?? NaN;
       const hasAddress = kind === 'deal' || !!(f.addr || '').trim();
       // A deal, or a house tied to a seller or a vendor, is underwritten as that deal's house.
-      const onDeal = (kind === 'deal' || (kind === 'property' && (f.personId || f.vendorId))) ? r.dealId ?? null : null;
+      const onDeal = kind === 'deal' || hasPropertySeller ? r.dealId ?? null : null;
       if (['seller', 'property', 'deal'].includes(kind) && f.compr !== 'Off' && hasAddress && Number.isFinite(sellerId)) {
         void runCompr(workspaceId, sellerId, onDeal).then((c) => {
           toast(c.ok ? 'COMPR finished · numbers on the record' : 'COMPR: ' + c.message, c.ok ? 'success' : 'error');
@@ -2765,7 +2783,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           property: {
             addr, city: val('city') || '—', st: (val('st') || 'TX').toUpperCase(), zip: val('zip') || '—',
             beds: num('beds', 3), baths: num('baths', 2), sqft: num('sqft', 1500),
-            year: num('year', 1990), lot: val('lot') || '—', type: val('type') || 'SFR',
+            year: num('year', 1990), lot: lotSqftOf(val('lot')) != null ? lotLabel(lotSqftOf(val('lot'))) : '—', type: val('type') || 'SFR',
             img: D.IMG.a ?? '', apn: val('apn') || 'Pending',
           },
         };
@@ -2904,6 +2922,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     }
     if (choice !== 'fill' && choice !== 'overwrite') return;
     const { dupe } = ask;
+    if (kind === 'property' && dupe.kind === 'seller') {
+      if (choice === 'fill' && !dupe.archived) finishAdd('property', { ...f, personId: 's' + dupe.id });
+      return;
+    }
     // As finishAdd: the question stays up until the write answers, and a failure leaves it there to choose again.
     set({ addBusy: ADD_SAVING, addError: null });
     void mergeQuickAdd(workspaceId, dupe.kind, dupe.id, f, choice, me).then((r) => {
@@ -2930,41 +2952,89 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
    * once it lands, drop the local override and re-read — so what you end up
    * looking at is what was actually saved, not what we assumed.
    */
-  const persistStage = useCallback((personId: string, stage: string, onSaved?: () => void) => {
-    if (!canWrite) return;
-    void setStageWrite(workspaceId, personId, stage, me).then((r) => {
-      // Saved: the override stays until a load shows the stage (the effect
-      // below). Dropping it here snapped the stage back for the whole reload.
-      if (r.ok) { onSaved?.(); return refreshPerson(personId); }
-      setS((prev) => {
-        if (prev.stageOverrides[personId] !== stage) return prev;
-        const next = { ...prev.stageOverrides };
-        delete next[personId];
-        return { ...prev, stageOverrides: next };
-      });
-      toast(r.message || 'Could not save that stage.', 'error');
+  type DeclineCap = { reason: string; note: string; privateNote?: string };
+  const askDecline = useCallback((who: string, high?: number | null) => confirmDecline({
+    title: `Decline ${who}?`,
+    body: 'The deal moves to Underwrite Declined. The reason is required and goes in the email with the public note. The personal note stays with the team.',
+    reasonLabel: 'Decline reason',
+    confirmLabel: 'Move to Underwrite Declined',
+    tone: 'danger',
+    quick: declineQuickReasons(high),
+  }), [confirmDecline]);
+  const clearStageOverride = useCallback((key: string, stage: string) => {
+    setS((prev) => {
+      if (prev.stageOverrides[key] !== stage) return prev;
+      const next = { ...prev.stageOverrides };
+      delete next[key];
+      return { ...prev, stageOverrides: next };
     });
-  }, [canWrite, workspaceId, me, refreshPerson, toast]);
+  }, []);
+  const queueDecline = useCallback((cap: DeclineCap, targets: { dealIds?: string[]; sellerIds?: string[] }) => {
+    if (workspaceId == null) return;
+    const dealIds = (targets.dealIds ?? []).map((id) => dbId(id)).filter((n) => Number.isFinite(n));
+    const sellerIds = (targets.sellerIds ?? []).map((id) => dbId(id)).filter((n) => Number.isFinite(n));
+    void queueUnderwriteDeclines({ workspaceId, userId: me, reason: cap.reason, note: cap.note, privateNote: cap.privateNote, dealIds, sellerIds }).then((r) => {
+      if (r.line) toast(r.line, r.sent ? 'success' : 'info');
+    });
+  }, [workspaceId, me, toast]);
+  const persistStage = useCallback((personId: string, stage: string, onSaved?: () => void, decline?: DeclineCap) => {
+    const write = (cap?: DeclineCap) => {
+      if (!canWrite) return;
+      void setStageWrite(workspaceId, personId, stage, me).then((r) => {
+        // Saved: the override stays until a load shows the stage (the effect
+        // below). Dropping it here snapped the stage back for the whole reload.
+        if (r.ok) {
+          onSaved?.();
+          if (cap && stage === UNDERWRITE_DECLINED_STAGE) queueDecline(cap, { sellerIds: [personId] });
+          return refreshPerson(personId);
+        }
+        clearStageOverride(personId, stage);
+        toast(r.message || 'Could not save that stage.', 'error');
+      });
+    };
+    // A path that did not already ask still has to collect a reason.
+    if (stage === UNDERWRITE_DECLINED_STAGE && !decline && canWrite && workspaceId != null) {
+      void askDecline('this lead').then((cap) => {
+        if (!cap) { clearStageOverride(personId, stage); return; }
+        write(cap);
+      });
+      return;
+    }
+    write(decline);
+  }, [canWrite, workspaceId, me, refreshPerson, toast, askDecline, queueDecline, clearStageOverride]);
 
   /** A submission's own stage (deals.lead_stage); the override is keyed 'sub:' + deal id. */
-  const persistSubmissionStage = useCallback((dealIds: string[], stage: string, onSaved?: () => void) => {
-    if (!canWrite || workspaceId == null) return;
-    void setSubmissionStage(workspaceId, dealIds, stage, me).then((r) => {
-      if (r.ok) {
-        onSaved?.();
-        // A few houses re-read alone; a bulk move re-reads the workspace.
-        if (dealIds.length <= 3) dealIds.forEach((id) => refreshDealOf(id));
-        else reload?.();
-        return;
-      }
-      setS((prev) => {
-        const next = { ...prev.stageOverrides };
-        for (const id of dealIds) if (next['sub:' + id] === stage) delete next['sub:' + id];
-        return { ...prev, stageOverrides: next };
-      });
-      toast(r.message || 'Could not save that stage.', 'error');
+  const persistSubmissionStage = useCallback((dealIds: string[], stage: string, onSaved?: () => void, decline?: DeclineCap) => {
+    const revert = () => setS((prev) => {
+      const next = { ...prev.stageOverrides };
+      let changed = false;
+      for (const id of dealIds) if (next['sub:' + id] === stage) { delete next['sub:' + id]; changed = true; }
+      return changed ? { ...prev, stageOverrides: next } : prev;
     });
-  }, [canWrite, workspaceId, me, reload, refreshDealOf, toast]);
+    const write = (cap?: DeclineCap) => {
+      if (!canWrite || workspaceId == null) return;
+      void setSubmissionStage(workspaceId, dealIds, stage, me).then((r) => {
+        if (r.ok) {
+          onSaved?.();
+          if (cap && stage === UNDERWRITE_DECLINED_STAGE) queueDecline(cap, { dealIds });
+          // A few houses re-read alone; a bulk move re-reads the workspace.
+          if (dealIds.length <= 3) dealIds.forEach((id) => refreshDealOf(id));
+          else reload?.();
+          return;
+        }
+        revert();
+        toast(r.message || 'Could not save that stage.', 'error');
+      });
+    };
+    if (stage === UNDERWRITE_DECLINED_STAGE && !decline && canWrite && workspaceId != null) {
+      void askDecline(dealIds.length === 1 ? 'this submission' : `${dealIds.length} submissions`).then((cap) => {
+        if (!cap) { revert(); return; }
+        write(cap);
+      });
+      return;
+    }
+    write(decline);
+  }, [canWrite, workspaceId, me, reload, refreshDealOf, toast, askDecline, queueDecline]);
 
   // A saved stage override retires once loaded data carries the same stage.
   useEffect(() => {
@@ -3352,7 +3422,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const lower = q.toLowerCase();
     let ans: { text: string; cards: AiCard[]; cta: string; ctaGo: () => void };
 
-    const draft = 'Hi Ronald, Diego with Acme Homes. Saw you had a chance to look over the $186K offer on Cypress. '
+    const draft = 'Hi Ronald, Marco with Acme Homes. Saw you had a chance to look over the $186K offer on Cypress. '
       + 'Happy to walk through the numbers or adjust the close date — what would make this an easy yes for you and your wife?';
     const openDraft = () => {
       openPerson('p2');
@@ -3360,9 +3430,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       setComposerText(draft);
     };
 
-    if (lower.includes('call') && lower.includes('taylor')) {
+    if (lower.includes('call') && lower.includes('dana')) {
       ans = {
-        text: 'Taylor should call Kara Mitchell now — she reviewed the offer 18 minutes ago and texted asking for a call. After that: Harold Kim (voicemail confirming Saturday) and Derek Ross (repair breakdown due).',
+        text: 'Dana should call Kara Mitchell now — she reviewed the offer 18 minutes ago and texted asking for a call. After that: Harold Kim (voicemail confirming Saturday) and Derek Ross (repair breakdown due).',
         cards: [
           { t: 'Kara Mitchell', s: '123 Oakview Dr · Qualified · 92 HOT', go: () => openPerson('p1') },
           { t: 'Harold Kim', s: '9021 Brookhollow · Appointment · 79', go: () => openPerson('p12') },
@@ -3414,10 +3484,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     } else if (lower.includes('conversion')) {
       const openTeam = () => go('reporting', { reportTab: 'Team', aiOpen: false });
       ans = {
-        text: 'Taylor Reed has the best conversion this month: 22.0% contact-to-contract (9 contracts on 41 offers). Diego is at 19.4%.',
+        text: 'Dana Ruiz has the best conversion this month: 22.0% contact-to-contract (9 contracts on 41 offers). Marco is at 19.4%.',
         cards: [
-          { t: 'Taylor Reed', s: '684 calls · 41 offers · 9 contracts · $198,400', go: openTeam },
-          { t: 'Diego Ortiz', s: '611 calls · 36 offers · 7 contracts · $164,900', go: openTeam },
+          { t: 'Dana Ruiz', s: '684 calls · 41 offers · 9 contracts · $198,400', go: openTeam },
+          { t: 'Marco Ortiz', s: '611 calls · 36 offers · 7 contracts · $164,900', go: openTeam },
         ],
         cta: 'Open team report',
         ctaGo: openTeam,
@@ -3467,13 +3537,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   }, [activeConvId, loadMessages]);
   // The open thread's number's texts outside Talkr (smrtPhone via Podio): our side of those conversations.
   const activeNumber = talkrLive ? (phone.data.convs.find((c) => c.id === activeConvId)?.their_number ?? null) : null;
-  const [phoneTexts, setPhoneTexts] = useState<{ num: string; rows: PhoneText[] } | null>(null);
-  useEffect(() => {
-    if (!activeNumber || workspaceId == null) return;
-    let alive = true;
-    void loadPhoneTexts(workspaceId, activeNumber).then((rows) => { if (alive && rows) setPhoneTexts({ num: activeNumber, rows }); });
-    return () => { alive = false; };
-  }, [activeNumber, workspaceId]);
+  const { phoneTexts, setPhoneTexts } = useRecordTexts({ activeNumber, workspaceId });
 
   /**
    * Talkr's threads, mirrored onto the CRM records they belong to.
@@ -3494,6 +3558,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // the person who sent it.
   const liveBuyers = live?.buyers;
   const buyerByPhone = useMemo(() => indexByPhone(liveBuyers ?? [], dbId), [liveBuyers]);
+  // Realtors off the loaded list who own a looked-up number: each read on its own
+  // so its thread shows a name without joining the Buyers list (useOffMarketBuyers, #6-D).
+  const offListBuyers = useOffMarketBuyers({ workspaceId, liveBuyers, alternatesFound: alternates.found });
   const talkrTeam = phone.data.team;
   const repByTalkrUser = useMemo(
     () => talkrUserMap(talkrTeam, Object.values(D.team).map((r) => ({ user_id: r.id, email: r.email ?? null }))),
@@ -3567,7 +3634,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const sellerId = idOf(targetPersonId);
     const buyerId = sellerId === null ? idOf(targetBuyerId) : null;
     setRecordTarget(canWrite && workspaceId !== null && (sellerId !== null || buyerId !== null)
-      ? { workspaceId, sellerId, buyerId, dealId: sellerId !== null ? idOf(targetDealId) : null } : null);
+      ? { workspaceId, sellerId, buyerId, dealId: idOf(targetDealId) } : null);
   }, [canWrite, workspaceId, targetPersonId, targetBuyerId, targetDealId, setRecordTarget]);
 
   // ---- Today's list ----------------------------------------------------------
@@ -3626,9 +3693,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   useEffect(() => {
     if (!live || !me) return;
     const notifMuted = withFloorBellMutes(s.mutedCats, floorNotify);
-    // Only what the Important view lists chimes: a good reply, a mention, a
-    // task, a missed call. Not a STOP, an auto-reply or bookkeeping.
-    const rows = visibleNotifs(myNotifications, s.notifRead, 'Important', notifMuted);
+    const rows = visibleNotifs(myNotifications, s.notifRead, 'All', notifMuted)
+      .filter(shouldPlayBellSound);
     if (!bellSoundPrimed.current) {
       bellSoundPrimed.current = true;
       for (const n of rows) {
@@ -3646,23 +3712,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     }
   }, [live, me, myNotifications, floorNotify, s.mutedCats, s.mutedUntil, s.notifRead]);
 
-  // Clozr AI's order (lib/today-ai.ts): the rules' list shows first, the
-  // ranked order swaps in when it lands, once per workspace, rep and day.
-  // No key or any failure leaves the rules' order and its footer.
-  const [todayAi, setTodayAi] = useState<{ key: string; rank: TodayAiRank } | null>(null);
-  const todayRulesRef = useRef(todayRules);
-  useEffect(() => { todayRulesRef.current = todayRules; }, [todayRules]);
+  // Clozr AI's order for Today (lib/today-ai, useTodayAi): the ranked order swaps in
+  // for the rules' list once it lands, per workspace, rep and day.
   const todayAiCacheKey = live && ready && workspaceId != null && now && todayRules.rows.length ? todayAiKey(workspaceId, ME, now) : null;
   const todayAiName = ((me && D.team[me]?.name) || '').trim().split(/\s+/)[0] ?? '';
-  useEffect(() => {
-    if (!todayAiCacheKey || workspaceId == null) return;
-    let cancel = false;
-    void rankToday(todayAiCacheKey, workspaceId, todayAiName, todayCandidates(todayRulesRef.current.rows)).then((rank) => {
-      if (!cancel && rank) setTodayAi({ key: todayAiCacheKey, rank });
-    });
-    return () => { cancel = true; };
-  }, [todayAiCacheKey, workspaceId, todayAiName]);
-  const todayAiNow = todayAi && todayAi.key === todayAiCacheKey ? todayAi.rank : null;
+  const { todayAiNow, setTodayAi } = useTodayAi({ todayAiCacheKey, workspaceId, todayAiName, todayRules });
   const todayBase = useMemo(
     () => ({ ...todayRules, rows: mergeTodayAi(todayRules.rows, todayAiNow), source: todayAiNow ? 'ai' as const : 'rules' as const, greeting: todayAiNow?.greeting ?? '' }),
     [todayRules, todayAiNow],
@@ -3717,6 +3771,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       tireKicker: b.tireKicker ?? isTireKicker({ sent: b.sent ?? null, responsePct: b.engagement, offers: b.activity?.offers ?? 0, purchases: b.activity?.purchases ?? 0 }),
       get engColor() { return responseTone(this.responseKnown ? this.engagement : null, this.tireKicker).text; },
       lastPurchase: b.lastPurchase, lastActivity: b.lastActivity, lastActivityAt: b.lastActivityAt ?? null, pref: b.pref,
+      // Migration 474: what we sent them, as the cell shows it and as the sort reads it.
+      touches: touchCell(b.touches), touchTotal: b.touches?.total ?? 0,
       genius: (b.tags ?? []).includes('genius'),
       prospectList: b.prospectList ?? null,
       comprTrial: (b.tags ?? []).includes(COMPR_TRIAL_TAG),
@@ -3772,7 +3828,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       .sort((a, b) => a[0].localeCompare(b[0]))
       .map(([label, p]) => ({ label, city: p.city!, state: p.state }));
     perfLapEnd();
-    return { marketGaz, places, entityOf, rows, stateCounts, unplacedBuyers, bulk, cityPlaces };
+    return { marketGaz, places, entityOf, rows, stateCounts, unplacedBuyers, bulk, cityPlaces, makeRow };
   }, [role, D.buyers, teamNames, s.newBuyers, marketGaz, openBuyer]);
 
   // Each lead's search key (lib/record-search, the command bar's), built when the leads change
@@ -3956,6 +4012,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     id: d.id, stage: d.stage || '', archived: !!d.archived,
     addr: d.addr || graphPersonById.get(d.personId)?.property.addr || 'Deal',
   }))), [graphDealList, graphPersonById]);
+  // Buyers › Near: every open deal as a place to measure from (its own point, else its ZIP).
+  const buyerNearDeals = useMemo(() => graphDealList
+    .filter((d) => !d.archived && (d.addr || d.zip))
+    .map((d) => ({ id: d.id, label: [d.addr, [d.city, d.st].filter(Boolean).join(', '), d.zip].filter(Boolean).join(' · '), lat: d.lat ?? null, lng: d.lng ?? null, zip: d.zip ?? null, stage: d.stage ?? '' }))
+    .sort((a, b) => a.label.localeCompare(b.label)), [graphDealList]);
   const buyerDealLabel = s.gf.buyerDeal ?? 'Any';
   const pickedPipelineId = buyerDealLabel === 'Any' ? null : buyerPipelineMenu.find((c) => c.label === buyerDealLabel)?.id ?? null;
   const buyerView = useMemo(() => {
@@ -4022,6 +4083,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         && matchesAnyPick(s.gf.buyerTag, b.tags)
         && (!ownerPicks.length || ownerPicks.some((o) => (o === 'Unassigned' ? !b.assigned : D.team[b.assigned ?? '']?.name === o)))
         && matchesContactFilters(b.phone, b.email, s.gf.buyerPhone, s.gf.buyerEmail)
+        && touchesIn(b.touches, s.gf.buyerTouches)
         && inDateWindow(b.createdAt, s.gf.buyerAdded, s.gf.buyerAddedFrom, s.gf.buyerAddedTo)
         // Ever at a stage (migration 125): nothing matches until the database answers.
         && (!buyerHistoryKey || !!historyHits[buyerHistoryKey]?.buyers.has(dbId(b.id)))
@@ -4056,7 +4118,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // The open buyer list (lib/buyer-lists): the system pens by the workspace's
   // buyer profile, or the rows an import just wrote.
   const buyerList = s.buyerList === LAST_IMPORT ? LAST_IMPORT : effectiveBuyerList(s.buyerList, buyerProfile);
-  // That list's rows, through the Genius toggle and the (deferred) search:
+  // That list's rows, through the discovered toggle and the (deferred) search:
   // once per change to those, not a 12,000-row filter on every render of V.
   const buyerListRows = useMemo(() => {
     const importIds = new Set(buyerList === LAST_IMPORT && s.lastImport?.kind === 'buyers' ? s.lastImport.ids : []);
@@ -4218,6 +4280,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       { key: 'date', label: 'Date', options: ['Any', 'Created today', 'Contacted today', 'No contact 7 days', 'Closing this month'], multi: true },
       { key: 'phone', label: 'Phone', options: [...PHONE_FILTERS], multi: true },
       { key: 'email', label: 'Email', options: [...EMAIL_FILTERS], multi: true },
+      { key: 'touches', label: 'Touches', options: [...TOUCH_FILTERS] },
+      { key: 'dial', label: 'Call list', options: ['Any', 'On the list', 'Off the list', 'Exhausted'] },
       { key: 'compr', label: 'COMPR', options: ['Any', 'Not run', 'Run', 'Run, no offer'], multi: true },
       { key: 'heat', label: 'Heat', options: ['Any', 'Hot', 'Warm', 'Mild', 'Cool', 'Cold'], multi: true },
       // State, then the markets inside it, both type-to-find (lib/market-pick): "anderson" finds Anderson, SC.
@@ -4226,7 +4290,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // Multi with one option, so the Top 25% chip toggles it off again.
       { key: 'top', label: 'Deal quality', options: ['Any', TOP_QUARTILE], multi: true },
       { key: 'sort', label: 'Sort', options: ['Recent', 'Date added', 'Oldest added', 'Lead score', 'Name', 'Stage', 'Oldest',
-        'ARV (high to low)', 'Offer (high to low)', 'Offer vs ask', 'UW high vs ask', 'Market (A to Z)', 'Most submissions', 'Most properties', 'Largest list stack'] },
+        'ARV (high to low)', 'Offer (high to low)', 'Offer vs ask', 'UW high vs ask', 'Market (A to Z)', 'Most submissions', 'Most properties', 'Largest list stack',
+        'Most touches', 'Fewest touches'] },
     ];
     // The gap filters only exist once there are offered deals behind them, so a
     // workspace with no offers gets no controls that cannot do anything.
@@ -4296,6 +4361,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       if (!matchesPick(f.heat, heatWord(p))) return false;
       if (addrQ && !wordsStart(`${p.property.addr} ${p.property.city} ${p.property.st} ${p.property.zip}`, addrQ)) return false;
       if (!matchesContactFilters(p.phone, p.email, f.phone, f.email)) return false;
+      if (!touchesIn(p.touches, f.touches)) return false;
+      if (f.dial === 'On the list' && (p.dialState ?? 'active') !== 'active') return false;
+      if (f.dial === 'Off the list' && p.dialState !== 'out') return false;
+      if (f.dial === 'Exhausted' && p.dialState !== 'exhausted') return false;
       if (!gapOk(p.id)) return false;
       if (stateCodes.length && !stateCodes.includes(placeStateCode(p.property.st) ?? marketStateCode(p.market) ?? '')) return false;
       if (!matchesPick(f.market, p.market)) return false;
@@ -4378,6 +4447,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         case 'Most submissions': return stackOf(b).subs - stackOf(a).subs;
         case 'Most properties': return stackOf(b).props - stackOf(a).props;
         case 'Largest list stack': return stackOf(b).stack - stackOf(a).stack;
+        case 'Most touches': return (b.touches?.total ?? 0) - (a.touches?.total ?? 0);
+        case 'Fewest touches': return (a.touches?.total ?? 0) - (b.touches?.total ?? 0);
         default: return (a.lastCommTs ?? 1e9) - (b.lastCommTs ?? 1e9);
       }
     };
@@ -4387,7 +4458,6 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       'Needs attention': (p) => (['HOT', 'WARM'].includes(leadTemp(p)) && (p.lastCommTs == null || p.lastCommTs > 3 * 1440)) || overdueIds.has(p.id),
       'My Leads': (p) => p.assigned === ME,
       'New Leads': (p) => (live ? sellerStageGroup(p.stage) === 'lead' : p.stage === 'New Lead'),
-      'DM Prospects': (p) => isDmProspect(p.source, p.tags),
       'Hot Leads': (p) => leadTemp(p) === 'HOT',
       // A live seller's next-task line names only its earliest task and says
       // "Yesterday" for a day-late one, so live reads the tasks' due-date buckets.
@@ -4402,6 +4472,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       Reactivation: (p) => (live ? isReactivationLead(p.stage, p.lastCommTs) : (p.lastCommTs ?? 0) > SMART_LIST_QUIET_MIN && p.stage !== 'Lost'),
       Unassigned: (p) => !p.assigned,
       'Recently Active': (p) => p.lastCommTs != null && p.lastCommTs < 200,
+      // Migration 476: every number and email went bad; find their corrected info.
+      [FLYING_DUTCHMAN]: (p) => p.stage === FLYING_DUTCHMAN,
       // Podio Partnerships › Submissions views — order matches Podio's Team rail.
       'New Submissions': (p) => (PODIO_NEW_SUBMISSIONS as readonly string[]).includes(p.stage),
       'Total Submissions': (p) => (PODIO_SUBMISSION_STAGES as readonly string[]).includes(p.stage) || isPodioUs(p),
@@ -4422,10 +4494,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     // Operational lists first, then Podio submission views in Podio's order.
     const SMART_LIST_ORDER = [
-      'Needs attention', 'My Leads', 'New Leads', 'DM Prospects', 'Hot Leads', 'Follow Up Today', 'No Contact',
-      'Offers Out', 'Appointments', 'Long-Term Follow-Up', 'Dead Leads', 'Reactivation',
+      'Needs attention', 'My Leads', 'New Leads', 'Hot Leads', 'Follow Up Today', 'No Contact',
+      'Offers Out', 'Appointments', 'Long-Term Follow-Up', 'Dead Leads', 'Reactivation', FLYING_DUTCHMAN,
       'Unassigned', 'Recently Active',
-      'New Submissions', 'New Submission', 'Underwriting',
+      // 'New Submissions' (New Submission + Underwriting) stays a list for the
+      // Needs underwrite view, but is not offered: beside New Submission it read as a duplicate.
+      'New Submission', 'Underwriting',
       UW_TRIAGE_LABEL.green, UW_TRIAGE_LABEL.decline,
       'Total Submissions', ...PODIO_TOTAL_SUBMISSIONS,
     ];
@@ -4603,7 +4677,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         .map((d) => submissionPerson(d, 'sheet'))
       : [];
     // Top 25%: the best quarter of what the filters left, by spread, best first unless a Sort is picked.
-    const rank = (rows: Person[]) => (s.pf.top !== TOP_QUARTILE ? rows.sort(pfSort)
+    // Submissions with no Sort picked: best deal first, by the same spread (UW high, else offer, minus ask); no numbers last.
+    const bestFirst = (rows: Person[]) => rows.sort((a, b) => cmpSort(spreadOf(a), spreadOf(b), 'desc'));
+    const rank = (rows: Person[]) => (s.pf.top !== TOP_QUARTILE
+      ? (s.pf.sort === 'Recent' && (showingSubmissions || showingUwTriageList) ? bestFirst(rows) : rows.sort(pfSort))
       : s.pf.sort === 'Recent' ? topQuartile(rows, spreadOf) : topQuartile(rows, spreadOf).sort(pfSort));
     // A paged list: the server's rows, with this session's stage moves on them.
     const peopleFiltered = paged ? peoplePage.rows.map((p) => {
@@ -4670,19 +4747,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   // The People table's rows: one object per lead in the open list, its cells
   // built when the row is drawn. Once per change to the list, the selection,
   // the cursor or the columns rather than 14,000 objects per render of V.
-  const peopleRows = useMemo(() => {
-    const peopleFiltered = peopleListView.peopleFiltered;
-    const { peopleColumns } = peopleColumnsView;
-    const { stackOf, uwTriageOfPerson, leadTemp, personForUwTriage, buyBoxOfPerson } = peopleCore;
+  // A lead's value under every People column key: what the table draws and what Export writes.
+  const peopleValuesOf = useCallback((p: Person): Record<string, string | number> => {
+    const { stackOf, uwTriageOfPerson, buyBoxOfPerson } = peopleCore;
     const { bestDeal, dealBySub } = dealIndex;
     const dealOf = (pid: string) => bestDeal.get(pid);
     const fmt = money;
-    return peopleFiltered.map((p, rowIndex) => {
-    // Cells are built when a row is drawn, not for all 11,000 on every
-    // render: the list only draws a page at a time (components/ds/useReveal).
-    const values = (): Record<string, string | number> => ({
+    return {
       name: p.name, stage: p.stage, property: p.property.addr, phone: p.phone,
-      assigned: repName(p.assigned), source: p.source, lastComm: p.lastComm,
+      dial: p.dialState === 'exhausted' ? 'Exhausted' : p.dialState === 'out' ? 'Off the list' : 'On the list',
+      passes: p.dialPasses ?? 0,
+      assigned: repName(p.assigned), source: p.source, lastComm: p.lastComm, touches: touchCell(p.touches),
       nextTask: p.nextTask, score: p.score ?? '', offer: p.offer || '—', created: p.createdAt ? addedOn(p.createdAt) : p.created,
       email: p.email || '—', market: p.market || '—', city: p.property.city || '—', zip: p.property.zip || '—',
       asking: p.asking || '—', motivation: p.motivation || '—', timeline: p.timeline || '—',
@@ -4703,7 +4778,18 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const bb = buyBoxOfPerson(p);
         return { uwBand: band, specs, buybox: bb.fit === 'unknown' ? '—' : bb.why };
       })(),
-    });
+    };
+  }, [peopleCore, dealIndex, repName]);
+  const peopleRows = useMemo(() => {
+    const peopleFiltered = peopleListView.peopleFiltered;
+    const { peopleColumns } = peopleColumnsView;
+    const { uwTriageOfPerson, leadTemp, personForUwTriage } = peopleCore;
+    const { bestDeal, dealBySub } = dealIndex;
+    const dealOf = (pid: string) => bestDeal.get(pid);
+    return peopleFiltered.map((p, rowIndex) => {
+    // Cells are built when a row is drawn, not for all 11,000 on every
+    // render: the list only draws a page at a time (components/ds/useReveal).
+    const values = () => peopleValuesOf(p);
     const open = () => openListedAt(p, rowIndex);
     // Built on the first draw and kept: this row object lives until the
     // list, the selection, the cursor or the columns change (the memo above).
@@ -4749,7 +4835,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       get cells() { return (built ??= buildCells()); },
     };
   });
-  }, [peopleListView.peopleFiltered, peopleColumnsView, peopleCore, dealIndex, s.peopleSel, peopleCursor, isVendorList, repName, openListedAt, set]);
+  }, [peopleListView.peopleFiltered, peopleColumnsView, peopleCore, dealIndex, s.peopleSel, peopleCursor, isVendorList, repName, peopleValuesOf, openListedAt, set]);
 
   // Whose tasks this seat lists, and the task types, once per task list
   // rather than on every rebuild of V: a Compr cadence puts 25,000 tasks in
@@ -4792,6 +4878,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   }, [s.screen, taskBase, s.tasksDone, s.taskLeaving, s.tasksView, s.gf.taskType, s.gf.taskAssigned, ME, repName]);
 
   const vT0 = perfNow();
+  // The Quick Add seller pickers' options: built once per seller list, not on
+  // every render of V. A big workspace has 19,000 sellers, and a fresh array
+  // each render made the picker re-sort all of them per keystroke.
+  const sellerPickOptions = useMemo(
+    () => graph.people.map((p) => ({ v: p.id, label: p.name + ' · ' + p.property.addr })),
+    [graph.people],
+  );
   const V = useMemo(() => {
     const fmt = money;
     perfLapStart('V');
@@ -4897,7 +4990,24 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const photoDealOf = (p: Person) => (p.property.propertyId ? ownDeal.get(p.id + '|' + p.property.propertyId) : undefined) || dealOf(p.id);
     const buyer = (id: string) => buyerById.get(id)
       || realtorPage.rows.find((b) => b.id === id)
-      || (realtorPin?.id === id ? realtorPin : undefined);
+      || (realtorPin?.id === id ? realtorPin : undefined)
+      || offListBuyers.get(id);
+    // Every deal's search text, lowercased once (lib/deal-find): the Deals
+    // table, the board, the phone cards and ⌘K all match a deal on the same
+    // fields, buyer, title, lender and agents included.
+    let txOfDeal: Map<string, (typeof D.transactions)[number]> | null = null;
+    let vendorNameOf: Map<string, string> | null = null;
+    const dealHay = (p: Person | undefined, d: Deal | undefined): string => {
+      const hit = d ? dealFindCache.get(d) : undefined;
+      if (hit && hit.p === p) return hit.hay;
+      txOfDeal ??= new Map(D.transactions.filter((t) => t.dealId).map((t) => [t.dealId, t] as const));
+      vendorNameOf ??= new Map((D.vendors ?? []).map((v) => [v.id, v.name] as const));
+      const hay = searchHay('', dealFind(p, d, {
+        buyer, tx: d ? txOfDeal.get(d.id) ?? null : null, vendorName: (id) => vendorNameOf!.get(id),
+      })).trim();
+      if (d) dealFindCache.set(d, { p, hay });
+      return hay;
+    };
     // The seller stage list. Live workspaces run the 44-stage acquisitions
     // list; the sample graph keeps its twelve. D.STAGES is the pipeline
     // (deal stages) in live mode.
@@ -4908,23 +5018,22 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // and the shell asks you to pick one instead of rendering it.
     const P0 = person(s.personId) || (live ? null : people[0]) || BLANK_PERSON;
     // Opened from a submission row: the record is that house (see personDealId).
-    // A seller with one deal and no submission has nothing to pin: the record
-    // is already that house, and its stage stays the seller's own.
-    const recordPin = live && s.personDealId && P0 !== BLANK_PERSON
+    const focusDeal = live && s.personDealId && P0 !== BLANK_PERSON
       ? deals.find((d) => d.id === s.personDealId && d.personId === P0.id) : undefined;
-    const focusDeal = recordPin && (recordPin.stage === 'Prospect' || (dealCountByPerson.get(P0.id) ?? 0) > 1) ? recordPin : undefined;
     // The stage is the seller's own (sellers.lead_stage) unless the pinned deal
     // is a real submission with a stage of its own (deals.lead_stage). A team
     // deal at Prospect, or one of a seller's several houses, shows that house
     // but never takes the seller's stage away: it used to write
     // deals.lead_stage and read "New Submission" on an ordinary lead.
     const stageDeal = focusDeal && focusDeal.leadStage != null ? focusDeal : undefined;
+    const focusMatchesContactProperty = focusDeal?.propertyId != null && focusDeal.propertyId === P0.property.propertyId;
     const P: Person = focusDeal ? {
       ...P0,
       stage: stageDeal ? (s.stageOverrides['sub:' + stageDeal.id] || stageDeal.leadStage || P0.stage) : P0.stage,
       assigned: focusDeal.owner ?? P0.assigned,
       underwriter: focusDeal.underwriter ?? null,
       asking: focusDeal.asking != null ? fmt(focusDeal.asking) : '—',
+      motivation: focusDeal.motivation ?? (focusMatchesContactProperty ? P0.motivation : '—'),
       offer: focusDeal.contract != null ? fmt(focusDeal.contract) : null,
       property: {
         ...P0.property,
@@ -4934,6 +5043,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         ...(focusDeal.propertyId ? { propertyId: focusDeal.propertyId } : {}),
         // Its facts too: they were the seller's other house's while an edit saved to this one.
         ...(focusDeal.home ?? {}),
+        apn: focusDeal.home?.apn ?? (focusMatchesContactProperty ? P0.property.apn : '—'),
         img: focusDeal.heroUrl || focusDeal.photos?.[0] || '',
       },
     } : noAddr(P0.property.addr) && dealOf(P0.id)?.addr ? (() => {
@@ -4942,6 +5052,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const d = dealOf(P0.id)!;
       return { ...P0, property: { ...P0.property, addr: d.addr!, city: d.city ?? P0.property.city, st: d.st ?? P0.property.st, zip: d.zip ?? P0.property.zip, ...(d.propertyId ? { propertyId: d.propertyId } : {}) } };
     })() : P0;
+    /** P's id for matching rows: '' (BLANK_PERSON) would match every unlinked message and timeline row. See Bk. */
+    const Pk = P.id || NO_RECORD;
     /** The record's deal: the submission it was opened on, else the contact's best deal. */
     const recDealOf = (pid: string) => (focusDeal && pid === P.id ? focusDeal : dealOf(pid));
     // The deal COMPR opens on: the house the Property card shows (and whose
@@ -4982,9 +5094,14 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const d = deals.find((x) => x.id === dealId);
       const sellerId = d ? dbId(d.personId) : NaN;
       if (!d || !Number.isFinite(sellerId)) return;
-      const band = offerBand({ mao: r.mao, low: d.wholesale, high: d.institutional, lowSet: d.lowSet, highSet: d.highSet });
+      // A held side was typed against the deal's numbers as they stand (a
+      // write that moves them releases it), so those are its basis here.
+      const band = offerBand({
+        mao: r.mao, arv: r.arv, rehab: r.rehab, low: d.wholesale, high: d.institutional, lowSet: d.lowSet, highSet: d.highSet,
+        basis: { mao: d.mao ?? null, arv: d.arv, rehab: d.rehab },
+      });
       patchDeal(dealId, {
-        arv: r.arv, rehab: r.rehab, mao: band.mao, wholesale: band.low, institutional: band.high,
+        arv: r.arv, rehab: r.rehab, mao: band.mao, wholesale: band.low, institutional: band.high, lowSet: band.lowSet, highSet: band.highSet,
         ...(r.reportUrl ? { underwritingUrl: r.reportUrl } : {}),
       });
       void applyComprReport(workspaceId, sellerId, me, {
@@ -5028,6 +5145,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         patchDeal(dealId, {
           ...(r.arv != null ? { arv: r.arv } : {}), ...(r.rehab != null ? { rehab: r.rehab } : {}), ...(r.mao != null ? { mao: r.mao } : {}),
           ...(r.low != null ? { wholesale: r.low } : {}), ...(r.high != null ? { institutional: r.high } : {}),
+          lowSet: r.lowSet, highSet: r.highSet,
         });
         refreshDealOf(dealId, true);
       });
@@ -5121,6 +5239,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     perfLap('record-deal');
     const B = buyer(s.buyerId) || (live ? null : buyers[0]) || BLANK_BUYER;
+    /** B's id for matching rows. With no buyer open B is BLANK_BUYER (id ''), and every offer and most deals carry buyerId '': matching on '' built the whole table into a record nobody sees, on every rebuild. */
+    const Bk = B.id || NO_RECORD;
     const DP0 = people.find((p) => p.id === s.dispoId) || (live ? null : people[5] || people[0]) || BLANK_PERSON;
     const pinnedDeal = s.dispoDealId ? deals.find((d) => d.id === s.dispoDealId && d.personId === DP0.id) : undefined;
     // Inventory is one row per deal. The person's card can name a different
@@ -5229,7 +5349,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       }
     };
     /** A product tool's colour on the desk's Tools rows. */
-    const TOOL_DOT: Record<string, string> = { compr: COMPR, lane: LANE, genius: '#0A8560', campaigns: '#0A8560', dealMachine: DEAL_MACHINE };
+    const TOOL_DOT: Record<string, string> = { compr: COMPR, lane: LANE, campaigns: '#0A8560', offerBot: '#0A8560' };
     /** One desk row: a screen links to its address; COMPR, Lane and Ask CLOZR act on what is in front of you, so they stay buttons. */
     const deskRow = (p: NavPlace) => {
       const screen = p.kind === 'screen';
@@ -5337,7 +5457,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     const sampleQueue = [
       mkQ('sq1', 'Hot', '#dc2626', 'Call Ronald Moore', '1803 Cypress Lane', 'Seller opened offer 3 times · last contact 42 minutes ago', () => openPerson('p2'), 'p2'),
-      mkQ('sq2', 'Overdue', '#d97706', 'Follow up 1803 Cypress', 'Task overdue 2 hours', 'Assigned to Diego Ortiz · Offer Sent · $186,000', () => openPerson('p2'), 'p2'),
+      mkQ('sq2', 'Overdue', '#d97706', 'Follow up 1803 Cypress', 'Task overdue 2 hours', 'Assigned to Marco Ortiz · Offer Sent · $186,000', () => openPerson('p2'), 'p2'),
       mkQ('sq3', 'New lead', '#0A8560', 'John Smith', 'Facebook PPC', 'Lead age 3m 14s · 4410 Bluebonnet Trail, Fort Worth · unassigned', () => openPerson('p3'), 'p3'),
       mkQ('sq4', 'Dispo', '#ff7a45', 'Buyer requested walkthrough', 'Willow Street', 'Harbor Capital · tomorrow 2:30 PM · bringing GC', () => openDispo('p6', 'Walkthroughs'), 'p6'),
       mkQ('sq5', 'TC', '#1f7a4d', 'Buyer EMD not received', 'Pine Terrace', 'Closing in 5 days · Casey Park · Northvale Title', () => openTc('p8'), 'p8'),
@@ -5447,7 +5567,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // by id, so a live workspace gets none rather than three alerts about
     // sellers it has never heard of. Real alerts belong to the automation layer.
     const aiAlerts = (live ? [] : [
-      { id: 'al1', text: 'Kara Mitchell opened her offer 18 minutes ago and texted asking for a call. Taylor is free now.', cta: 'Call Kara', go: () => startCall({ name: 'Kara Mitchell', phone: '(210) 555-0136', personId: 'p1' }) },
+      { id: 'al1', text: 'Kara Mitchell opened her offer 18 minutes ago and texted asking for a call. Dana is free now.', cta: 'Call Kara', go: () => startCall({ name: 'Kara Mitchell', phone: '(210) 555-0136', personId: 'p1' }) },
       { id: 'al2', text: "3 buyers opened Willow Street but haven't offered. Blue Mesa viewed photos twice.", cta: 'Nudge buyers', go: () => openDispo('p6', 'Matches') },
       { id: 'al3', text: 'Lake Ridge offer expires Tuesday with no seller contact in 2 days.', cta: 'Open record', go: () => openPerson('p7') },
     ]).filter((a) => !s.dismissedAlerts[a.id]).map((a) => ({
@@ -5474,7 +5594,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           sub: new Date((d.tracker?.contractDate ?? '').slice(0, 10) + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + repName(d.owner),
           price: fmt(d.contract), open: () => openPersonDeal(d.personId, d.id),
         }))
-      : ([['p5', 'Aug 30 · Diego Ortiz'], ['p6', 'Aug 27 · Diego Ortiz'], ['p9', 'Aug 25 · Taylor Reed']] as [string, string][])
+      : ([['p5', 'Aug 30 · Marco Ortiz'], ['p6', 'Aug 27 · Marco Ortiz'], ['p9', 'Aug 25 · Dana Ruiz']] as [string, string][])
       .map(([id, sub]) => ({ id, sub, p: person(id), d: dealOf(id) }))
       .filter((x) => x.p && x.d)
       .map(({ id, sub, p, d }) => ({
@@ -5483,12 +5603,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // Scripted sample activity, naming sample people. A live workspace's feed
     // is its own activity rows, which the record timelines already render.
     const teamFeed = (live ? [] : [
-      ['NG', 'Taylor', 'logged a 4m call with Kara Mitchell', '9:46'],
-      ['TM', 'Morgan', 'launched campaign · Willow Street → 243 buyers', '9:40'],
-      ['SN', 'Diego', 'sent offer $186,000 · Ronald Moore', '9:12'],
-      ['WP', 'Casey', 'opened title · Benton Court', '8:55'],
-      ['NC', 'Alex', 'scheduled walkthrough · Easton Ave', '8:31'],
-      ['KN', 'Kay', 'added 12 buyers from PropStream import', '8:10'],
+      ['DR', 'Dana', 'logged a 4m call with Kara Mitchell', '9:46'],
+      ['ML', 'Morgan', 'launched campaign · Willow Street → 243 buyers', '9:40'],
+      ['MO', 'Marco', 'sent offer $186,000 · Ronald Moore', '9:12'],
+      ['CP', 'Casey', 'opened title · Benton Court', '8:55'],
+      ['AL', 'Alex', 'scheduled walkthrough · Easton Ave', '8:31'],
+      ['JP', 'Jamie', 'added 12 buyers from PropStream import', '8:10'],
     ] as [string, string, string, string][]).map(([initials, who, text, time]) => ({ initials, who, text, time }));
 
     // ---- PEOPLE ----
@@ -5591,11 +5711,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
 
     const VENDOR_LISTS: Record<string, string | null> = {
       Vendors: null, Lenders: 'Lender', 'Title Companies': 'Title Company', 'Photographers / Notaries': 'Photographer/Notary',
-      Wholesalers: 'Wholesaler', Partners: 'Institutional seller',
+      Wholesalers: 'Wholesaler', Realtors: 'Realtor', Partners: 'Institutional seller',
     };
-    // Wholesalers and institutional sellers are deal sources with lists of
-    // their own, not service vendors, so the Vendors list leaves them out.
-    const NOT_VENDORS = ['Wholesaler', 'Institutional seller'];
+    // Wholesalers, realtors who send us houses and institutional sellers are
+    // deal sources with lists of their own, not service vendors, so the Vendors list leaves them out.
+    const NOT_VENDORS = ['Wholesaler', 'Realtor', 'Institutional seller'];
     const UNBACKED_LISTS: string[] = [];
     // The vendors an import just wrote, whatever their type.
     const importIdSet = new Set(s.lastImport?.ids ?? []);
@@ -5616,7 +5736,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       Vendors: vendors.length, Lenders: vendorsFor('Lenders').length,
       'Title Companies': vendorsFor('Title Companies').length,
       'Photographers / Notaries': vendorsFor('Photographers / Notaries').length,
-      Agents: realtorCorpusTotal, Wholesalers: vendorsFor('Wholesalers').length, Partners: vendorsFor('Partners').length,
+      Agents: realtorCorpusTotal, Wholesalers: vendorsFor('Wholesalers').length, Realtors: vendorsFor('Realtors').length, Partners: vendorsFor('Partners').length,
     };
     // A count is worked out when a rail draws it: every smart list's pass over
     // the leads used to run on each rebuild of the view, whatever the screen.
@@ -5631,16 +5751,15 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         weight: s.peopleList === label ? 600 : 500,
         pin: s.pinnedSmartLists.includes(label) ? 'var(--ink, #18181b)' : 'var(--divider, #e4e4e7)',
         pinned: s.pinnedSmartLists.includes(label),
+        /** The rail mark's colour; null draws it in the row's ink. */
+        dot: (BUILTIN_LIST_DOTS[label] ?? null) as string | null,
       };
     };
     const smartLists = SMART_LIST_ORDER.filter((l, i, a) => a.indexOf(l) === i && listDefs[l]).map((l) => mkList(l, () => countFor(l)));
-    // Podio-shaped rail: group headers + indented stage children (same order as Podio Team views).
+    // The Submissions rail: Total Submissions over every stage, each once. (A
+    // second "New Submissions" group above it repeated New Submission and
+    // Underwriting, and read as a duplicate of New Submission.)
     const submissionNav = [
-      {
-        kind: 'group' as const,
-        ...mkList('New Submissions', countFor('New Submissions')),
-        children: PODIO_NEW_SUBMISSIONS.map((label) => mkList(label, () => countFor(label))),
-      },
       {
         kind: 'group' as const,
         ...mkList('Total Submissions', countFor('Total Submissions')),
@@ -5666,7 +5785,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       persistSmartLayout(order, pinned);
       set({ smartListOrder: order, pinnedSmartLists: pinned });
     };
-    const CUSTOM_ORDER = ['Sellers', 'Agents', 'Wholesalers', 'Buyers', 'Vendors', 'Title Companies', 'Photographers / Notaries', 'Lenders', 'Partners']
+    const CUSTOM_ORDER = ['Sellers', 'Agents', 'Wholesalers', 'Realtors', 'Buyers', 'Vendors', 'Title Companies', 'Photographers / Notaries', 'Lenders', 'Partners']
       .filter((l) => peopleListOk(role, l));
     const customLists = CUSTOM_ORDER.map((l) => {
       const dead = UNBACKED_LISTS.includes(l);
@@ -5681,6 +5800,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const canSeeList = (l: { access?: string[]; mine?: boolean }) => smartListVisible(l, ME);
     const savedListRows = s.savedLists.filter(canSeeList).map((l) => ({
       ...mkList(l.name, savedListCount(l.filters)),
+      dot: smartListColorHex(l.color),
       id: l.id,
       group: l.group ?? '',
       accessLabel: !l.access?.length ? 'Everyone' : l.access.length === 1 && l.access[0] === ME ? 'Only you' : l.access.length === 1 ? '1 person' : l.access.length + ' people',
@@ -5731,7 +5851,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     })();
     const saveSmartList = () => set({ smartListOpen: true });
     const closeSmartList = () => set({ smartListOpen: false });
-    const commitSmartList = (name: string, access: string[], group = '') => {
+    const commitSmartList = (name: string, access: string[], group = '', color = '') => {
       const trimmed = name.trim();
       if (!trimmed) return toast('Name the list first');
       const unique = savedListNames.includes(trimmed) ? trimmed + ' ' + (savedListDefs.length + 1) : trimmed;
@@ -5744,6 +5864,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         access: ids,
         mine: true,
         ...(group.trim() ? { group: group.trim().slice(0, 40) } : {}),
+        ...(smartListColorHex(color) ? { color } : {}),
       };
       set((prev) => ({
         savedLists: [...prev.savedLists, made],
@@ -5762,6 +5883,19 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         set((prev) => ({ savedLists: prev.savedLists.map((x) => (x.id === made.id ? { ...x, id } : x)) }));
         toast('Saved "' + unique + '"', 'success');
       });
+    };
+    // "Start dialing" on a smart list (built in or saved): everyone on it with a
+    // phone goes into the rep's call queue, in the list's order, and the
+    // dialer opens on its Queue tab, where Power dial runs it. Large lists
+    // queue their first DIAL_LIST_CAP; a list still loading queues what is in.
+    const DIAL_LIST_CAP = 500;
+    const dialableList = !isVendorList && !showingSubmissions && (!!listDefs[s.peopleList] || isSavedList);
+    const startDialingList = async () => {
+      if (!dialableList) return;
+      const withPhone = peopleFiltered.filter((p) => (p.phone ?? '').replace(/\D/g, '').length >= 10);
+      if (!withPhone.length) return toast(`No one on ${s.peopleList} has a phone yet. Skip trace them first.`, 'info');
+      await addToCallQueue('seller', withPhone.slice(0, DIAL_LIST_CAP).map((p) => p.id));
+      set({ dialerOpen: true, phoneMin: false, dialerTab: 'Queue' });
     };
     const openSavedList = (id: string) => {
       const l = s.savedLists.find((x) => x.id === id);
@@ -5866,15 +6000,21 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       if (!next) return toast(dir > 0 ? 'Already at the last stage' : 'Already at the first stage');
       if (onRecord) { void moveStage(next); return; }
       if (live && !canWrite) return toast(readOnly ? READ_ONLY_MESSAGE : READ_ONLY_LIVE);
-      if (p.id.startsWith('sub:')) {
-        set((x) => ({ stageOverrides: { ...x.stageOverrides, [subKey(p.id)]: next } }));
-        persistSubmissionStage([subDealId(p.id)], next);
+      const place = (cap?: DeclineCap) => {
+        if (p.id.startsWith('sub:')) {
+          set((x) => ({ stageOverrides: { ...x.stageOverrides, [subKey(p.id)]: next } }));
+          persistSubmissionStage([subDealId(p.id)], next, undefined, cap);
+        } else {
+          set((x) => ({ stageOverrides: { ...x.stageOverrides, [p.id]: next } }));
+          persistStage(p.id, next, undefined, cap);
+        }
         toast((dir > 0 ? 'Next stage · ' : 'Back a stage · ') + next);
+      };
+      if (live && next === UNDERWRITE_DECLINED_STAGE) {
+        void askDecline((p.name || 'this lead').split(' ')[0] || 'this lead').then((cap) => { if (cap) place(cap); });
         return;
       }
-      set((x) => ({ stageOverrides: { ...x.stageOverrides, [p.id]: next } }));
-      persistStage(p.id, next);
-      toast((dir > 0 ? 'Next stage · ' : 'Back a stage · ') + next);
+      place();
     };
     const vendorGapMatch = gapMatchOf(s.pf);
     // Type and state narrow a vendor list. A contact serves a state when it
@@ -5921,7 +6061,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       .filter((v) => !vendorStatePicks.length
         || (vendorStatePicks.includes('No location') && !v.state && !(v.markets ?? []).length)
         || vendorStateCodes.some((code) => servesState(v, code)))
-      .filter((v) => !peopleSearch || recordRank(peopleSearch, v.name, [v.contact, v.phone, (v.phone ?? '').replace(/\D/g, ''), v.kind, v.market, v.city, v.state, v.office, v.email, ...(v.markets ?? [])].filter(Boolean).join(' ')) >= 0)
+      .filter((v) => !peopleSearch || recordRank(peopleSearch, v.name, [v.contact, v.title, v.phone, (v.phone ?? '').replace(/\D/g, ''), v.kind, v.market, v.city, v.state, v.office, v.email, ...(v.markets ?? [])].filter(Boolean).join(' ')) >= 0)
       .filter((v) => vendorGapMatch(v.id))
       .filter((v) => matchesContactFilters(v.phone, v.email, s.pf.phone, s.pf.email))
       .filter((v) => (v.subs ?? 0) >= vendorSubsMin)
@@ -5930,10 +6070,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const g = gapStatOf(v.id, s.pf);
         return {
         id: v.id, name: v.name, kind: v.kind, contact: v.contact, phone: v.phone,
-        email: v.email, market: locOf(v) || v.market, note: v.note,
+        email: v.email, market: v.market, marketsTitle: v.marketsFull, note: v.note,
+        website: v.website || '', submitUrl: v.submitUrl || '',
         city: v.city || '', state: v.state || '', office: v.office || '', location: locOf(v),
         markets: (v.markets ?? []).join(', '), mainPoc: !!v.mainPoc, title: v.title || '',
         editTitle: () => void editVendorTitle(v),
+        editName: () => void editVendorName(v),
         subsN: v.subs ?? 0, rank: VENDOR_SORTS[vendorSort]?.(v) ?? 0,
         subs: countCell(v.subs), offered: countCell(v.offered), accepted: countCell(v.accepted), closed: countCell(v.closed),
         subsLine: v.subs ? `${v.subs.toLocaleString()} ${v.subs === 1 ? 'submission' : 'submissions'} · ${(v.offered ?? 0).toLocaleString()} offered · ${(v.accepted ?? 0).toLocaleString()} accepted · ${(v.closed ?? 0).toLocaleString()} closed` : '',
@@ -5993,6 +6135,16 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       toast(next.trim() ? 'Title saved' : 'Title cleared', 'success');
       if (patchLocal) patchLocal('vendors', { id: v.id, title: next.trim() }); else reload?.();
     }
+    /** The person's name at the company (vendors.contact_name), from the company card. */
+    async function editVendorName(v: Vendor) {
+      if (!canWrite) return toast('Sign in to edit a vendor.');
+      const next = window.prompt(`Name of this contact at ${v.name}`, v.contact === '—' ? '' : v.contact);
+      if (next == null) return;
+      const r = await setVendorField(dbId(v.id), 'contact_name', next);
+      if (!r.ok) return toast(r.message ?? 'Could not save that.', 'error');
+      toast(next.trim() ? 'Name saved' : 'Name cleared', 'success');
+      if (patchLocal) patchLocal('vendors', { id: v.id, contact: next.trim() || '—' }); else reload?.();
+    }
     async function editVendorLocation(v: Vendor) {
       if (!canWrite) return toast('Sign in to edit a vendor.');
       const cur = [v.city, v.state].filter(Boolean).join(', ');
@@ -6009,9 +6161,18 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // state, then town. A company is its email domain where it has one, so
     // "Title Partners" and "Title Partners & Associates" land together.
     const GENERIC_MAIL = /^(gmail|yahoo|hotmail|outlook|aol|icloud|live|msn|me|comcast|att|verizon|voyager)\./;
-    const companyKey = (r: (typeof vendorRows)[number]) => {
+    const domainOf = (r: (typeof vendorRows)[number]) => {
       const dom = /@([\w.-]+)/.exec(r.email)?.[1]?.toLowerCase();
-      return dom && !GENERIC_MAIL.test(dom) ? 'd:' + dom : 'n:' + r.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+      return dom && !GENERIC_MAIL.test(dom) ? dom : null;
+    };
+    const normName = (r: (typeof vendorRows)[number]) => r.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    // A row with no company email joins the card its company's emailed rows
+    // make (Offerpad showed twice: the @offerpad.com people and the bare rows).
+    const domainForName = new Map<string, string>();
+    for (const r of vendorRows) { const d = domainOf(r); if (d && !domainForName.has(normName(r))) domainForName.set(normName(r), d); }
+    const companyKey = (r: (typeof vendorRows)[number]) => {
+      const dom = domainOf(r) ?? domainForName.get(normName(r));
+      return dom ? 'd:' + dom : 'n:' + normName(r);
     };
     const byPlace = s.peopleList === 'Photographers / Notaries' || (vendorTypes.length === 1 && vendorTypes[0] === 'Photographer/Notary');
     const groupMap = new Map<string, (typeof vendorRows)[number][]>();
@@ -6040,6 +6201,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // Worth flagging only where there is a choice to make.
         hasMain: rows.length < 2 || rows.some((r) => r.mainPoc),
         locations,
+        // Another person at this company: Quick Add, company filled in.
+        addPerson: () => {
+          const at = rows.find((r) => r.mainPoc) ?? rows[0];
+          openAdd('vendor', { person: '1', name: title, kind: at.kind, ...(at.city ? { city: at.city } : {}), ...(at.state ? { st: at.state } : {}) });
+        },
       };
     }).sort((a, b) => (a.key === 'No location' ? 1 : b.key === 'No location' ? -1 : (b.rank - a.rank) || a.title.localeCompare(b.title)));
     const vendorFilterMenus = [
@@ -6247,11 +6413,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     /** Bulk "Add to Call Queue" (Sellers and Buyers): anyone already on the rep's queue is skipped. */
     const addToCallQueue = async (kind: QueueKind, ids: string[]) => {
-      const r = await cq.add(kind, ids.map(dbId));
+      // A buyer another rep has already talked to stays with that rep (lib/buyer-overlap.ts).
+      const picked = ids.map(dbId);
+      const kept = kind === 'buyer' && live && workspaceId != null
+        ? await keepOffSpokenFor(workspaceId, picked, (id) => teamNames.get(id) ?? 'A teammate')
+        : { ids: picked, line: '' };
+      if (!kept.ids.length && kept.line) return toast(kept.line, 'info');
+      const r = await cq.add(kind, kept.ids);
       if (!r.ok) return toast(r.message || 'The call queue did not save.', 'error');
       const who = kind === 'seller' ? 'seller' : 'buyer';
-      toast(r.added ? `${r.added} ${who}${r.added === 1 ? '' : 's'} added to your call queue` + (r.already ? ` · ${r.already} already on it` : '')
-        : `${r.already === 1 ? 'Already' : 'All ' + r.already + ' already'} on your call queue`, r.added ? 'success' : 'info');
+      toast((r.added ? `${r.added} ${who}${r.added === 1 ? '' : 's'} added to your call queue` + (r.already ? ` · ${r.already} already on it` : '')
+        : `${r.already === 1 ? 'Already' : 'All ' + r.already + ' already'} on your call queue`) + (kept.line ? ` · ${kept.line}` : ''), r.added ? 'success' : 'info');
     };
     // A submission row is a deal. A sellers-table seller opens their record.
     // A deal whose seller is only a vendor (or has no person in the graph)
@@ -6260,26 +6432,25 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // A click on a row (table, card, map pin) puts the cursor on it first, the
     // way Enter does, so coming back to the list lands on that row, drawn and
     // scrolled into view, instead of wherever the arrows last were.
-    const exportSelected = () => {
+    // Export asks first: every field the table can show, or only the columns on screen.
+    const exportSelected = (all: boolean) => {
       const rows = selectedIds.map((id) => peopleFiltered.find((p) => p.id === id) || person(id)).filter((p): p is Person => !!p);
-      const cols: [string, (p: Person) => string][] = [
-        ['Name', (p) => p.name], ['Stage', (p) => p.stage], ['Phone', (p) => p.phone], ['Email', (p) => p.email],
-        ['Address', (p) => p.property.addr], ['City', (p) => p.property.city], ['State', (p) => p.property.st], ['ZIP', (p) => p.property.zip],
-        ['Assigned', (p) => repName(p.assigned)], ['Source', (p) => p.source], ['Asking', (p) => p.asking],
-        ['Motivation', (p) => p.motivation], ['Tags', (p) => p.tags.join('; ')], ['Date added', (p) => p.createdAt ? p.createdAt.slice(0, 10) : p.created],
-      ];
-      const esc = (v: string) => '"' + String(v ?? '').replace(/"/g, '""') + '"';
-      const csv = [cols.map(([k]) => esc(k)).join(','), ...rows.map((p) => cols.map(([, f]) => esc(f(p))).join(','))].join('\n');
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-      a.download = `clozr-${s.peopleList.toLowerCase().replace(/\s+/g, '-')}-${rows.length}.csv`;
-      a.click();
-      URL.revokeObjectURL(a.href);
-      toast(rows.length + ' exported');
+      const cols = exportCols<Person>(all ? PEOPLE_COLUMNS : peopleColumns, (p, k) => peopleValuesOf(p)[k], {
+        property: [['Address', (p) => p.property.addr], ['City', (p) => p.property.city], ['State', (p) => p.property.st], ['ZIP', (p) => p.property.zip]],
+        specs: [['Beds', (p) => p.property.beds || ''], ['Baths', (p) => p.property.baths || ''], ['Sqft', (p) => p.property.sqft || ''], ['Year built', (p) => p.property.year || '']],
+        created: [['Date added', (p) => (p.createdAt ? p.createdAt.slice(0, 10) : p.created)]],
+      });
+      downloadCsv(`clozr-${s.peopleList.toLowerCase().replace(/\s+/g, '-')}-${rows.length}.csv`, csvOf(cols, rows));
+      set({ bulkMenu: null });
+      toast(`${rows.length} exported · ${cols.length} fields`);
     };
     // The pickers the bar opens: which stage, which plan. Assign has its own panel (peopleAssign).
     const bulkMenuOptions: { label: string; go: () => void }[] =
-      s.bulkMenu === 'stage' ? sellerStages.map((st) => ({
+      s.bulkMenu === 'export' ? [
+        { label: `All fields (${PEOPLE_COLUMNS.length})`, go: () => exportSelected(true) },
+        { label: `Columns on screen (${peopleColumns.length})`, go: () => exportSelected(false) },
+      ]
+      : s.bulkMenu === 'stage' ? sellerStages.map((st) => ({
         label: st,
         // Asks first: a stage moves every selected lead, and a contract stage
         // opens a deal on each one in the database, so that one asks for a
@@ -6292,7 +6463,15 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           const who = `${n.toLocaleString('en-US')} ${n === 1 ? 'lead' : 'leads'}`;
           if (live && !canWrite) return toast(readOnly ? READ_ONLY_MESSAGE : READ_ONLY_LIVE);
           let reason: string | null = null;
-          if (live && (opensDeal(st) || isDeadStage(st))) {
+          let decline: DeclineCap | undefined;
+          if (st === UNDERWRITE_DECLINED_STAGE) {
+            if (live) {
+              const cap = await askDecline(who);
+              if (!cap) return;
+              decline = cap;
+              reason = cap.reason;
+            }
+          } else if (live && (opensDeal(st) || (isDeadStage(st) && sellers.length))) {
             const why = await confirmReason({
               title: `Move ${who} to ${st}?`,
               body: opensDeal(st)
@@ -6307,11 +6486,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             peopleSel: {}, bulkMenu: null,
             stageOverrides: { ...x.stageOverrides, ...Object.fromEntries([...subs.map((id) => [subKey(id), st]), ...sellers.map((id) => [id, st])]) },
           }));
-          if (subs.length) persistSubmissionStage([...new Set(subs.map(subDealId))], st);
+          if (subs.length) persistSubmissionStage([...new Set(subs.map(subDealId))], st, undefined, decline);
           if (!sellers.length) return toast(who + ' · ' + st);
           if (!canWrite || workspaceId === null) return toast(who + ' · ' + st + ' (demo)');
           toast(`Moving ${who} to ${st}…`);
           const r = await setStageMany(workspaceId, sellers, st, me, reason);
+          if (decline && r.movedIds?.length) queueDecline(decline, { sellerIds: r.movedIds.map((n) => 's' + n) });
           // Only the sellers the database actually moved keep the new stage on
           // screen: a failed batch, or a row RLS hides or that was archived, goes back.
           const saved = new Set((r.movedIds ?? []).map((n) => 's' + n));
@@ -6350,10 +6530,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         },
       }))
       : [];
-    const sellerMassActions = ['Assign', 'Change Stage', 'Add Tag', 'Remove Tag', 'Start Action Plan', 'Pause action plans', 'Stop action plans', 'Run COMPR', 'Text', 'Email', 'RVM', 'Add to Call Queue', 'Export', 'Archive']
+    const sellerMassActions = ['Assign', 'Change Stage', 'Add Tag', 'Remove Tag', 'Start Action Plan', 'Pause action plans', 'Stop action plans', 'Run COMPR', 'Text', 'Email', 'RVM', 'Add to Call Queue', 'Power Dial', 'Export', 'Archive']
       .map((label) => ({
         label,
-        active: (label === 'Assign' && s.bulkMenu === 'assign') || (label === 'Change Stage' && s.bulkMenu === 'stage') || (label === 'Start Action Plan' && s.bulkMenu === 'plan'),
+        active: (label === 'Export' && s.bulkMenu === 'export') || (label === 'Assign' && s.bulkMenu === 'assign') || (label === 'Change Stage' && s.bulkMenu === 'stage') || (label === 'Start Action Plan' && s.bulkMenu === 'plan'),
         go: () => {
           if (!selectedIds.length) return toast('Select someone first');
           if (label === 'Run COMPR') {
@@ -6387,8 +6567,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             });
             return;
           }
+          if (label === 'Archive') return archivePeopleRows(selectedIds);
           if (selectedIds.some((id) => id.startsWith('sub:'))) {
-            if (label === 'Export') return exportSelected();
+            if (label === 'Export') return set({ bulkMenu: s.bulkMenu === 'export' ? null : 'export' });
             if (label === 'Assign') return set({ bulkMenu: s.bulkMenu === 'assign' ? null : 'assign' });
             if (label === 'Change Stage') return set({ bulkMenu: s.bulkMenu === 'stage' ? null : 'stage' });
             return toast('Open a submission to work that property');
@@ -6451,16 +6632,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             set({ peopleSel: {} });
             return void addToCallQueue('seller', selectedIds);
           }
-          if (label === 'Export') return exportSelected();
-          if (label === 'Archive') {
-            // The same in-app prompt as Shift+Delete: one Yes/No, their open
-            // deals ticked to go along (they would otherwise stay on the Deals
-            // board and Dispo with no seller to open). A submission row is a
-            // deal and is archived from its record.
-            const ids = selectedIds.filter((id) => !id.startsWith('sub:'));
-            if (!ids.length) return toast('A submission is archived from its record, not from here');
-            return askArchive('seller', ids);
+          if (label === 'Power Dial') {
+            // A session over exactly these people, now, in the order they are listed. A submission row is a deal, not a person to ring.
+            const list = selectedIds.flatMap((id) => {
+              const p = id.startsWith('sub:') ? undefined : peopleFiltered.find((x) => x.id === id) || person(id);
+              return p && p.phone && p.phone !== '—' ? [{ target: { name: p.name, phone: p.phone, personId: p.id } }] : [];
+            });
+            if (!list.length) return toast('None of the selected people has a phone number');
+            set({ peopleSel: {} });
+            return void startRun(`People · ${list.length} selected`, list, 'power');
           }
+          if (label === 'Export') return set({ bulkMenu: s.bulkMenu === 'export' ? null : 'export' });
           toast(label + ' · ' + selectionCount + ' people');
         },
       }));
@@ -6521,7 +6703,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const real = (v: string) => (v === '—' ? '' : v);
         return [{
           id, dbId: dbId(id), name: p.name, phone: real(p.phone), email: real(p.email),
-          dnc: hasDnc(p.tags), blacklisted: isBlacklisted(p),
+          dnc: p.dialStateReason === 'opt_out' || p.dialStateReason === 'dnc', blacklisted: isBlacklisted(p),
           fields: { address: real(p.property.addr), city: real(p.property.city), state: real(p.property.st), zip: real(p.property.zip), asking_price: real(p.asking), offer: real(p.offer ?? '') },
         }];
       }),
@@ -6538,7 +6720,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
      */
     const contractStatus = (() => {
       if (!live) return underContract(P.stage) ? 'Executed' : 'Not started';
-      const dealIds = new Set(deals.filter((d) => d.personId === P.id).map((d) => dbId(d.id)));
+      const dealIds = new Set(deals.filter((d) => d.personId === Pk).map((d) => dbId(d.id)));
       const raw = (D.reporting as { raw?: { contracts?: { deal_id: number | null; kind: string; status: string; sent_at: string | null; viewed_at: string | null; completed_at: string | null }[] } } | undefined)?.raw;
       const own = (raw?.contracts ?? []).filter((c) => c.deal_id != null && dealIds.has(c.deal_id));
       const purchase = own.filter((c) => !/assign/i.test(c.kind ?? ''));
@@ -6582,7 +6764,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     ] as [string, string | number][]).map(([k, v]) => ({ k, v: v && v !== '0' ? v : '—' }));
     // 'TC' only appears once the deal has a transaction file open.
     const personTabNames = ['Activity', 'Communications', 'Notes', 'Emails', 'Texts', 'Calls',
-      ...(D.transactions.some((t) => t.personId === P.id) ? ['TC'] : []), 'Files & Links', 'AI'];
+      ...(D.transactions.some((t) => t.personId === Pk) ? ['TC'] : []), 'Files & Links', 'AI'];
     const personTabs = personTabNames.map((t) => ({
       label: t, active: s.personTab === t, go: () => set({ personTab: t }),
       color: s.personTab === t ? 'var(--ink, #18181b)' : 'var(--meta, #71717a)',
@@ -6614,13 +6796,14 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       offer: ['#d97706', 'Offer'], compr: [COMPR, 'COMPR'], stage: ['var(--meta, #71717a)', 'Stage'],
       note: ['var(--meta, #71717a)', 'Note'], email: ['var(--muted, #52525b)', 'Email'], task: ['var(--meta, #71717a)', 'Automation'], lead: ['var(--meta, #71717a)', 'Lead'],
       tc: ['#1f7a4d', 'TC'], voicemail: ['#e6142e', 'Voicemail'], ai_agent: ['#0f766e', 'AI agent'],
+      instant_offer: ['#d97706', 'Instant offer'],
     };
     // Anything written this session — a composer send, a Quick Add note — goes
     // on the front of the feed. Without this the Activity tab was a fixed
     // script: you could add a note and the record would look exactly as it did
     // before, which reads as the note having been dropped.
     const sessionTimeline = s.newComms
-      .filter((c) => c.personId === P.id)
+      .filter((c) => c.personId === Pk)
       .slice()
       .reverse()
       .map((c) => ({
@@ -6654,14 +6837,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         ? recordStages.rows.filter((e) => e.entityType === 'deal' && e.entityId === dealNo).map((e) => stageEventEntry(e, P.id, repName, (iso) => relative(iso)))
         : null;
       // Mail on another deal of the same house (a sheet import and a Podio submission of one property) is this house's too.
-      const rows = TL.filter((t) => t.entity === d.id || (t.entity === P.id && (t.dealId === d.id || (!!d.propertyId && t.propertyId === d.propertyId))));
+      // A note on the contact with no deal (written before it had one, or from Quick Add) shows on
+      // each of its houses rather than none: it went missing from 15802 Sample Oak Dr (2026-11-17).
+      const rows = TL.filter((t) => t.entity === d.id || (t.entity === P.id && (t.dealId === d.id || (!!d.propertyId && t.propertyId === d.propertyId)
+        || (t.type === 'note' && !t.dealId))));
       return withStages(rows, stages);
     };
     const timelineAll = [
       ...sessionTimeline,
       // Live rows carry the record they belong to; the mock graph's timeline
       // is one scripted list shared by every person.
-      ...(live ? (focusDeal ? submissionTimeline(focusDeal) : withStages(TL.filter((t) => t.entity === P.id), stageTimeline('s:' + P.id, P.id))) : P.id === 'p1' ? D.timeline : D.timeline.slice(4)),
+      ...(live ? (focusDeal ? submissionTimeline(focusDeal) : withStages(TL.filter((t) => t.entity === Pk), stageTimeline('s:' + P.id, P.id))) : P.id === 'p1' ? D.timeline : D.timeline.slice(4)),
     ];
     const timelineItems = timelineAll.filter(typeFilter).map((t) => ({
       at: 'at' in t && t.at ? t.at : null,
@@ -6703,11 +6889,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       avatar: 'agent' in t && t.agent ? t.agent.avatar || '' : t.user && D.team[t.user]?.avatar ? D.team[t.user].avatar! : '',
       // A row Talkr carried has no rep to show, and a "T" says nothing about
       // what happened: the avatar cell shows the channel instead.
-      icon: !t.user && /^talkr$/i.test(t.who) ? talkrIcon(t.type) : null,
+      icon: !t.user && /^talkr$/i.test(t.who) ? talkrIcon(t.type) : t.type === 'instant_offer' ? 'globe' as IconName : null,
       // …and the Talkr mark, so the row says who carried it, not just "Talkr" in grey.
       talkr: !t.user && /^talkr$/i.test(t.who),
       // A row CLOZR itself wrote (an automation, a system event) carries the CLOZR mark.
       clozr: (!t.user || t.user === 'system') && /^(clozr|system|automation|lead intake)$/i.test(t.who),
+      // A COMPR run or report shows COMPR's own mark, not a blank face or the rep who pressed Run.
+      compr: t.type === 'compr' || /^compr/i.test(t.who),
       objections: t.ai ? t.ai.objections.map((o) => ({ o })) : [],
     }));
     perfLap('record-timeline');
@@ -6759,6 +6947,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         set((st) => ({ tasksDone: { ...st.tasksDone, [t.id]: next } }));
         persistTask(t.id, next);
       },
+      edit: () => editTask(t),
     }));
     // One-tap adds under Next action: a task of the kind picked, already on this record.
     const personQuickAdds = (['Task', 'Call', 'Text', 'Email', 'Appointment'] as const).map((k) => ({
@@ -6773,7 +6962,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // deal type and the Acquisition section. Blanks never hold the deal back.
     // Only while the rep is still on this record: a save that lands after they
     // moved on says so instead of pulling them back.
-    const applyStage = (st: string) => {
+    const applyStage = (st: string, decline?: DeclineCap) => {
       const pinned = focusDeal?.id ?? null;
       const toSheet = live && st === 'Under Contract - Seller'
         ? (dealId: string | null) => () => {
@@ -6793,12 +6982,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         : null;
       if (stageDeal) {
         set((x) => ({ stageOverrides: { ...x.stageOverrides, ['sub:' + stageDeal.id]: st } }));
-        persistSubmissionStage([stageDeal.id], st, toSheet?.(stageDeal.id));
+        persistSubmissionStage([stageDeal.id], st, toSheet?.(stageDeal.id), decline);
         toast((stageDeal.addr || 'Submission') + ' moved to ' + st);
         return;
       }
       set((x) => ({ stageOverrides: { ...x.stageOverrides, [P.id]: st } }));
-      persistStage(P.id, st, toSheet?.(null));
+      persistStage(P.id, st, toSheet?.(null), decline);
       toast('Moved to ' + st);
     };
     /**
@@ -6810,7 +6999,16 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const moveStage = async (st: string) => {
       if (st === P.stage) return;
       if (live && !canWrite) { toast(readOnly ? READ_ONLY_MESSAGE : READ_ONLY_LIVE); return; }
-      if (live && isDeadStage(st)) {
+      if (live && st === UNDERWRITE_DECLINED_STAGE) {
+        // The deal the MAO card reads: COMPR's report deal for this house, else the record's.
+        const d = live && comprDeal && comprLeadIdOfDeal(comprDeal) ? comprDeal : recDealOf(P.id);
+        const cap = await askDecline(P.name.split(' ')[0] || 'this lead', d?.institutional ?? d?.mao ?? null);
+        if (!cap) return;
+        applyStage(st, cap);
+        return;
+      }
+      // A submission (a partner's house, deals.lead_stage) just moves: no reason asked.
+      if (live && isDeadStage(st) && !stageDeal) {
         const why = await confirmReason({
           title: `Move ${P.name.split(' ')[0] || 'this lead'} to ${st}?`,
           body: 'Dead leads drop off the call lists. Say why, so whoever picks this up later knows.',
@@ -6826,7 +7024,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       go: () => { void moveStage(st); },
       color: stageColor(st),
     }));
-    const ownTimeline = live ? TL.filter((t) => t.entity === P.id) : P.id === 'p1' ? D.timeline : [];
+    const ownTimeline = live ? TL.filter((t) => t.entity === Pk) : P.id === 'p1' ? D.timeline : [];
     // It reads every entry's text, email bodies included: worked out once per
     // feed and stage, not on every view rebuild (a busy record's mail runs to megabytes).
     const stageDealStage = recDealOf(P.id)?.stage ?? null;
@@ -6928,14 +7126,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       void generateOfferWrite(workspaceId, dbId(P.id), { amount: amount ?? null, textCtx }).then((r) => {
         if (!r.ok) return toast(r.message, 'error');
         refreshPerson(P.id);
-        const by = r.provider === 'pandadoc' ? ' via PandaDoc' : '';
         // The server decides whether it went (Settings → Offers); a draft only
         // pinged the TC, so say that rather than promising the seller a link.
         if (r.offer.status === 'Draft') {
-          return toast('Offer ' + offerMoney(r.amount) + ' created as a draft' + by + ' · the TC has been told it’s ready to send' + (r.note ? ' · ' + r.note : ''));
+          return toast('Offer ' + offerMoney(r.amount) + ' created as a draft · the TC has been told it’s ready to send' + (r.note ? ' · ' + r.note : ''));
         }
-        toast('Offer ' + offerMoney(r.amount) + ' generated' + by
-          + (r.emailed ? ' · emailed to the seller' : r.provider === 'pandadoc' ? ' · copy the fields on Contracts into PandaDoc and send' : r.signers.length ? ' · signing link ready on the Contracts card' : '')
+        toast('Offer ' + offerMoney(r.amount) + ' generated'
+          + (r.emailed ? ' · emailed to the seller' : r.signers.length ? ' · signing link ready on the Contracts card' : '')
           + (r.texted ? (r.texted.error ? ' · text not sent: ' + r.texted.error : ' · texted to ' + r.texted.to) : '')
           + (r.note ? ' · ' + r.note : ''), 'success');
       });
@@ -7067,7 +7264,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       .map((m) => [m.dir, m.body, msgTime(m.at) + ('note' in m ? m.note : '')]);
     const msgs: [string, string, string][] = talkrLive ? liveMsgs : TC.id === 'i1'
       ? [
-        ['in', 'Hi Taylor, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.', '9:31 AM'],
+        ['in', 'Hi Dana, I looked over the numbers again. Can you call me this morning? I want to talk through the timeline.', '9:31 AM'],
         ['out', 'Absolutely, Kara — I can call at 9:40. Does that work?', '9:33 AM'],
         ['in', 'Yes 👍', '9:34 AM'],
         ['sys', 'Outbound call · 4m 12s · recorded · AI summary attached', '9:42 AM'],
@@ -7094,13 +7291,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // The ended call's length, for the wrap-up. A live call's clock is useCallClock(V.callTimer).
     const callDuration = endedCallClock(callTimer);
     const transcriptAll: [string, string][] = [
-      ['Taylor', "Hi Kara, it's Taylor with Acme Homes — got your text. Is now still good?"],
+      ['Dana', "Hi Kara, it's Dana with Acme Homes — got your text. Is now still good?"],
       ['Kara', 'Yes, perfect. I went over the offer with my brother last night.'],
-      ['Taylor', 'Great. What stood out to you both?'],
+      ['Dana', 'Great. What stood out to you both?'],
       ['Kara', 'Honestly the timeline. We need to be out before September 30th. The number was a bit lower than we hoped.'],
-      ['Taylor', 'Understood. If we could guarantee your close date and cover moving costs, how would that compare to a higher number with uncertainty?'],
+      ['Dana', 'Understood. If we could guarantee your close date and cover moving costs, how would that compare to a higher number with uncertainty?'],
       ['Kara', 'That matters a lot. We had another investor say 235 but they wanted 60 days and an inspection.'],
-      ['Taylor', 'Totally fair. Besides price, what would make one offer easier to move forward with today?'],
+      ['Dana', 'Totally fair. Besides price, what would make one offer easier to move forward with today?'],
       ['Kara', 'Certainty. And not having to fix anything.'],
     ];
     const callTargetFirst = (s.callTarget?.name ?? 'Seller').split(' ')[0] || 'Seller';
@@ -7117,7 +7314,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const transcript = phoneEnabled
       ? liveLines
       : demoBuyerCall
-        ? DEMO_BUYER_LINES.slice(0, s.transcriptN).map(([rep, text]) => ({ who: rep ? 'Taylor' : 'Marcus', text, color: rep ? 'var(--meta, #71717a)' : '#e6142e' }))
+        ? DEMO_BUYER_LINES.slice(0, s.transcriptN).map(([rep, text]) => ({ who: rep ? 'Dana' : 'Marcus', text, color: rep ? 'var(--meta, #71717a)' : '#e6142e' }))
         : transcriptAll.slice(0, s.transcriptN).map(([who, text]) => ({
           who, text, color: who === 'Kara' ? '#e6142e' : 'var(--meta, #71717a)',
         }));
@@ -7126,7 +7323,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       ? phone.turns.map((t) => ({ rep: t.speaker === 'rep', text: t.text }))
       : demoBuyerCall
         ? DEMO_BUYER_LINES.slice(0, s.transcriptN).map(([rep, text]) => ({ rep, text }))
-        : transcriptAll.slice(0, s.transcriptN).map(([who, text]) => ({ rep: who === 'Taylor', text }));
+        : transcriptAll.slice(0, s.transcriptN).map(([who, text]) => ({ rep: who === 'Dana', text }));
     // 'Live' (supervision) is dropped by the dialer for anyone who cannot monitor.
     const dialerTabs = ['Dial', 'Queue', 'Recent', 'Voicemail', 'RVM', 'Live'].map((t) => ({
       label: t, go: () => set({ dialerTab: t }),
@@ -7178,6 +7375,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     perfLap('talkr');
     // Anyone the queue already dialed today is passed over, so a stopped queue
     // started again picks up where it left off rather than at the top.
+    const saveCalled = (change: (ids: Record<string, boolean>) => Record<string, boolean>) => set((st) => {
+      const queueCalled = change(st.queueCalled);
+      try { localStorage.setItem(calledKey(workspaceId, me), JSON.stringify({ day: new Date().toDateString(), ids: Object.keys(queueCalled) })); } catch { /* private mode */ }
+      return { queueCalled };
+    });
+    const skipToday = (ids: string[]) => saveCalled((was) => ({ ...was, ...Object.fromEntries(ids.map((id) => [id, true])) }));
     const suggested = uncalled(todayBase.rows, s.queueCalled).map((r) => {
       const target: CallTarget = r.target;
       return {
@@ -7185,7 +7388,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         target, queueItemId: undefined as string | undefined, claim: r.claim,
         detail: '',
         go: () => dialRow(target, r.claim),
-        remove: null as null | (() => void),
+        // Off the queue for today only: their task stays on Today.
+        remove: (target.personId ? () => skipToday([target.personId!]) : null) as null | (() => void),
       };
     });
     // Who the rep put on their own queue (bulk "Add to Call Queue"), in the
@@ -7194,17 +7398,22 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // By id, built once and only when something is queued (was a scan of every buyer per queued row).
     const sellerByDb = cq.items.length ? new Map(people.map((p) => [dbId(p.id), p] as const)) : null;
     const buyerByDb = cq.items.length ? new Map(buyers.map((b) => [dbId(b.id), b] as const)) : null;
+    const dealByDb = cq.items.some((it) => it.dealId != null) ? new Map(deals.map((d) => [dbId(d.id), d] as const)) : null;
     const queued = cq.items.flatMap((it) => {
       const rec = it.kind === 'seller' ? sellerByDb?.get(it.recordId) : buyerByDb?.get(it.recordId);
       if (!rec) return [];
       const ph = rec.phone === '—' ? '' : rec.phone;
-      const target: CallTarget = it.kind === 'seller' ? { name: rec.name, phone: ph, personId: rec.id } : { name: rec.name, phone: ph, buyerId: rec.id };
+      // The deal this buyer was queued from: the house the call is about.
+      const about = it.kind === 'buyer' && it.dealId != null ? dealByDb?.get(it.dealId) : undefined;
+      const aboutAddr = about ? about.addr || person(about.personId)?.property.addr || '' : '';
+      const target: CallTarget = it.kind === 'seller' ? { name: rec.name, phone: ph, personId: rec.id } : { name: rec.name, phone: ph, buyerId: rec.id, dealId: about?.id ?? null };
       // What the rep sees before dialing: a buyer's company (the LLC), email and
       // what they have bought; a seller's property.
       const b = it.kind === 'buyer' ? (rec as Buyer) : null;
       const detail = it.kind === 'seller'
         ? [(rec as Person).property.addr, (rec as Person).property.city].filter((x) => x && x !== '—').join(', ')
         : [
+          aboutAddr ? `Pitching ${aboutAddr}` : '',
           b!.company && b!.company !== '—' ? b!.company : '',
           b!.email && b!.email !== '—' ? b!.email : '',
           b!.activity.purchases > 0 ? `${b!.activity.purchases} bought` : '',
@@ -7219,7 +7428,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         remove: (() => void cq.remove(it.id)) as null | (() => void),
       }];
     });
-    const callQueueManual = queued.length > 0;
+    // The rep's own queue, as soon as it has rows. Its people are looked up in
+    // the buyers and sellers the page has loaded; while those were still
+    // loading the queue read as empty and the dialer offered Today instead,
+    // so Start in that window dialed sellers, not the buyers that were queued.
+    const callQueueManual = cq.items.length > 0;
     const callQueue = callQueueManual ? queued : suggested;
     /**
      * Every list runs on Talkr's server: push the list as Talkr contacts,
@@ -7232,7 +7445,31 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const ready = confirmDialerReady(mode);
         if (ready !== true && !(await ready)) return false;
       }
-      const rows = talkrPushRows(list, (it) => !!doNotCall(it.target) || claimedByOther(it));
+      const includeExhausted = readPrefs(workspaceId, me).includeExhausted;
+      let skippedRotation = 0;
+      const dialable = list.filter((it) => {
+        if (!it.target.personId) return true;
+        const st = person(it.target.personId)?.dialState;
+        if (!skipDialState(st, includeExhausted)) return true;
+        skippedRotation += 1;
+        return false;
+      });
+      if (skippedRotation) {
+        toast(`Skipped ${skippedRotation} ${skippedRotation === 1 ? 'person' : 'people'} ${includeExhausted ? 'off the call list' : 'off the call list or on Exhausted'}.`);
+      }
+      // Buyers another rep has talked to since they were queued (or who were
+      // queued before the rule, or picked straight off the Buyers list) are
+      // not rung, and come off the queue.
+      const runBuyers = [...new Set(dialable.flatMap((it) => (it.target.buyerId ? [dbId(it.target.buyerId)] : [])))];
+      const spoken = live && workspaceId != null && runBuyers.length
+        ? await keepOffSpokenFor(workspaceId, runBuyers, (id) => teamNames.get(id) ?? 'A teammate')
+        : null;
+      const heldBuyer = (it: { target: CallTarget }) => !!spoken && !!it.target.buyerId && spoken.held.has(dbId(it.target.buyerId));
+      if (spoken?.held.size) {
+        toast(spoken.line, 'info');
+        for (const it of dialable) if (it.queueItemId && heldBuyer(it)) void cq.remove(it.queueItemId);
+      }
+      const rows = talkrPushRows(dialable, (it) => !!doNotCall(it.target) || claimedByOther(it) || heldBuyer(it));
       if (!rows.length) {
         toast('Nobody on this list can be dialed.');
         return false;
@@ -7242,7 +7479,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       try {
         const { results } = await talkrApi.upsertContacts({ contacts: rows.slice(0, TALKR_LIST_MAX) });
         const ids = results.flatMap((r) => (r.contact_id ? [r.contact_id] : []));
-        const made = await talkrApi.bulkDialList({ ids, name: listCampaignName(title), mode: 'parallel', settings: sessionSettings({}, lines, amd) });
+        const made = await talkrApi.bulkDialList({ ids, name: listCampaignName(title), mode: 'parallel', settings: sessionSettings({ maxAttemptsPerDay: 1 }, lines, amd) });
         if (!('campaign_id' in made)) {
           toast('Talkr enrolled the list but did not build a campaign.');
           return false;
@@ -7250,10 +7487,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // The queue walk for a Talkr session: whoever a batch rang is off the
         // rep's own queue, claimed if the list claims, and marked called today.
         const byPhone = new Map<string, QueueRunItem>();
-        for (const it of list) {
+        for (const it of dialable) {
           const e = toE164(it.target.phone);
           if (e && !byPhone.has(e)) byPhone.set(e, it);
         }
+        runTargetRef.current = (number) => byPhone.get(toE164(number) ?? '')?.target ?? null;
         linesDialedRef.current = (dialed) => {
           const called: string[] = [];
           for (const line of dialed) {
@@ -7261,21 +7499,36 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             if (!it) continue;
             if (it.queueItemId) void cq.remove(it.queueItemId);
             if (it.claim && it.target.personId) claimLead(it.target.personId);
-            if (it.target.phoneId != null && workspaceId !== null && canWrite && !readOnly) {
+            if (it.target.phoneId != null && workspaceId !== null && canWrite && !readOnly
+              && (line.state === 'dialing' || line.state === 'ringing' || line.state === 'talking')) {
               void noteDialled(workspaceId, it.target.personId ? 'seller' : 'buyer', it.target.phoneId);
+            }
+            // A no-answer Talkr hung up, with no outcome saved. The same call id
+            // dedupes against the outcome the rep saves later.
+            if (it.target.personId && workspaceId !== null && canWrite && !readOnly
+              && (line.state === 'no_answer' || line.state === 'busy' || line.state === 'machine' || line.state === 'abandoned')
+              && line.callId) {
+              void recordDialOutcome({
+                workspaceId, sellerId: dbId(it.target.personId), outcome: 'noanswer', callId: line.callId, lastNumber: false,
+              });
             }
             if (!it.queueItemId && it.target.personId) called.push(it.target.personId);
           }
           if (!called.length) return;
-          set((st) => {
-            const queueCalled = { ...st.queueCalled };
-            for (const pid of called) queueCalled[pid] = true;
-            try { localStorage.setItem(calledKey(workspaceId, me), JSON.stringify({ day: new Date().toDateString(), ids: Object.keys(queueCalled) })); } catch { /* private mode */ }
-            return { queueCalled };
-          });
+          skipToday(called);
         };
         setDialerView(mode);
-        return await phone.session.start(made.campaign_id, mode, lines, { title, amd });
+        const started = await phone.session.start(made.campaign_id, mode, lines, { title, amd });
+        // A list started from People, Buyers, Today or a vendor list lands on
+        // the dialer's desk: the lines, the script and the record are there.
+        // The phone keeps its own strip above the keypad.
+        if (!s.isMobile) go('dialer', { dialerOpen: false });
+        if (!started) {
+          // The reason is on the dialer's bar. The list built for this start is not left behind to be dialed later.
+          void talkrApi.updateCampaign(made.campaign_id, { status: 'archived' }).catch(() => undefined);
+          toast('Talkr did not start the session. The dialer says why.', 'error');
+        }
+        return started;
       } catch (err) {
         toast(`Talkr could not start the list: ${err instanceof Error ? err.message : String(err)}`);
         return false;
@@ -7291,6 +7544,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const startRun = (title: string, list: QueueRunItem[], mode: 'power' | 'predictive' | null = null, lines: number | null = null, amd = true): Promise<boolean> => {
       if (phone.session.session) {
         toast('A session is already running. End it before starting another.');
+        if (!s.isMobile) go('dialer', { dialerOpen: false });
         return Promise.resolve(false);
       }
       if (!list.length) {
@@ -7302,12 +7556,21 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const m = mode === 'predictive' || mode === 'power' ? mode : prefs.mode;
       return dialOnTalkr(title, list, m, false, lines ?? prefs.lines, amd);
     };
-    /** The X on the queue: empties the rep's own queue. */
+    /** Clear on the queue: empties the rep's own queue, or takes today's suggestions off it until tomorrow. */
     const clearCallQueue = () => {
-      if (!callQueueManual) return;
+      if (!callQueueManual) {
+        const ids = suggested.flatMap((q) => (q.target.personId ? [q.target.personId] : []));
+        if (!ids.length || !window.confirm(`Take all ${ids.length} suggested calls off the queue for today? Their tasks stay on Today.`)) return;
+        skipToday(ids);
+        toast('Call queue cleared for today', 'success');
+        return;
+      }
       if (!window.confirm(`Take all ${queued.length} off your call queue?`)) return;
       void cq.clear().then((r) => toast(r.ok ? 'Call queue cleared' : r.message || 'The call queue did not clear.', r.ok ? 'success' : 'error'));
     };
+    /** Reset on the suggested queue: everyone called or taken off today is offered again. */
+    const queueHidden = callQueueManual ? 0 : uncalled(todayBase.rows, {}).length - suggested.length;
+    const resetCallQueue = () => { saveCalled(() => ({})); toast(`${queueHidden} back on the call queue`, 'success'); };
     // Call history and voicemail belong to Talkr; until it reports them, a live
     // workspace shows none rather than someone else's.
     const otherOf = (c: { direction: string; from_number: string; to_number: string }) => (c.direction === 'outbound' ? c.to_number : c.from_number);
@@ -7330,17 +7593,19 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const callBackFrom = (name: string, from: string) => () =>
       startCall(dialerRecordFor(from)?.target ?? { name, phone: from });
     const voicemails = phoneEnabled
-      ? tHistory.filter(isVoicemail).map((h) => ({
+      ? tHistory.filter((h) => isVoicemail(h) && !isCleared(h.at, vmState.state.get(`call:${h.id}`))).map((h) => ({
         id: h.id as string | null, hasRecording: !!h.has_recording,
+        clear: () => vmState.clear(`call:${h.id}`),
         name: h.contact_name ?? formatPhone(h.from_number),
         text: `${h.duration_seconds ? fmtDuration(h.duration_seconds) : 'Voicemail'}${h.note ? ` · "${h.note}"` : ''}`,
-        time: relativeTime(h.at),
+        time: relativeTime(h.at), phone: h.from_number as string,
         callBack: callBackFrom(h.contact_name ?? formatPhone(h.from_number), h.from_number),
       }))
       : (live ? [] : [
       ['Harold Kim', '(713) 555-0188', '0:48 · "Confirming Saturday at 10, call me back"', 'Yesterday'],
       ['Gary Whitfield', '(281) 555-0170', '0:22 · "Still thinking, call Tuesday"', 'Aug 31'],
-    ] as [string, string, string, string][]).map(([name, from, text, time]) => ({ id: null as string | null, hasRecording: false, name, text, time, callBack: callBackFrom(name, from) }));
+    ] as [string, string, string, string][]).map(([name, from, text, time]) => ({ id: null as string | null, hasRecording: false, clear: null as (() => void) | null, name, text, time, phone: from, callBack: callBackFrom(name, from) }));
+    const clearVoicemails = () => { for (const v of voicemails) v.clear?.(); };
     perfLap('call-queue');
     const callTarget = s.callTarget || { name: '—', phone: s.dialNumber };
     // The CLOZR record behind a number, as the Talkr dialer's CallContext panel
@@ -7375,13 +7640,31 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     // A buyer on the line: what they buy, and the deals between you, so a
     // dispo call has the numbers in front of the rep the way a seller call does.
-    const buyerRecord = (b: Buyer): ClozrRecord => {
+    /** The house a buyer is being called about, with what a pitch needs: the price, the numbers, the page to send. */
+    const pitchOf = (dealId: string | null | undefined): PitchDeal | null => {
+      const d = dealId ? deals.find((x) => x.id === dealId) : undefined;
+      const p = d ? person(d.personId) : undefined;
+      if (!d || !p) return null;
+      const addr = d.addr || p.property.addr;
+      const f = dispoFields(d, p, addr, blastPrice(d.tracker?.marketedPrice, d.contract));
+      return {
+        dealId: d.id, address: f.full_address || addr, price: f.price ?? '', arv: f.arv ?? '', rehab: f.rehab ?? '',
+        bedsBaths: f.beds_baths ?? '', sqft: f.sqft ?? '', year: f.year_built ?? '', type: f.property_type ?? '',
+        condition: p.condition && p.condition !== '—' ? p.condition : '', stage: d.stage || '',
+        photo: f.photo_url ?? '', link: f.marketing_link ?? '',
+        open: () => openDispo(d.personId, undefined, d.id),
+      };
+    };
+    const buyerRecord = (b: Buyer, aboutDealId?: string | null): ClozrRecord => {
       const theirs = D.offers.filter((o) => o.buyerId === b.id);
       const latest = theirs[theirs.length - 1];
       const onDeal = deals.find((d) => d.buyerId === b.id && !d.archived);
+      const pitch = pitchOf(aboutDealId);
       return {
-        kind: 'buyer', name: b.name, stage: b.status, phone: b.phone, address: b.markets.join(', '),
+        kind: 'buyer', name: b.name, stage: b.status, phone: b.phone, address: b.markets.join(', '), pitch,
         facts: ([
+          // First, so the phone's context panel leads with it too.
+          ['Pitching', pitch ? [pitch.address, pitch.price].filter(Boolean).join(' · ') : ''],
           ['Company', b.company], ['Buy box', b.buyBox.price], ['Property type', b.buyBox.type], ['Strategy', b.strategy],
           ['Rehab', b.rehabTol], ['Ceiling', b.ceiling],
           ['Latest offer', latest ? `${fmt(latest.offer)}${dealLine(latest.dealId) ? ` on ${dealLine(latest.dealId)}` : ''}` : ''],
@@ -7398,6 +7681,12 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const dialerRecordFor = (number: string): (ClozrRecord & { target: CallTarget }) | null => {
       const e = toE164(number);
       if (!e) return null;
+      // A line of the running list is who it was queued as (their other numbers, the deal a buyer was queued from).
+      const run = runTargetRef.current?.(e) ?? null;
+      const runPerson = run?.personId ? person(run.personId) : undefined;
+      if (run && runPerson) return { ...personRecord(runPerson), target: run };
+      const runBuyer = run?.buyerId ? buyer(run.buyerId) : undefined;
+      if (run && runBuyer) return { ...buyerRecord(runBuyer, run.dealId), target: run };
       const p = people.find((x) => toE164(x.phone) === e);
       if (p) return { ...personRecord(p), target: { name: p.name, phone: p.phone, personId: p.id } };
       const b = buyers.find((x) => toE164(x.phone) === e);
@@ -7516,7 +7805,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     const callPersonRec = s.callTarget?.personId ? person(s.callTarget.personId) : undefined;
     const callBuyerRec = s.callTarget?.buyerId ? buyer(s.callTarget.buyerId) : undefined;
-    const callRecord = callPersonRec ? personRecord(callPersonRec) : callBuyerRec ? buyerRecord(callBuyerRec) : s.callTarget ? dialerRecordFor(s.callTarget.phone) : null;
+    const callRecord = callPersonRec ? personRecord(callPersonRec) : callBuyerRec ? buyerRecord(callBuyerRec, s.callTarget?.dealId) : s.callTarget ? dialerRecordFor(s.callTarget.phone) : null;
     // "From this call" (components/talkr/CallProfileCard): the caller's profile
     // from the transcript, for a number with no record or a buyer with gaps.
     const callProfileE164 = s.callTarget ? toE164(s.callTarget.phone) : null;
@@ -7723,7 +8012,17 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const to = plan.stage.to;
         if (!ledger.ok.stage) set((st) => ({ stageOverrides: { ...st.stageOverrides, [stageKey]: to } }));
         steps.push({
-          step: 'stage', label: 'stage', run: () => (subDeal ? setSubmissionStage(wid, [subDeal], to, me) : setStageWrite(wid, pid, to, me)),
+          step: 'stage', label: 'stage', run: async () => {
+            let cap: DeclineCap | undefined;
+            if (to === UNDERWRITE_DECLINED_STAGE) {
+              const got = await askDecline(person(pid)?.name.split(' ')[0] || 'this lead');
+              if (!got) return { ok: false, message: 'A decline reason is required' };
+              cap = got;
+            }
+            const r = await (subDeal ? setSubmissionStage(wid, [subDeal], to, me) : setStageWrite(wid, pid, to, me));
+            if (r.ok && cap) queueDecline(cap, subDeal ? { dealIds: [subDeal] } : { sellerIds: [pid] });
+            return r;
+          },
           undo: () => set((st) => {
             if (st.stageOverrides[stageKey] !== to) return {};
             const next = { ...st.stageOverrides };
@@ -7770,6 +8069,14 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const own = person(pid)?.phone;
         steps.push({ step: 'primary-wrong', label: 'main number mark', run: () => markPrimaryWrong(wid, dbId(pid), own) });
       }
+      const dialCallId = callId || `log:${sellerId}:${plan.key}:${opts.ledger?.dialCallId ?? Date.now()}`;
+      ledger.dialCallId = dialCallId;
+      steps.push({
+        step: 'dial', label: 'call list',
+        run: () => recordDialOutcome({
+          workspaceId: wid, sellerId, outcome: plan.key, callId: dialCallId, lastNumber: plan.lastNumber,
+        }),
+      });
       // Talkr's disposition runs with the core, since a progressive Talkr
       // session moves on when it lands, but a refusal does not block the save.
       const talkr = plan.talkr;
@@ -7909,6 +8216,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             dispositions: talkrList, hasCall: mode === 'call', notes: o.notes, reason: o.reason, enroll: o.enroll,
             recipient: e164 ? recipientOf(p.id) : null, send: sendCtx, hasMao: dealOf(p.id)?.mao != null,
             otherNumber, moreNumbers,
+            rotation: live ? { passes: p.dialPasses ?? 0, lastPassAt: p.dialLastPassAt ?? null } : undefined,
           });
         },
         save: (plan: OutcomePlan, o: OutcomeSaveOpts) => saveOutcome(plan, mode === 'call' ? 'call' : 'log', { ...o, house }),
@@ -8192,7 +8500,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       })();
     };
     /** What a card's search box matches: the same fields the table's search does. */
-    const cardSearch = (p: Person, d: Deal | undefined) => [d?.addr || p.property.addr, d?.addr ? d.city ?? '' : p.property.city, p.name, d?.tracker?.acqAgent, d?.tracker?.dispoAgent, d?.tracker?.leadSource, d?.structure || d?.tracker?.transactionType].join(' ').toLowerCase();
+    const cardSearch = (p: Person, d: Deal | undefined) => dealHay(p, d);
     /** One board card. Built only for cards on screen: the Prospect column pages through its thousands. */
     const dealCard = (stg: string, p: Person, d: Deal | undefined) => {
       const ownerId = d?.owner || p.assigned;
@@ -8260,6 +8568,22 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     const PROSPECT = 'Prospect';
     // Live: Prospect first (a lead's deal sheet, thousands of them, paged), then the pipeline, then any added columns.
+    // The board's search reaches the other shelf too (archived deals from the
+    // live board, live ones from the Archived view), in one column after the
+    // stages. Pairs and search keys built once per load, cards only for hits.
+    const otherShelf = lazy(() => {
+      const pairs = deals.flatMap((d) => {
+        const p = person(d.personId);
+        return p && dealFilters(d, p) && (s.dealsArchived ? !d.archived : !!d.archived) ? [{ p, d }] : [];
+      });
+      return { pairs, keys: pairs.map(({ p, d }) => cardSearch(p, d)) };
+    });
+    const dealsOtherShelf = (needle: string) => {
+      if (!live || !needle) return [];
+      const { pairs, keys } = otherShelf();
+      const test = matcherFor(needle);
+      return pairs.filter((_, i) => test(keys[i]!, keys[i]!)).map(({ p, d }) => ({ ...dealCard(d.stage ?? '', p, d), shelf: false as const }));
+    };
     const dealsCols = lazy(() => [...(live ? [PROSPECT] : []), ...(D.STAGES as string[]), ...(live ? s.dealExtraStages : [])].map((stg) => {
       const pairs = stg === PROSPECT
         ? deals.filter((d) => d.stage === PROSPECT).flatMap((d) => { const p = person(d.personId); return p && dealPasses(d, p) ? [{ p, d }] : []; })
@@ -8271,7 +8595,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // Search keys built once per load, not on every keystroke.
       const keys = paged ? pairs.map(({ p, d }) => cardSearch(p, d)) : [];
       const page = paged ? (needle: string, limit: number, sort?: { key: string; dir: SortDir }) => {
-        const hits = needle ? pairs.filter((_, i) => keys[i].includes(needle)) : pairs.slice();
+        const test = matcherFor(needle);
+        const hits = needle ? pairs.filter((_, i) => test(keys[i], keys[i])) : pairs.slice();
         if (sort && sort.key !== 'tracker') {
           hits.sort((a, b) => cmpSort(pairSortValue(a.p, a.d, sort.key), pairSortValue(b.p, b.d, sort.key), sort.dir));
         }
@@ -8295,6 +8620,14 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
               if (!d || person(d.personId)?.stage === sellerCol) return;
               const addr = d.addr || person(d.personId)?.property.addr || 'Seller';
               if (!canWrite) return toast('Read-only · ' + addr + ' stays where it is');
+              if (sellerCol === UNDERWRITE_DECLINED_STAGE) {
+                void askDecline(addr, d.institutional ?? d.mao ?? null).then((cap) => {
+                  if (!cap) return;
+                  persistStage(d.personId, sellerCol, undefined, cap);
+                  toast(addr + ' moved to ' + sellerCol);
+                });
+                return;
+              }
               persistStage(d.personId, sellerCol);
               toast(addr + ' moved to ' + sellerCol);
               return;
@@ -8316,8 +8649,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       : people.flatMap((p) => { const d = dealOf(p.id); return d?.arv ? [{ p, d }] : []; });
     const day = (iso: string | null | undefined) => (iso ? TRACKER_DAY.format(new Date(iso.slice(0, 10) + 'T12:00:00')) : '—');
     const money0 = (n: number | null | undefined) => (n == null ? '—' : fmt(n));
+    // Both shelves: a search on the Deals list reaches archived and terminated
+    // deals too (listed after the live ones); with no search only `shelf` rows show.
     return dealPairs
-      .filter(({ p, d }) => dealPasses(d, p))
+      .filter(({ p, d }) => dealFilters(d, p))
       .sort((x, y) => (y.d.tracker?.contractDate ?? '').localeCompare(x.d.tracker?.contractDate ?? '') || ((y.d.tracker?.no ?? 0) - (x.d.tracker?.no ?? 0)))
       .map(({ p, d }) => {
       const T = d.tracker;
@@ -8331,6 +8666,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const house = houseOf(p, d);
       return {
         dealId: d.id, archived: !!d.archived, archivedReason: d.archivedReason ?? null,
+        shelf: s.dealsArchived ? !!d.archived : !d.archived,
         addr: d.addr || p.property.addr, seller: p.name, stage: dealStageOf(d, p), stageColor: stageColor(dealStageOf(d, p)),
         // The row's stage picker: the same save as a drag on the board, which a phone and the table cannot do.
         setStage: live && !d.archived ? (stg: string) => { void moveDealStage(d, stg); } : null,
@@ -8339,7 +8675,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         gapLine: gapLine(d.asking, d.contract, d.institutional), gapTitle: gapTitle(d.asking, d.contract, d.institutional), gapUp: gapUp(d.asking, d.contract, d.institutional),
         img: house.img, street: house.street, photos: house.photos, streetOnly: house.streetOnly, dealDbId: house.dealDbId,
         dealType: d.structure || dealTypeLabel(T?.transactionType),
-        search: [d.addr || p.property.addr, d.addr ? d.city : p.property.city, p.name, T?.acqAgent, T?.dispoAgent, T?.leadSource, T?.no, d.structure || T?.transactionType].join(' ').toLowerCase(),
+        search: dealHay(p, d),
         amended: amendedLabel(d),
         // The Deal Tracker's Deals tab, column for column (DEAL_COL_LABELS).
         cells: [
@@ -8367,7 +8703,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // The deal's seller as a bulk RVM recipient (Deals → RVM sellers), the drop filed on this deal.
         rvmSeller: live ? {
           id: p.id, dbId: dbId(p.id), name: p.name, phone: p.phone === '—' ? '' : p.phone,
-          dnc: hasDnc(p.tags), blacklisted: isBlacklisted(p), dealId: dbId(d.id),
+          dnc: p.dialStateReason === 'opt_out' || p.dialStateReason === 'dnc', blacklisted: isBlacklisted(p), dealId: dbId(d.id),
           fields: { address: d.addr || p.property.addr, city: (d.addr ? d.city : p.property.city) || '', state: p.property.st || '', zip: p.property.zip || '' },
         } : null,
         // A deal with a transaction file gets a one-click route into its TC
@@ -8433,11 +8769,16 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // here. The demo follows the seller stage the Deals board just wrote,
     // instead of a fixed list of four sample houses.
     const dealMatches = (dealId: string) => D.matches.filter((m) => m.dealId === dealId);
+    // A contact's own stage speaks for a deal only when it is the contact's one live deal. A wholesaler
+    // with one terminated deal read Terminated and took every other deal of theirs off Dispo
+    // (2842 Silver Birch Rd, 4682 Sample Ave, 6713 Sample Rd).
+    const liveDealsOf = new Map<string, number>();
+    if (live) for (const x of deals) if (!x.archived) liveDealsOf.set(x.personId, (liveDealsOf.get(x.personId) ?? 0) + 1);
     const onDispo = (d: Deal) => {
       const p = person(d.personId);
       // Closed, Terminated and Memo Filed / Legal drop off every Dispo list and count; so does an archived deal.
       if (d.archived) return false;
-      if (live) return onDispoBoard(d.stage || '', p?.stage, d.leadStage, d.tracker?.contractStatus);
+      if (live) return onDispoBoard(d.stage || '', (liveDealsOf.get(d.personId) ?? 0) > 1 ? null : p?.stage, d.leadStage, d.tracker?.contractStatus);
       return !!p && underContract(p.stage, false) && !offDispo(p.stage);
     };
     const dispoStage = (d: Deal) => (live ? d.stage || '' : person(d.personId)?.stage || '');
@@ -8547,7 +8888,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         vip: b.status, vipColor: buyerStatusTone(b.status).fg,
         why: why.map((w) => ({ w })), issue: mstatus === 'not_interested' ? 'Passed on this deal' : b.issue,
         open: () => openBuyer(b.id),
-        call: () => startCall({ name: b.name + ' · ' + b.company, phone: b.phone, buyerId: b.id }),
+        call: () => startCall({ name: b.name + ' · ' + b.company, phone: b.phone, buyerId: b.id, dealId: ddId || null }),
         text: () => openReach('text', { name: b.name, phone: b.phone, email: b.email, buyerId: dbId(b.id), audience: 'buyer' }),
         email: () => openReach('email', { name: b.name, phone: b.phone, email: b.email, buyerId: dbId(b.id), audience: 'buyer' }),
         phone: b.phone === '—' ? '' : b.phone,
@@ -8678,8 +9019,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       ['10:02 AM', 'Harbor Capital submitted $238,500 offer', 'Offer'],
       ['9:47 AM', 'Harbor Capital requested walkthrough · Fri 2:30 PM', 'Walkthrough'],
       ['9:40 AM', 'Morgan Lane launched campaign · 243 buyers · SMS + Email + Portal', 'Campaign'],
-      ['Yesterday', 'Avery Nguyen uploaded 19 photos · auto-sorted into 8 groups', 'Media'],
-      ['Aug 27', 'Purchase contract executed · $214,000 · Diego Ortiz', 'Contract'],
+      ['Yesterday', 'Jamie Price uploaded 19 photos · auto-sorted into 8 groups', 'Media'],
+      ['Aug 27', 'Purchase contract executed · $214,000 · Marco Ortiz', 'Contract'],
     ]) as [string, string, string][]).map(([t, text, kind]) => ({ t, text, kind }));
 
     // ---- BUYERS ----
@@ -8705,6 +9046,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         tireKicker: b.tireKicker ?? isTireKicker({ sent: b.sent ?? null, responsePct: b.engagement, offers: b.activity?.offers ?? 0, purchases: b.activity?.purchases ?? 0 }),
         get engColor() { return responseTone(this.responseKnown ? this.engagement : null, this.tireKicker).text; },
         lastPurchase: b.lastPurchase, lastActivity: b.lastActivity, lastActivityAt: b.lastActivityAt ?? null, pref: b.pref,
+        touches: touchCell(b.touches), touchTotal: b.touches?.total ?? 0,
         genius: (b.tags ?? []).includes('genius'),
         prospectList: b.prospectList ?? null,
         comprTrial: false,
@@ -8789,10 +9131,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       const p = person(d.personId);
       const stage = d.stage || dealStageOf(d, p);
       if (!p || !['Under Contract Seller', 'Ready To Market', 'Buyer Under Contract'].includes(stage)) return [];
-      const price = d.tracker?.marketedPrice || (d.contract && d.assignment ? d.contract + d.assignment : d.contract);
+      const price = blastPrice(d.tracker?.marketedPrice, d.contract);
       const addr = d.addr || p.property.addr;
       return [{
         id: dbId(d.id), label: addr + ' · ' + stage,
+        contract: d.contract, marketedPrice: d.tracker?.marketedPrice ?? null,
         // Dispo merge fields ({{full_address}}, {{arv}}, {{comps_link}} …), lib/message-templates DISPO_FIELDS.
         fields: dispoFields(d, p, addr, price),
       }];
@@ -8834,6 +9177,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       allPlans: plans.map((pl) => ({ id: pl.id, name: pl.name, active: pl.active, audience: pl.audience ?? '', steps: pl.steps.length })),
       /** "Add to call queue": these buyers onto the rep's queue, skipping any already there. */
       addToCallQueue: (buyerIds: string[]) => addToCallQueue('buyer', buyerIds),
+      /** "Power dial": a session over exactly these buyers, now. Resolves false when nobody could be dialed. */
+      powerDial: (buyerIds: string[]): Promise<boolean> => {
+        const pick = new Set(buyerIds);
+        const list = buyers.flatMap((b) => (pick.has(b.id) && b.phone && b.phone !== '—' ? [{ target: { name: b.name, phone: b.phone, buyerId: b.id } }] : []));
+        if (!list.length) { toast('None of the selected buyers has a phone number'); return Promise.resolve(false); }
+        return startRun(`Buyers · ${list.length} selected`, list, 'power');
+      },
       /** The Assign panel (app/components/bulk/AssignPanel.tsx): teammates, with their workspace role for "All dispositions". */
       team: Object.values(D.team).map((r) => ({ id: r.id, name: r.name, initials: r.initials, memberRole: r.memberRole })),
       /** Write each block (migration 128); says who got how many, or where it stopped. */
@@ -8944,7 +9294,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       ['Properties viewed', ba.viewed],
       ...(live ? [] : [['Links clicked', ba.clicks]]),
       ['Offers submitted', ba.offers],
-      ['Walkthroughs', live ? D.walkthroughs.filter((w) => w.buyerId === B.id).length : ba.walkthroughs],
+      ['Walkthroughs', live ? D.walkthroughs.filter((w) => w.buyerId === Bk).length : ba.walkthroughs],
       ['Purchases', ba.purchases], ['Declines', ba.declines],
     ] as [string, number][]).filter(([k]) => buyerProfile !== 'compr' || ['Calls', 'Texts', 'Emails'].includes(k)).map(([k, v]) => ({ k, v: capped(v) }));
     const buyerSummary = B.summary.map((t) => ({ t }));
@@ -9019,7 +9369,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     const buyerTimelineAll: BuyerEvent[] = [
       ...buyerSent,
-      ...(live ? withStages(buyerFeed(B.id), stageTimeline('b:' + B.id, B.id)).map(buyerFrom) : buyerDemo),
+      ...(live ? withStages(buyerFeed(Bk), stageTimeline('b:' + B.id, B.id)).map(buyerFrom) : buyerDemo),
     ];
     const buyerTimeline = foldEmailThreads(filterActivityByUser(buyerTimelineAll, s.recordUser));
     // The record shows the placed name ("San Antonio, TX") where we could place
@@ -9027,8 +9377,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // is visible on the buyer rather than only in the filters.
     const buyerMarkets = resolveMarkets(B.markets, marketGaz).map((p) => ({ m: p.label, placed: !!p.state }));
     const buyerOfferRows = (live
-      ? D.offers.filter((o) => o.buyerId === B.id)
-      : D.offers.filter((o) => o.buyerId === B.id).slice(0, 8)
+      ? D.offers.filter((o) => o.buyerId === Bk)
+      : D.offers.filter((o) => o.buyerId === Bk).slice(0, 8)
     ).map((o) => {
       const d = deals.find((x) => x.id === o.dealId);
       const p = d ? person(d.personId) : undefined;
@@ -9043,13 +9393,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         open: d ? () => openDispo(d.personId, undefined, d.id) : undefined,
       };
     });
-    const buyerOwned = deals.filter((d) => d.buyerId === B.id);
+    const buyerOwned = deals.filter((d) => d.buyerId === Bk);
     const buyerPick = buyerOwned.find((d) => d.stage && !PIPELINE_DONE.has(d.stage) && d.personId) ?? buyerOwned.find((d) => d.personId);
-    const buyerWalk = D.walkthroughs.find((w) => w.buyerId === B.id);
+    const buyerWalk = D.walkthroughs.find((w) => w.buyerId === Bk);
     const buyerDealLink = buyerPick?.personId
       ? { personId: buyerPick.personId, dealId: buyerPick.id }
       : buyerWalk ? { personId: buyerWalk.personId, dealId: null as string | null } : null;
-    const buyerPurchaseRows = (live ? deals : []).filter((d) => (d as Deal).buyerId === B.id).map((d) => {
+    const buyerPurchaseRows = (live ? deals : []).filter((d) => (d as Deal).buyerId === Bk).map((d) => {
       const p = person(d.personId);
       const closed = /closed/i.test(d.stage || '');
       return {
@@ -9063,7 +9413,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       };
     });
     const buyerNoteRows = D.timeline
-      .filter((t) => t.entity === B.id && t.type === 'note' && String(t.id).startsWith('a'))
+      .filter((t) => t.entity === Bk && t.type === 'note' && String(t.id).startsWith('a'))
       .map((t) => ({ id: t.id, text: t.body ? `${t.title} · ${t.body}` : t.title, when: t.time }));
     // Deals a buyer can be attached to: the ones that were ever in the
     // pipeline (under contract or past it, archived and terminated kept, since
@@ -9088,7 +9438,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       });
     const purchaseOrMatch = buyerPurchaseRows[0] ?? null;
     const matchDeal = live
-      ? D.matches.filter((m) => m.buyerId === B.id).map((m) => deals.find((d) => d.id === m.dealId)).find(Boolean)
+      ? D.matches.filter((m) => m.buyerId === Bk).map((m) => deals.find((d) => d.id === m.dealId)).find(Boolean)
       : undefined;
     const contractDeal = purchaseOrMatch
       ? deals.find((d) => d.id === purchaseOrMatch.id)
@@ -9111,7 +9461,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     };
     // "Open deals sent": live, the deals this buyer was matched to and how far each went.
     const buyerDeals = live
-      ? D.matches.filter((m) => m.buyerId === B.id).flatMap((m) => {
+      ? D.matches.filter((m) => m.buyerId === Bk).flatMap((m) => {
         const d = deals.find((x) => x.id === m.dealId);
         const p = d ? person(d.personId) : undefined;
         if (!p) return [];
@@ -9253,8 +9603,16 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       opts: [...teamRows].sort((a, b) => (a.memberRole === 'tc' ? 0 : 1) - (b.memberRole === 'tc' ? 0 : 1) || a.name.localeCompare(b.name)).map((r) => r.id),
       labels: teamLabels,
     };
-    const vendorLabels: Record<string, string> = Object.fromEntries(vendors.map((v) => [String(dbId(v.id)), v.name + (v.kind ? ' · ' + v.kind : '')]));
-    const vendorField: AddField = { key: 'vendorId', label: 'Sent by vendor', ph: 'None (search Offerpad, a wholesaler…)', wide: true, opts: Object.keys(vendorLabels), labels: vendorLabels };
+    // Company · person · type: 219 Orchard agents all read "Orchard · Realtor" until the agent's
+    // name was in the label, and the picker searches the label (2026-11-23).
+    const vendorLabels: Record<string, string> = Object.fromEntries(vendors.map((v) => [String(dbId(v.id)),
+      [v.name, v.contact && v.contact !== '—' && v.contact.toLowerCase() !== v.name.toLowerCase() ? v.contact : '', v.kind].filter(Boolean).join(' · ')]));
+    // Quick Add matches a seller already in CLOZR (email, phone, company) before it makes one (571).
+    const newPersonField: AddField = {
+      key: 'newPerson', label: 'Already in CLOZR?', ph: 'Open them if they are', wide: true,
+      opts: ['New person'], labels: { 'New person': 'This is a new person: add them even if the phone or email matches' },
+    };
+    const vendorField: AddField = { key: 'vendorId', label: 'Sent by vendor', ph: 'None (search a company or an agent’s name)', wide: true, opts: Object.keys(vendorLabels), labels: vendorLabels };
     // The day picker used to list the sample calendar's days; a real workspace
     // has none until something is scheduled, which left the field empty.
     const nextFortnight = now ? Array.from({ length: 14 }, (_, i) => {
@@ -9282,6 +9640,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           assignField('lead'),
           tcField,
           { key: 'compr', label: 'Run COMPR automatically', ph: 'On', opts: ['On', 'Off'] },
+          newPersonField,
         ],
       },
       address: s.addForm.editing ? {
@@ -9296,7 +9655,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         ],
       } : {
         title: 'Set the property address',
-        sub: 'For ' + P.name + '. The address is what Deal Machine, Talkr and imports match on.',
+        sub: 'For ' + P.name + '. The address is what Talkr, web forms and imports match on.',
         submit: 'Save address',
         fields: [
           { key: 'addr', label: 'Street address', ph: 'Street address', wide: true, req: true, addr: true },
@@ -9314,28 +9673,39 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           { key: 'phone', label: 'Phone', ph: 'Phone' },
           { key: 'email', label: 'Email', ph: 'name@email.com' },
           { key: 'role', label: 'Relationship', ph: 'Co-heir, spouse, executor…', wide: true },
+          newPersonField,
         ],
       },
       property: {
         title: 'New property',
-        sub: 'Search the address, then tie it to a seller already in CLOZR, to a vendor that sent it, or type a new seller.',
-        submit: 'Create property',
+        sub: 'Creates a new submission for this address.',
+        submit: 'Create submission',
         fields: [
           { key: 'addr', label: 'Street address', ph: 'Street address', wide: true, req: true, addr: true },
           { key: 'city', label: 'City', ph: 'City' },
           { key: 'st', label: 'State', ph: 'TX' },
           { key: 'zip', label: 'ZIP', ph: 'ZIP' },
+          { key: 'stage', label: 'Stage', ph: 'New Submission', opts: PODIO_SUBMISSION_STAGES.filter((st) => st !== 'New Submission') },
           { key: 'beds', label: 'Beds', ph: '3' },
           { key: 'baths', label: 'Baths', ph: '2' },
           { key: 'sqft', label: 'Sqft', ph: '1,500' },
           { key: 'year', label: 'Year', ph: '1990' },
-          { key: 'personId', label: 'Existing seller', ph: 'None (search sellers)', wide: true, opts: people.map((p) => p.id) },
-          vendorField,
-          { key: 'name', label: 'Or a new seller', ph: 'Full name', wide: true },
-          { key: 'phone', label: 'Phone', ph: 'Phone' },
-          { key: 'email', label: 'Email', ph: 'name@email.com' },
+          { key: 'lot', label: 'Lot size', ph: '8,700 sqft or 0.2 ac' },
+          { key: 'asking', label: 'Asking price', ph: '$' },
+          { key: 'notes', label: 'Notes', ph: 'Condition, access, what the seller said… Lands on the record as a note', wide: true },
+          { ...vendorField, label: 'Submitted by company or agent', ph: 'Search a company or agent, such as Offerpad' },
+          ...(!s.addForm.vendorId ? [
+            { key: 'personId', label: 'Existing seller', ph: 'None (search sellers)', wide: true, opts: [] },
+            ...(!s.addForm.personId ? [
+              { key: 'name', label: 'Or a new seller', ph: 'Full name', wide: true },
+              { key: 'phone', label: 'Phone', ph: 'Phone' },
+              { key: 'email', label: 'Email', ph: 'name@email.com' },
+            ] : []),
+          ] : []),
+          { key: 'photos', label: 'Photos link', ph: 'Google Drive, Dropbox, Zillow... COMPR grades these on its first run', wide: true },
           assignField('property'),
           { key: 'compr', label: 'Run COMPR automatically', ph: 'On', opts: ['On', 'Off'] },
+          newPersonField,
         ],
       },
       buyer: {
@@ -9361,7 +9731,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         sub: 'Attaches to an existing seller and moves them into the pipeline.',
         submit: 'Create deal',
         fields: [
-          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, req: true, opts: people.map((p) => p.id) },
+          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, req: true, opts: [] },
           { key: 'addr', label: 'Property address', ph: 'The seller’s address when left blank', wide: true, addr: true },
           { key: 'city', label: 'City', ph: 'City' },
           { key: 'st', label: 'State', ph: 'TX' },
@@ -9384,7 +9754,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         submit: 'Create task',
         fields: [
           { key: 'title', label: 'Task', ph: 'Call seller — discuss revised offer', wide: true, req: true },
-          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: people.map((p) => p.id) },
+          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: [] },
           { key: 'type', label: 'Type', ph: 'Call', opts: ['Call', 'Follow-up', 'Email', 'Dispo', 'TC', 'Appointment'] },
           { key: 'priority', label: 'Priority', ph: 'Medium', opts: ['Urgent', 'High', 'Medium', 'Low'] },
           { key: 'due', label: 'Due', ph: 'Today 1:30 PM', wide: true },
@@ -9396,7 +9766,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         submit: 'Set appointment',
         fields: [
           { key: 'title', label: 'Title', ph: 'What it is', wide: true, req: true },
-          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: people.map((p) => p.id) },
+          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: [] },
           { key: 'day', label: 'Day', ph: 'Today', opts: nextFortnight },
           { key: 'time', label: 'Time', ph: '10:00 AM' },
           { key: 'type', label: 'Type', ph: 'Appointment', opts: ['Appointment', 'Walkthrough', 'Closing', 'Call', 'Inspection'] },
@@ -9407,11 +9777,24 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         sub: 'Appears on the seller record timeline.',
         submit: 'Add note',
         fields: [
-          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: people.map((p) => p.id) },
+          { key: 'personId', label: 'Seller', ph: 'Pick a seller', wide: true, opts: [] },
           { key: 'body', label: 'Note', ph: 'What happened, what matters, what is next…', wide: true, req: true },
         ],
       },
-      vendor: {
+      // + Add person at a company: the person first, the company already set
+      // (Tessa Lindqvist at Offerpad saved with no name in the company form).
+      vendor: s.addForm.person ? {
+        title: 'New person at ' + (s.addForm.name || 'this company'),
+        sub: 'Joins ' + (s.addForm.name || 'the company') + (s.addForm.kind ? ' (' + s.addForm.kind + ')' : '') + '. Star them on the card to make them the point of contact.',
+        submit: 'Add person',
+        fields: [
+          { key: 'contact', label: 'Full name', ph: 'Full name', wide: true, req: true },
+          { key: 'title', label: 'Title', ph: 'Dispositions, acquisitions, agent…' },
+          { key: 'phone', label: 'Phone', ph: 'Phone' },
+          { key: 'email', label: 'Email', ph: 'name@company.com', wide: true },
+          { key: 'note', label: 'Note', ph: 'What they handle…', wide: true },
+        ],
+      } : {
         title: 'New vendor',
         sub: 'Title companies, contractors, lenders and the rest of the rolodex.',
         submit: 'Create vendor',
@@ -9423,6 +9806,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           { key: 'city', label: 'City', ph: 'City' },
           { key: 'st', label: 'State', ph: 'TX' },
           { key: 'contact', label: 'Contact', ph: 'Full name' },
+          { key: 'title', label: 'Title', ph: 'Dispositions, acquisitions, agent…' },
           { key: 'phone', label: 'Phone', ph: 'Phone' },
           { key: 'email', label: 'Email', ph: 'name@company.com', wide: true },
           { key: 'note', label: 'Note', ph: 'What they are good at…', wide: true },
@@ -9430,20 +9814,14 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       },
     };
     const addSpec = s.addOpen ? ADD_SPECS[s.addOpen] : null;
-    // A seller picker renders as a select of ids; label them by name and address.
-    const personLabel = (id: string) => {
-      const p = person(id);
-      return p ? p.name + ' · ' + p.property.addr : id;
-    };
     const addFields = addSpec
       ? addSpec.fields.map((fd) => ({
           addr: !!fd.addr,
           key: fd.key, label: fd.label, ph: fd.ph, wide: !!fd.wide, req: !!fd.req,
           value: s.addForm[fd.key] || '',
           isSelect: !!fd.opts,
-          options: (fd.opts || []).map((o) => ({
-            v: o, label: fd.key === 'personId' ? personLabel(o) : fd.labels?.[o] ?? o,
-          })),
+          // A seller picker (personId) searches every seller by name and address: sellerPickOptions, not its empty opts.
+          options: fd.key === 'personId' ? sellerPickOptions : (fd.opts || []).map((o) => ({ v: o, label: fd.labels?.[o] ?? o })),
           set: (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setAddField(fd.key, e.target.value),
           mention: s.addOpen === 'note' && fd.key === 'body', setValue: (v: string) => setAddField(fd.key, v),
         }))
@@ -9521,7 +9899,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       },
     }));
     const mobileDealCards = lazy(() => dealRows().map((d) => ({
-      addr: d.addr, seller: d.seller, search: d.search, stage: d.stage, stageColor: d.stageColor, dealType: d.dealType,
+      addr: d.addr, seller: d.seller, search: d.search, shelf: d.shelf, stage: d.stage, stageColor: d.stageColor, dealType: d.dealType,
       setStage: d.setStage,
       dealId: d.dealId, archived: d.archived,
       img: d.img, street: d.street, photos: d.photos, dealDbId: d.dealDbId,
@@ -9631,7 +10009,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const recTxDeal = recDealOf(P.id);
     const TX = focusDeal
       ? D.transactions.find((t) => t.dealId === focusDeal.id) || null
-      : (recTxDeal ? D.transactions.find((t) => t.dealId === recTxDeal.id) : undefined) || D.transactions.find((t) => t.personId === P.id) || null;
+      : (recTxDeal ? D.transactions.find((t) => t.dealId === recTxDeal.id) : undefined) || D.transactions.find((t) => t.personId === Pk) || null;
     const hasTx = !!TX;
     // This file's session overrides, keyed by its transaction id (see tcDone).
     // Without a file there is nothing to tick or stamp, so '' is never written.
@@ -9907,7 +10285,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       title: laneChat?.title || laneAddr || 'New chat',
       line: laneAddr
         ? [laneTx ? `commitment ${laneTx.commitment.status}` : 'no TC file loaded', laneTx ? `closing ${laneTx.closing}` : null].filter(Boolean).join(' · ')
-        : 'Ask about any address, seller, buyer or vendor — Lane finds the record and files this chat under the property.',
+        : 'Ask about any address, seller, buyer or vendor. Lane finds the record and files this chat under the property.',
       canOpen: !!lanePerson,
       open: () => { if (lanePerson) openPerson(lanePerson.id); },
     };
@@ -10086,6 +10464,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         : []),
       mkMultiMenu('buyerPhone', 'Phone', [...PHONE_FILTERS], s.gf.buyerPhone, (v) => setF('buyerPhone', v)),
       mkMultiMenu('buyerEmail', 'Email', [...EMAIL_FILTERS], s.gf.buyerEmail, (v) => setF('buyerEmail', v)),
+      mkMenu('buyerTouches', 'Touches', [...TOUCH_FILTERS], s.gf.buyerTouches ?? 'Any', (v) => setF('buyerTouches', v)),
     ];
     // Tasks: this seat's list and the types, from taskBase above.
     const { taskManager, myTasks, taskTypes } = taskBase;
@@ -10094,7 +10473,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // A rep only sees their own tasks, so naming a teammate could only empty the list.
       mkMenu('taskAssigned', 'Assigned', taskManager ? ['Any', ...REP_NAMES, 'Unassigned'] : ['Any', 'Unassigned'], s.gf.taskAssigned, (v) => setF('taskAssigned', v)),
     ];
-    const clearGf = () => set({ gf: { dealOwner: 'Any', dealMarket: 'Any', dealStatus: 'Any', dealAdded: 'Any', dealAddedFrom: 'Any', dealAddedTo: 'Any', dealGap: 'Any', dealGapBasis: 'Our offer', dispoMarket: 'Any', dispoRep: 'Any', buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerStage: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerAdded: 'Any', buyerAddedFrom: 'Any', buyerAddedTo: 'Any', buyerOwner: 'Any', buyerHistory: 'Any', buyerHistoryWhen: 'Any', buyerHistoryFrom: 'Any', buyerHistoryTo: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any', taskType: 'Any', taskAssigned: 'Any' }, pfOpen: null });
+    const clearGf = () => set({ gf: { dealOwner: 'Any', dealMarket: 'Any', dealStatus: 'Any', dealAdded: 'Any', dealAddedFrom: 'Any', dealAddedTo: 'Any', dealGap: 'Any', dealGapBasis: 'Our offer', dispoMarket: 'Any', dispoRep: 'Any', buyerState: 'Any', buyerCity: 'Any', buyerEntity: 'Any', buyerType: 'Any', buyerStatus: 'Any', buyerStage: 'Any', buyerPhone: 'Any', buyerEmail: 'Any', buyerTouches: 'Any', buyerAdded: 'Any', buyerAddedFrom: 'Any', buyerAddedTo: 'Any', buyerOwner: 'Any', buyerHistory: 'Any', buyerHistoryWhen: 'Any', buyerHistoryFrom: 'Any', buyerHistoryTo: 'Any', buyerDeal: 'Any', buyerPlan: 'Any', buyerTag: 'Any', buyerRunning: 'Any', taskType: 'Any', taskAssigned: 'Any' }, pfOpen: null });
 
     // ---- ACTION PLANS ----------------------------------------------------------
     // Plans live in the graph; edits copy a seed plan into session state and
@@ -10400,7 +10779,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     const startPlanFor = (e: React.ChangeEvent<HTMLSelectElement>) => {
       if (e.target.value) enroll(e.target.value, P.id);
     };
-    const myBuyerEnrollment = enrollments.find((e) => e.buyerId === B.id && e.status !== 'done') ?? null;
+    const myBuyerEnrollment = enrollments.find((e) => e.buyerId === Bk && e.status !== 'done') ?? null;
     const myBuyerPlan = myBuyerEnrollment ? plans.find((pl) => pl.id === myBuyerEnrollment.planId) : null;
     const buyerPlan = myBuyerPlan && myBuyerEnrollment
       ? {
@@ -10441,7 +10820,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     }));
     // Buyer record tabs.
     // Compr contacts buy software: no offers, purchases or contracts.
-    const buyerTabs = (buyerProfile === 'compr' ? ['Activity', 'Campaigns', 'Notes'] : ['Activity', 'Offers', 'Purchases', 'Campaigns', 'Contracts', 'Notes']).map((t) => ({
+    const buyerTabs = (buyerProfile === 'compr' ? ['Activity', 'Campaigns', 'Notes', 'Submissions'] : ['Activity', 'Offers', 'Purchases', 'Campaigns', 'Contracts', 'Notes', 'Submissions']).map((t) => ({
       label: t, active: s.buyerTab === t,
       go: () => set({ buyerTab: t }),
       color: s.buyerTab === t ? 'var(--ink, #18181b)' : 'var(--meta, #71717a)',
@@ -10847,10 +11226,61 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       cat, label: mutedLabel(cat), until: new Date(until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
       unmute: () => unmuteCat(cat),
     }));
+    // A text or email reply opens in the Inbox: the number's thread, or the email itself.
+    const replyTarget = (n: Notification): { sms?: string; commId?: number } | null => {
+      if (n.cat === 'Email reply') return n.focus?.commId ? { commId: n.focus.commId } : null;
+      if (n.cat !== 'inbound_sms' && n.cat !== 'SMS') return null;
+      const e164 = n.link.phone || n.phone || (n.link.screen === 'inboxSms' ? n.link.id : '');
+      return e164 ? { sms: e164 } : null;
+    };
+    // The exact spot a notification is about (lib/notif-target): the record on its tab,
+    // pinned to the deal, the text thread, the numbers in Settings. The bell and the
+    // new-text banner both open through here.
+    const openNotif = (n: Notification) => {
+      dismissNotifIds([n.id]);
+      const l = n.link;
+      const gap = sectionGapList.find((g) => g.id === n.id);
+      const reply = replyTarget(n);
+      if (gap) go('dealSheet', { personId: gap.personId, dealSheetDealId: gap.dealId });
+      // A reply, by text or email: the Inbox on that thread, scrolled to that message (lib/msg-focus).
+      else if (reply?.sms) { requestInboxSms(reply.sms, n.focus ?? null); go('inbox'); }
+      // A missed call or voicemail: that call in the Inbox, open, its recording ready. Without Talkr here, the record.
+      else if (n.call && talkrLive) { requestInboxCall(n.call); go('inbox'); }
+      else if (reply?.commId) { requestInboxEmail(reply.commId); go('inbox'); }
+      else if (l.screen === 'leaderboard' || ['Badge', 'Leaderboard', 'Wheel', 'Contract'].includes(n.cat)) go('leaderboard');
+      else if (l.screen === 'person') {
+        go('person', { personId: l.id, personTab: l.tab || 'Activity', personDealId: l.dealId ?? null });
+        noteRecent('person:' + l.id);
+      } else if (l.screen === 'buyer') {
+        openBuyer(l.id);
+        set({ buyerTab: l.tab || 'Activity' });
+      } else if (l.screen === 'dispoProperty') openDispo(l.id, undefined, l.dealId);
+      else if (l.screen === 'tc') openTc(l.id, l.dealId);
+      else if (l.screen === 'inboxSms') { requestInboxSms(l.id); go('inbox'); }
+      else if (l.screen === 'settings') goSettingsSection(l.tab === 'numbers' ? 'dialer/numbers' : l.tab || DEFAULT_SETTINGS_SECTION);
+      else if (l.screen === 'dispo') go('dispo');
+      else if (l.screen === 'contracts') {
+        // A contract request's draft: Contracts opens on it.
+        if (/^k\d+$/.test(l.id)) setPendingContract(Number(l.id.slice(1)));
+        if (canSee(role, 'contracts')) go('contracts');
+        else set({ notifOpen: false, contractsOpen: true });
+      } else if (l.screen === 'lane') {
+        openLane(l.id || undefined);
+        const note = n.body;
+        if (note) set((st) => ({ laneThread: st.laneThread.length ? st.laneThread : [{ role: 'lane', text: note } as LaneTurn] }));
+      }
+    };
     const notifs = visibleNotifs(myNotifications, s.notifRead, s.notifCat, notifMuted).map((n) => {
       const markRead = () => dismissNotifIds([n.id]);
+      const { screen, id, dealId } = n.link;
+      const linked = (screen === 'person' || screen === 'buyer') && !replyTarget(n)
+        && !(n.call && talkrLive) && !['Badge', 'Leaderboard', 'Wheel', 'Contract'].includes(n.cat);
       return {
-        ...n, isUnread: n.unread && !s.notifRead[n.id],
+        ...n,
+        // Read when the bell draws the row, not here: a record's readable link needs the link index
+        // (lib/slug-links), which slugs every record, and that ran on every data load on every screen.
+        get href() { return linked ? addressFor({ screen, id, deal: dealId ?? null }, null).path : null; },
+        isUnread: n.unread && !s.notifRead[n.id],
         bg: n.unread && !s.notifRead[n.id] ? 'var(--surface, #fff)' : 'var(--canvas, #fafafa)',
         catColor: ({
           Seller: typeTone('Seller').fg, Buyer: typeTone('Buyer').fg, Dispo: '#ff7a45', Offer: '#16a34a',
@@ -10860,42 +11290,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           send_failure: '#e6142e',
         } as Record<string, string>)[n.cat],
         // Nothing to open (an import summary, an email open): no button.
-        actionLabel: n.link.screen === 'leaderboard' || ['Badge', 'Leaderboard', 'Wheel', 'Contract'].includes(n.cat) ? 'Leaderboard'
+        actionLabel: n.call && talkrLive ? (n.call.voicemail ? 'Play voicemail' : 'Open call') : replyTarget(n) ? 'Open in Inbox' : n.link.screen === 'leaderboard' || ['Badge', 'Leaderboard', 'Wheel', 'Contract'].includes(n.cat) ? 'Leaderboard'
           : n.link.screen === 'inboxSms' ? 'Open in Inbox' : n.link.screen === 'lane' ? 'Open Lane'
           : n.link.screen === 'settings' ? (n.link.tab === 'numbers' ? 'Open numbers' : 'Open settings') : n.link.screen === 'contracts' ? 'Open Contracts'
           : n.link.screen === 'dispo' ? 'Open Dispo'
           : n.link.tab === 'Texts' ? 'Open texts' : n.link.tab === 'Calls' ? 'Open calls' : n.link.tab === 'Notes' ? 'Open note'
           : n.link.screen === 'home' ? '' : 'Open record',
-        // The exact spot it is about (lib/notif-target): the record on its tab,
-        // pinned to the deal, the text thread, the numbers in Settings.
-        open: () => {
-          markRead();
-          const l = n.link;
-          const gap = sectionGapList.find((g) => g.id === n.id);
-          if (gap) go('dealSheet', { personId: gap.personId, dealSheetDealId: gap.dealId });
-          else if (l.screen === 'leaderboard' || ['Badge', 'Leaderboard', 'Wheel', 'Contract'].includes(n.cat)) go('leaderboard');
-          else if (l.screen === 'person') {
-            go('person', { personId: l.id, personTab: l.tab || 'Activity', personDealId: l.dealId ?? null });
-            noteRecent('person:' + l.id);
-          } else if (l.screen === 'buyer') {
-            openBuyer(l.id);
-            set({ buyerTab: l.tab || 'Activity' });
-          } else if (l.screen === 'dispoProperty') openDispo(l.id, undefined, l.dealId);
-          else if (l.screen === 'tc') openTc(l.id, l.dealId);
-          else if (l.screen === 'inboxSms') { requestInboxSms(l.id); go('inbox'); }
-          else if (l.screen === 'settings') goSettingsSection(l.tab === 'numbers' ? 'dialer/numbers' : l.tab || DEFAULT_SETTINGS_SECTION);
-          else if (l.screen === 'dispo') go('dispo');
-          else if (l.screen === 'contracts') {
-            // A contract request's draft: Contracts opens on it.
-            if (/^k\d+$/.test(l.id)) setPendingContract(Number(l.id.slice(1)));
-            if (canSee(role, 'contracts')) go('contracts');
-            else set({ notifOpen: false, contractsOpen: true });
-          } else if (l.screen === 'lane') {
-            openLane(l.id || undefined);
-            const note = n.body;
-            if (note) set((st) => ({ laneThread: st.laneThread.length ? st.laneThread : [{ role: 'lane', text: note } as LaneTurn] }));
-          }
-        },
+        open: () => openNotif(n),
         read: markRead,
         mute: () => muteCat(n.cat),
       };
@@ -10909,6 +11310,16 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       dismiss: () => dismissNotifIds([g.id]),
     }));
     const sectionGapMore = Math.max(0, gapUnread.length - sectionGapPops.length);
+    // A text that came in while the app is open, as a banner in the bottom corner
+    // (lib/sms-banner). The banner keeps its own clock; closing one leaves it unread in the bell.
+    const smsBannerList = bannerCandidates(myNotifications, {
+      read: s.notifRead, muted: notifMuted,
+      viewing: s.screen === 'person' && s.personTab === 'Texts' && P.id ? { screen: 'person', id: P.id }
+        : s.screen === 'buyer' && s.buyerTab === 'Texts' && B.id ? { screen: 'buyer', id: B.id } : null,
+    }).map((b) => ({ id: b.id, who: b.who, preview: b.preview, arrivedAt: b.arrivedAt, open: () => openNotif(b.n) }));
+    // Deal news that came in live pops in the same corner, the same way (it stays in the bell when it leaves).
+    const dealCardList = dealCardCandidates(myNotifications, { read: s.notifRead, muted: notifMuted })
+      .map((b) => ({ id: b.id, who: b.who, preview: b.preview, kicker: b.kicker, arrivedAt: b.arrivedAt, open: () => openNotif(b.n) }));
 
     // ---- SEARCH: the ⌘K command bar ----
     // The bar builds its rows itself (command-rows.ts, pure) from this plain
@@ -10934,7 +11345,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // Every deal and submission, each by its own property's address, opening
       // pinned to that deal. A contact's best contracted deal keeps the seller's
       // stage, as before; the rest show the deal's (a submission, its lead stage).
-      deals: deals.filter((d) => !d.archived).flatMap((d) => {
+      // Archived and terminated deals too, marked and listed after live ones.
+      deals: deals.flatMap((d) => {
         const p = person(d.personId);
         const addr = d.addr || p?.property.addr || '';
         if (!addr || addr === '—') return [];
@@ -10942,8 +11354,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const stage = best ? p.stage : (d.stage === 'Prospect' ? d.leadStage : d.stage) || p?.stage || '';
         return [{
           id: p ? p.id : '', dealId: d.id, addr, contract: d.contract ? fmt(d.contract) : '', stage, close: d.close || '', dot: stageColor(stage),
-          who: p?.name ?? '', ownAddr: !!p && addr === p.property.addr,
-          find: [addr, d.city ?? (p && addr === p.property.addr ? p.property.city : ''), d.zip ?? '', stage, p?.name ?? ''].join(' '),
+          who: p?.name ?? '', ownAddr: !!p && addr === p.property.addr, archived: !!d.archived,
+          find: stage + ' ' + dealHay(p, d),
         }];
       }),
       // The same tasks the Tasks screen shows this seat, so a jump lands on a row.
@@ -11007,6 +11419,15 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           return;
         }
         case 'stage':
+          if (live && a.stage === UNDERWRITE_DECLINED_STAGE) {
+            void askDecline(name.split(' ')[0] || 'this lead').then((cap) => {
+              if (!cap) return;
+              set((x) => ({ stageOverrides: { ...x.stageOverrides, [a.pid]: a.stage } }));
+              persistStage(a.pid, a.stage, undefined, cap);
+              toast(name + ' moved to ' + a.stage);
+            });
+            return;
+          }
           set((x) => ({ stageOverrides: { ...x.stageOverrides, [a.pid]: a.stage } }));
           persistStage(a.pid, a.stage);
           return toast(name + ' moved to ' + a.stage);
@@ -11031,7 +11452,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       'What is overdue on my plate?',
       'Find cash buyers who can go to $250K.',
     ] : [
-      'Who should Taylor call right now?',
+      'Who should Dana call right now?',
       "Show me sellers that opened an offer but haven't been contacted today.",
       'Which contracts are at risk?',
       'Find buyers for Oakview.',
@@ -11071,7 +11492,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
             dialerOpen: true, phoneMin: false, dialerTab: 'Dial', callState: 'live', callSeq: prev.callSeq + 1,
             callTarget: { name: match?.name ?? formatPhone(sp.incoming!.from), phone: formatPhone(sp.incoming!.from), personId: match?.id ?? null },
           }));
-          sp.acceptIncoming();
+          void sp.acceptIncoming();
         },
         decline: () => sp.rejectIncoming(),
       }
@@ -11128,7 +11549,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     // Shift+Delete on People, Ctrl+A on Buyers (lib/people-keys), the bulk
     // bar and the record's Archive: ask first, then archive. Sellers take
     // their open deals along unless unticked.
-    const askArchive = (kind: 'seller' | 'buyer', ids: string[], fromRecord = false) => {
+    const askArchive = (kind: 'seller' | 'buyer', ids: string[], fromRecord = false, subs: { id: string; addr: string }[] = []) => {
       const uniq = Array.from(new Set(ids)).filter(Boolean);
       if (!uniq.length) return toast(kind === 'seller' ? 'Pick a person first' : 'Pick a buyer first');
       if (readOnly) return toast('Read-only: nothing archived');
@@ -11139,10 +11560,25 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         return b?.company || b?.name || 'this buyer';
       });
       const theirDeals = kind === 'seller'
-        ? deals.filter((d) => uniq.includes(d.personId) && !d.archived && d.stage !== 'Prospect' && d.stage !== 'Closed')
+        ? deals.filter((d) => uniq.includes(d.personId) && !d.archived && d.stage !== 'Prospect' && d.stage !== 'Closed' && !subs.some((x) => x.id === d.id))
           .map((d) => ({ id: d.id, addr: d.addr || 'deal' }))
         : [];
-      set({ archiveAsk: { kind, ids: uniq, names, deals: theirDeals, fromRecord } });
+      set({ archiveAsk: { kind, ids: uniq, names, deals: theirDeals, fromRecord, subs } });
+    };
+    // People rows to archive (the bulk bar's trash, Shift+Delete): one prompt.
+    // A submission row is a deal (sub:<deal>): archived as the deal, as from its
+    // record, never its partner contact. People take their open deals along
+    // unless unticked; submissions ticked beside them go too.
+    const archivePeopleRows = (rowIds: string[]) => {
+      const subs = [...new Set(rowIds.filter((id) => id.startsWith('sub:')).map(subKey))]
+        .map((k) => dealBySub.get(k))
+        .filter((d): d is Deal => !!d && !d.archived)
+        .map((d) => ({ id: d.id, addr: (d.addr && d.addr !== '—' ? d.addr : person(d.personId)?.property.addr) || 'this deal' }));
+      const ids = rowIds.filter((id) => id && !id.startsWith('sub:'));
+      if (ids.length) return askArchive('seller', ids, false, subs);
+      if (!subs.length) return toast(rowIds.length ? 'Those submissions are already archived' : 'Pick a person first');
+      if (readOnly) return toast('Read-only: nothing archived');
+      set({ archiveAsk: { kind: 'deal', ids: subs.map((d) => d.id), names: subs.map((d) => d.addr), deals: [], fromRecord: false, seller: null } });
     };
     const answerArchive = (yes: boolean, alsoDeals = true) => {
       const ask = s.archiveAsk;
@@ -11193,6 +11629,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           // The toast says what happened to the seller, not what was asked.
           const r2 = sellerToo && ask.seller ? await archiveSellers([ask.seller.id]) : null;
           if (ask.kind === 'vendor') set((st) => ({ peopleSel: Object.fromEntries(Object.entries(st.peopleSel).filter(([id]) => !ask.ids.includes(id))), bulkMenu: null }));
+          else set((st) => ({ peopleSel: Object.fromEntries(Object.entries(st.peopleSel).filter(([id]) => !ask.ids.some((d) => subKey(id) === 'sub:' + d))) }));
           moveOn();
           // The deals and their sellers re-read; vendors have no row re-read, so they reload.
           if (ask.kind === 'deal') rereadDeals(ask.ids.map(dbId)); else reload?.();
@@ -11221,17 +11658,25 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           const r2 = await archiveDeals(ask.deals.map((d) => dbId(d.id)), true, 'Seller archived');
           if (!r2.ok) { reread(); return toast(`${who} archived, but their deals were not: ${r2.message || 'that did not save.'}`, 'error'); }
         }
-        if (ask.kind === 'seller') set((st) => ({ peopleSel: Object.fromEntries(Object.entries(st.peopleSel).filter(([id]) => !ask.ids.includes(id))) }));
+        const subs = ask.subs ?? [];
+        const subWord = `${subs.length} submission${subs.length === 1 ? '' : 's'}`;
+        if (subs.length) {
+          const r3 = await archiveDeals(subs.map((d) => dbId(d.id)), true, 'Archived');
+          rereadDeals(subs.map((d) => dbId(d.id)));
+          if (!r3.ok) { reread(); return toast(`${who} archived, but not the ${subWord}: ${r3.message || 'that did not save.'}`, 'error'); }
+        }
+        if (ask.kind === 'seller') set((st) => ({ peopleSel: Object.fromEntries(Object.entries(st.peopleSel).filter(([id]) => !ask.ids.includes(id) && !subs.some((d) => subKey(id) === 'sub:' + d.id))) }));
         else setRealtorPage((pg) => ({ ...pg, rows: pg.rows.filter((b) => !ask.ids.includes(b.id)) }));
         moveOn();
         reread();
         // Undo puts them (and the deals that went with them) back, no Settings trip.
-        toast(`Archived ${who}${dealsToo ? ` and ${ask.deals.length === 1 ? 'their deal' : `${ask.deals.length} deals`}` : ''}`, 'success', {
+        toast(`Archived ${who}${dealsToo ? ` and ${ask.deals.length === 1 ? 'their deal' : `${ask.deals.length} deals`}` : ''}${subs.length ? ` and ${subWord}` : ''}`, 'success', {
           label: 'Undo',
           run: () => void (async () => {
             const back = ask.kind === 'seller' ? await archiveSellers(ask.ids, false) : await archiveBuyers(ask.ids, false);
             if (!back.ok) return toast(back.message || 'Could not restore.', 'error');
             if (dealsToo) await archiveDeals(ask.deals.map((d) => dbId(d.id)), false, null);
+            if (subs.length) { await archiveDeals(subs.map((d) => dbId(d.id)), false, null); rereadDeals(subs.map((d) => dbId(d.id))); }
             reread(); reload?.();
             toast(`Restored ${who}`, 'success');
           })(),
@@ -11244,6 +11689,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     perfLap('leaderboard');
     const vm = {
       ready: true,
+      recordLinkChoices: recordLinks.resolve(herePath)?.choices ?? [],
+      // The id form (/people/s42/d7, /deals/d7, /buyers/b9), not herePath's
+      // readable slug: a slug only resolves against records loaded in the
+      // viewer's own workspace, so a link forwarded to a teammate in another
+      // workspace bounces to the list. The id form routes by id, which
+      // applyRoute resolves across workspaces (workspaceOfRecord).
+      copyRecordLink: () => copyText('Record link', linkTo(window.location.origin, pathFor(here.ref.screen, here.ref, base))),
       // Self-contained screens (the plan builder, the calendar) reach a
       // workspace re-read and record click-through here; the toast is `showToast`.
       reload, openPerson,
@@ -11368,11 +11820,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       },
       isInbox: s.screen === 'inbox', isDialer: s.screen === 'dialer', isTasks: s.screen === 'tasks',
       isCalendar: s.screen === 'calendar', isReporting: s.screen === 'reporting', isAutomations: s.screen === 'automations',
-      isDealMachine: s.screen === 'dealMachine',
+      isPropertySearch: s.screen === 'propertySearch',
+      isOfferBot: s.screen === 'offerBot',
       isCampaigns: s.screen === 'campaigns',
       goCampaigns: () => go('campaigns'),
       peopleSpecFor,
-      isGenius: s.screen === 'genius',
       // The Podio-style deal sheet for the seller currently in view.
       isDealSheet: s.screen === 'dealSheet',
       /** Opened by moving the deal to Under Contract - Seller: ask for the deal type and Acquisition until Finished. */
@@ -11387,7 +11839,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       openImport: (kind?: unknown) => go('import', { importKind: kind === 'buyers' || kind === 'vendors' || kind === 'submissions' ? kind : 'sellers' }),
       importKind: s.importKind,
       /** What People's Import button brings in from the list on screen: a partner list or a submissions list takes a vendor's submissions. */
-      peopleImportKind: (showingSubmissions || s.peopleList === 'Partners' || s.peopleList === 'Wholesalers' ? 'submissions' : isVendorList ? 'vendors' : 'sellers') as 'submissions' | 'vendors' | 'sellers',
+      peopleImportKind: (showingSubmissions || s.peopleList === 'Partners' || s.peopleList === 'Wholesalers' || s.peopleList === 'Realtors' ? 'submissions' : isVendorList ? 'vendors' : 'sellers') as 'submissions' | 'vendors' | 'sellers',
       goVendorList: () => go('people', { peopleList: 'Vendors' }),
       /** After an import: the list of exactly what it wrote ('s12', 'sub:d40', 'b3', 'v8'). */
       openImported: (kind: NonNullable<ClozrState['lastImport']>['kind'], label: string, ids: string[]) => {
@@ -11402,7 +11854,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       openDealSheet: (personId?: string) => go('dealSheet', personId
         ? { personId, dealSheetDealId: dealOf(personId)?.id ?? null }
         : { dealSheetDealId: recDealOf(P.id)?.id ?? null }),
-      /** A deal by its database id (Deal Machine's Results list): the seller's record with that deal's sheet open. */
+      /** A deal by its database id: the seller's record with that deal's sheet open. */
       openLandedDeal: (dealId: number, sellerId: number | null) => go('dealSheet', { personId: sellerId != null ? 's' + sellerId : '', dealSheetDealId: 'd' + dealId }),
       // The deal sheet's seller link. Opened from that seller's record, it steps
       // back to it (the same entry, with its own Back still going to where the
@@ -11434,7 +11886,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       })(),
       get sheetBuyers() { return sheetBuyers(); },
       // Every deal on this contact — a partner's submissions each on their own property.
-      personDeals: live ? deals.filter((d) => d.personId === P.id)
+      personDeals: live ? deals.filter((d) => d.personId === Pk)
         .sort((a, b) => dealRank({ id: b.id, stage: b.stage, contract_date: b.tracker?.contractDate, submitted_at: b.submittedAt }) - dealRank({ id: a.id, stage: a.stage, contract_date: a.tracker?.contractDate, submitted_at: a.submittedAt }))
         .map((d) => ({
           id: d.id, addr: d.addr || P.property.addr, city: d.city || '',
@@ -11529,6 +11981,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         })),
       })),
       saveSmartList, closeSmartList, commitSmartList, smartListOpen: s.smartListOpen,
+      /** The open list is a smart list a rep can dial straight from. */
+      dialableList, startDialingList,
       suggestedListName,
       smartListTeam: Object.values(D.team).map((r) => ({ id: r.id, name: r.name, me: r.id === ME })),
       /** The signed-in rep's name, as the Owner filter spells it (the People header's Everyone / Me switch). */
@@ -11574,13 +12028,11 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         return peopleListOk(role, l, saved) && (saved || !!listDefs[l] || !!customDefs[l] || Object.prototype.hasOwnProperty.call(VENDOR_LISTS, l)
           || submissionLabels.has(l) || (PODIO_NEW_SUBMISSIONS as readonly string[]).includes(l));
       },
-      /** Shift+Delete on the People list: the checked rows, else the row the arrows are on. Submission rows are deals, not people. */
+      /** Shift+Delete on the People list: the checked rows, else the row the arrows are on. Submission rows archive as their deals. */
       archivePeopleKey: () => {
         if (isVendorList) return;
         const picked = inListOrder(peopleFiltered.map((p) => p.id), s.peopleSel);
-        const ids = (picked.length ? picked : [peopleFiltered[peopleCursor]?.id ?? '']).filter((id) => id && !id.startsWith('sub:'));
-        if (!ids.length && (picked.length || peopleFiltered[peopleCursor])) return toast('A submission is archived from its deal, not from here');
-        askArchive('seller', ids);
+        archivePeopleRows((picked.length ? picked : [peopleFiltered[peopleCursor]?.id ?? '']).filter(Boolean));
       },
       buyerList, buyerListLabel: buyerListLabel(buyerList), buyerListNames, buyerListProfile: buyerProfile,
       /** The record's breadcrumb: back to the list the rep was on (a prospect list, the last import), not always the main one. */
@@ -11596,7 +12048,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       realtorPrev: () => setRealtorOffset((n) => Math.max(0, n - REALTOR_PAGE)),
       realtorNext: () => setRealtorOffset((n) => n + REALTOR_PAGE),
       buyerGeniusOnly: s.buyerGeniusOnly, setBuyerGeniusOnly: (on: boolean) => set({ buyerGeniusOnly: on, buyerCursor: 0, buyerCursorList: s.buyerList }),
-      buyerNavRows,
+      buyerNavRows, buyerNearDeals,
+      // The main Buyers list reads the server (buyers_page) the way People
+      // does; the screen holds the sort, so it builds the page and turns each
+      // server row into a list row with this, the same builder the corpus uses.
+      buyerMakeRow: buyerIndex.makeRow,
+      buyerTeamIds: Object.fromEntries(Object.values(D.team).map((r) => [r.name, r.id])) as Record<string, string>,
+      buyerHiddenIds: s.secretIds,
       /** How well each buyer matched the search (lib/list-search), lower first; null with no search. */
       buyerSearchRanks: buyerSearch && !onRealtors ? buyerSearchView.ranks : null,
       peopleRows, hasSelection: selectionCount > 0, selectionCount, massActions, peopleBulk,
@@ -11619,6 +12077,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // person
       P: {
         id: P.id, name: P.name, initials: initialsOf(P.name), stage: P.stage, stageColor: stageColor(P.stage),
+        /** Migration 474: calls, texts, emails, voicemail drops sent and their replies (lib/touches.ts). */
+        touches: P.touches ?? null,
         /** The asking price: the submission's own on a deal record, else the seller's. */
         asking: P.asking,
         // No score and no Talkr temperature shows a dash, not "0 COLD".
@@ -11793,7 +12253,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // person, so a box left open on Ann sent Bob's record composer to Ann.
       // Resolves true once the send or save has landed.
       send: (opts?: unknown): Promise<boolean> => {
-        const o = (opts && typeof opts === 'object' ? opts : {}) as { subject?: unknown; body?: unknown; personId?: unknown; channel?: unknown; text?: unknown; mediaUrls?: unknown };
+        const o = (opts && typeof opts === 'object' ? opts : {}) as { subject?: unknown; body?: unknown; personId?: unknown; channel?: unknown; text?: unknown; mediaUrls?: unknown; toName?: unknown; toPhone?: unknown; toEmail?: unknown };
         // MMS attachments the record's Text tab uploaded to Talkr (lib/mms limits).
         const mediaUrls = Array.isArray(o.mediaUrls) ? (o.mediaUrls as unknown[]).filter((u): u is string => typeof u === 'string' && !!u) : [];
         const subjectIn = typeof o.subject === 'string' ? o.subject.trim() : '';
@@ -11807,7 +12267,10 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         if (!target) return fail('That record is not loaded any more. Close the box and open it again from the record.', 'error');
         // An email needs an address to go to. Checked before anything reaches
         // the timeline, so a seller without one gets no row saying it went.
-        const emailTo = target.email.includes('@') ? target.email : '';
+        // The record composer names who it goes to when that is the deal's point of contact, not the seller (Composer.tsx).
+        const alt = (k: 'toName' | 'toPhone' | 'toEmail') => { const v = quickPid ? null : o[k]; return typeof v === 'string' ? v.trim() : ''; };
+        const toFirst = (alt('toName') || target.name).split(' ')[0];
+        const emailTo = alt('toEmail') || (target.email.includes('@') ? target.email : '');
         if (tab === 'Email' && !emailTo) return fail('Add an email address for ' + target.name + ' first.');
         // A View-as preview sends and saves nothing, so nothing goes on the
         // timeline either and the draft stays in the box.
@@ -11861,8 +12324,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // Gmail for an email) decides what the toast says — this used to
         // announce "Text sent" and "Email sent" whether or not anything was.
         if (tab === 'Text') {
-          toast('Sending to ' + target.name.split(' ')[0] + '…');
-          return textMany(workspaceId, [recipientOf(target.id)].filter((r) => r !== null), body, { ...textCtx, carrier: 'reply', ...(mediaUrls.length ? { mediaUrls } : {}) })
+          toast('Sending to ' + toFirst + '…');
+          return textMany(workspaceId, [recipientOf(target.id)].filter((r) => r !== null).map((r) => (alt('toPhone') ? { ...r, phone: alt('toPhone'), name: alt('toName') || r.name } : r)), body, { ...textCtx, carrier: 'reply', ...(mediaUrls.length ? { mediaUrls } : {}) })
             .then((rs) => {
               const none = rs.every((x) => x.status === 'failed' || x.status === 'skipped');
               if (none) { dropEntry(); refreshPerson(target.id); } else void settle();
@@ -11874,7 +12337,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           // The Inbox composer's send (lib/google.ts), filed on this seller.
           // google-sync writes the communications row for a sent email itself,
           // so logging one here as well would put it on the record twice.
-          toast('Sending to ' + target.name.split(' ')[0] + '…');
+          toast('Sending to ' + toFirst + '…');
           const street = target.property.addr && target.property.addr !== '—' ? target.property.addr : '';
           // A partner's house in view (focusDeal) files the email on that house, not whichever deal the server would pick.
           return sendEmail(workspaceId, { to: emailTo, subject: subjectIn || street || 'Following up', body_text: body, seller_id: dbId(target.id), deal_id: !quickPid && focusDeal ? dbId(focusDeal.id) : null })
@@ -11883,7 +12346,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
                 return failed(!r.ok ? r.message : !r.data.connected ? 'Connect Gmail in Settings to send email.' : r.data.message ?? 'Gmail refused that send.');
               }
               void settle();
-              toast('Email sent to ' + target.name + (r.data.tracked ? ' · read receipt on' : ''), 'success');
+              toast('Email sent to ' + (alt('toName') || target.name) + (r.data.tracked ? ' · read receipt on' : ''), 'success');
               return true;
             }, (e: unknown) => failed(e instanceof Error ? e.message : 'Could not send that email.'));
         }
@@ -11891,8 +12354,13 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         return createCommunication(workspaceId, {
           sellerId: dbId(target.id), channel: nc.channel,
           // Written on a submission: it belongs to that house, so its feed shows it.
-          ...(focusDeal && target.id === P.id ? { dealId: dbId(focusDeal.id) } : {}),
+          // A contact with one deal files it on that deal too: a note with no deal
+          // showed on no deal page (15802 Sample Oak Dr, 2026-11-17).
+          ...(target.id === P.id && (focusDeal || (dealCountByPerson.get(P.id) ?? 0) === 1) && recDealOf(P.id)
+            ? { dealId: dbId(recDealOf(P.id)!.id) } : {}),
           direction: 'outbound', body,
+          // A note someone writes pins to the top of the record; Unpin is on its menu.
+          pin: nc.channel === 'note',
         }).then((r) => {
           if (!r.ok) return failed(r.message || 'Could not save that message.');
           void settle();
@@ -12014,6 +12482,26 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           hasForm,
         };
       })(),
+      /** Prefer the selected deal's listing. A matched vendor URL is a fallback. */
+      recordPortal: (() => {
+        if (s.personDealId && !focusDeal) return null;
+        const d = recDealOf(P.id);
+        const names = new Set([P0.name, d?.tracker?.leadSource, P0.source, ...(d?.vendorSellers ?? []).flatMap((v) => [v.company, v.name])]
+          .map((x) => String(x ?? '').trim().toLowerCase()).filter(Boolean));
+        const hits = vendors.filter((v) => names.has(v.name.trim().toLowerCase()));
+        const linked = hits.find((v) => v.submitUrl);
+        const inst = hits.find((v) => /institutional/i.test(v.kind));
+        const dealId = live && d ? dbId(d.id) || null : null;
+        if (!dealId && !linked && !inst) return null;
+        return {
+          dealId,
+          photosUrl: d?.sourcePhotoLink,
+          sourceId: d?.sourceId,
+          vendor: linked?.submitUrl ? { name: linked.name, url: linked.submitUrl } : null,
+          canAddDealLink: !!dealId && canWrite,
+          addVendorLink: inst && canWrite ? () => go('vendor', { vendorId: inst.id }) : null,
+        };
+      })(),
       quickReach: s.quickReach,
       reachPerson: (() => {
         const id = s.quickReach?.personId;
@@ -12032,7 +12520,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         if (!list.length && !dealDbId) return;
         const id = Date.now();
         const index = list.length ? Math.max(0, Math.min(startIndex, list.length - 1)) : 0;
-        set({ photoShow: { id, title, photos: list, index } });
+        set({ photoShow: { id, dealId: dealDbId, title, photos: list, index } });
         if (!dealDbId) return;
         void loadDealAlbum(dealDbId).then((canon) => {
           const merged = collectPhotos([...canon, ...list]);
@@ -12065,9 +12553,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       editNextTask: () => { if (nextOpenTask) editTask(nextOpenTask); },
       nextTaskDue: nextOpenTask ? nextOpenTask.due : '',
       nextTaskOverdue: !!nextOpenTask && nextOpenTask.bucket === 'overdue',
-      nextTaskAssignee: nextOpenTask
-        ? (nextOpenTask.assigned && D.team[nextOpenTask.assigned] ? D.team[nextOpenTask.assigned].name : P.assigned || 'Unassigned')
-        : P.assigned || 'Unassigned',
+      // P.assigned is a user id (a submission's is its deal's owner_id): named, never shown raw.
+      nextTaskAssignee: repName(nextOpenTask?.assigned && D.team[nextOpenTask.assigned] ? nextOpenTask.assigned : P.assigned),
       hasNextTask: !!nextOpenTask,
       scheduleNext: () => openAdd('task', { personId: P.id, due: 'Tomorrow 9am' }),
       completeNext: () => {
@@ -12122,9 +12609,6 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // ---- The rebuilt record (release 4) ----
       personTab: s.personTab, setPersonTab: (t: string) => set({ personTab: t }),
       recordChips,
-      /** Settings › Try new design: the deal page and the new desk Dialer. Off by default. */
-      newDesign,
-      setNewDesign: (on: boolean) => writeNewDesign(me, on),
       /** "SMS · 42 minutes ago": the last call, text or email either way. */
       lastTouch: P.lastComm,
       /** The deal has a TC file (a transactions row); More › Closing file shows it. */
@@ -12158,16 +12642,26 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const low = band.low;
         const high = band.high;
         const comprUrl = d?.underwritingUrl || null;
+        // A held side stands on the numbers on the deal now: any change to
+        // them releases it (lib/offer-band.ts), so they are what it is held at.
+        const heldAt = band.lowSet || band.highSet
+          ? `Hand Held at rehab ${money(d?.rehab)} / MAO ${money(band.mao)}. A rehab, ARV or MAO change releases it to the MAO.`
+          : null;
         return {
           mao: band.mao, maoLabel: fmt(band.mao), arvLabel: fmt(live ? d?.arv ?? null : arv), rehabLabel: fmt(live ? d?.rehab ?? null : rehabTotal),
           low, lowLabel: fmt(low), high, highLabel: fmt(high),
-          /** A person typed this side; COMPR leaves it alone. */
-          lowSet: band.lowSet, highSet: band.highSet,
+          /** A person typed this side; it is held until the rehab, ARV or MAO moves. */
+          lowSet: band.lowSet, highSet: band.highSet, heldAt,
+          /** A held side above the MAO: allowed, shown red. */
+          lowOverMao: heldOverMao(band).low, highOverMao: heldOverMao(band).high,
           basis: live ? 'Max offer (MAO), from COMPR · high = offer, low = offer − $20k' : 'Max offer (MAO), 70% rule',
           sent: P.offer || null,
           status: P.offer ? (live ? 'On the deal' : 'Sent · viewed 3×') : 'No offer yet',
           contract: contractStatus,
           comprUrl,
+          /** COMPR's grade in words ("light cosmetic") and the likeliest pass reason, for the offer and decline emails. */
+          conditionLabel: conditionLabel(d?.facts?.condition),
+          declineGuess: guessDecline({ mao: live ? d?.mao ?? null : band.mao, arv: live ? d?.arv ?? null : arv, notes: d?.facts?.condition ?? null, stage: [P.stage, d?.leadStage].filter(Boolean).join(' ') }),
           // Every offer and counter on this contact (or the open submission), read by the card itself.
           history: live && workspaceId != null ? { workspaceId, sellerId: dbId(P.id), dealId: d ? dbId(d.id) : null, canWrite: canWrite && !readOnly } : null,
         };
@@ -12225,7 +12719,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // "run 2h ago" from the latest COMPR activity on this record; the mock
       // graph keeps its scripted stamp.
       comprRanLabel: live
-        ? (() => { const t = D.timeline.find((x) => x.type === 'compr' && x.entity === P.id); return t ? 'run ' + t.time.toLowerCase() : 'not run yet'; })()
+        ? (() => { const t = D.timeline.find((x) => x.type === 'compr' && x.entity === Pk); return t ? 'run ' + t.time.toLowerCase() : 'not run yet'; })()
         : 'run yesterday 3:58 PM',
       intel, buyBoxMatches, photos,
       visionRun: s.visionRun,
@@ -12306,6 +12800,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // — no do-not-call check, and nothing logged. This is click-to-call.
       callPhone: (number: string) => startCall(dialerRecordFor(number)?.target ?? { name: number, phone: number }),
       dialerRecordFor, dialerContacts, dialerSees, callRecord, dialerTextsFor, dialerEmailFor, dialerComprFor,
+      /** The caller ID a call to this number defaults to (the console's Calling from footer). */
+      dialerCallerFor: (number: string) => callerPlan(toE164(number) ?? number, dialerRecordFor(number)?.target ?? null),
       callProfile, createFromCallProfile, addCallProfileToBuyBox,
       // The dialer's Create profile card: the number on screen becomes a seller,
       // buyer, agent, wholesaler or vendor, with the phone already filled in.
@@ -12437,21 +12933,29 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       // values the inbox composers and templates fill in. A seller wins over a buyer.
       recordForContact: (() => {
         type Rec = { kind: 'seller' | 'buyer'; id: number; name: string; address: string; stage: string; open: () => void; recipient: Recipient; score: number | null; rep: string | null };
+        // Everything the lookup reads. The same objects as last time: the same lookup (contactLookupCache).
+        const madeFrom = [buyers, people, bestDeal, D.transactions, repName, openPerson, openBuyer, alternates, offListBuyers] as const;
+        const kept = contactLookupCache.get(people);
+        if (kept && kept.key.every((v, i) => v === madeFrom[i])) return kept.fn as (key: string) => Rec | null;
         // Built on first lookup, not on every render: it walks every contact.
         let idx: Map<string, Rec> | null = null;
         const byId = new Map<string, Rec>();
+        const buyerRec = (b: Buyer): Rec => ({
+          kind: 'buyer', id: dbId(b.id), name: b.name, address: '', stage: b.status, open: () => openBuyer(b.id), score: null, rep: null,
+          recipient: { sellerId: null, buyerId: dbId(b.id), name: b.name, phone: b.phone || null, email: b.email },
+        });
+        // A realtor off the loaded list (offListBuyers), one record each.
+        const offRecs = new Map<number, Rec>();
         const build = () => {
           const m = new Map<string, Rec>();
           const put = (keys: string[], r: Rec) => { byId.set(r.kind + ':' + r.id, r); for (const k of keys) if (k) m.set(k, r); };
-          for (const b of buyers) {
-            put([toE164(b.phone) ?? '', (b.email ?? '').trim().toLowerCase()], {
-              kind: 'buyer', id: dbId(b.id), name: b.name, address: '', stage: b.status, open: () => openBuyer(b.id), score: null, rep: null,
-              recipient: { sellerId: null, buyerId: dbId(b.id), name: b.name, phone: b.phone || null, email: b.email },
-            });
-          }
+          for (const b of buyers) put([toE164(b.phone) ?? '', (b.email ?? '').trim().toLowerCase()], buyerRec(b));
+          // Each seller's first transaction, found once: a find per seller was sellers times transactions.
+          const txOf = new Map<string, (typeof D.transactions)[number]>();
+          for (const t of D.transactions) if (!txOf.has(t.personId)) txOf.set(t.personId, t);
           for (const p of people) {
             const d = dealOf(p.id);
-            const tx = D.transactions.find((t) => t.personId === p.id);
+            const tx = txOf.get(p.id);
             put([toE164(p.phone) ?? '', (p.email ?? '').trim().toLowerCase()], {
               kind: 'seller', id: dbId(p.id), name: p.name, stage: p.stage, open: () => openPerson(p.id),
               address: [p.property.addr, p.property.city, p.property.st].filter(Boolean).join(', '),
@@ -12470,14 +12974,23 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         };
         // A record's other phones and addresses (lib/contact-alternates): asked
         // for on a miss, so a seller texting from their second phone is named.
-        return (key: string): Rec | null => {
+        const lookup = (key: string): Rec | null => {
           const k = key.includes('@') ? key.trim().toLowerCase() : key;
           const hit = (idx ??= build()).get(k);
           if (hit) return hit;
           const alt = alternates.found.get(k);
           if (alt === undefined) { alternates.ask(k); return null; }
-          return alt ? byId.get(alt.kind + ':' + alt.id) ?? null : null;
+          if (!alt) return null;
+          const listed = byId.get(alt.kind + ':' + alt.id);
+          if (listed || alt.kind !== 'buyer') return listed ?? null;
+          const off = offListBuyers.get('b' + alt.id);
+          if (!off) return null;
+          let rec = offRecs.get(alt.id);
+          if (!rec) offRecs.set(alt.id, rec = buyerRec(off));
+          return rec;
         };
+        contactLookupCache.set(people, { key: madeFrom, fn: lookup });
+        return lookup;
       })(),
       /**
        * A deal by its database id, as the inbox labels an email the Gmail
@@ -12498,7 +13011,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // The Email tab's deal folders read the whole list; everything else looks one up.
         return { dealForId: (id: number) => idx.get(id) ?? null, mailDeals: Array.from(idx.values()) };
       })(),
-      keypad, callQueue, callQueueManual, clearCallQueue, recentCalls, voicemails, callTarget,
+      keypad, callQueue, callQueueManual, clearCallQueue, queueHidden, resetCallQueue, recentCalls, voicemails, clearVoicemails, callTarget,
       startCall: () => startCall(s.dialNumber ? { name: s.dialNumber, phone: s.dialNumber } : null),
       endCall,
       // `values` is what the rep left in the wrap-up's fields, keyed as
@@ -12596,7 +13109,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
           : phone.tx.status === 'listening' ? '● listening'
             : phone.tx.status === 'armed' ? 'waiting for a conversation'
             : phone.tx.status === 'error' ? (phone.tx.error ?? 'transcript unavailable')
-              : sp.phase === 'in_call' ? '● connecting' : 'waiting for answer',
+              : sp.sellerUp ? '● connecting' : 'waiting for answer',
       suggestedResponse: demoBuyerCall
         ? '"Pecan Street fits that range. I can email you the photos and numbers now."'
         : !phoneEnabled
@@ -12674,6 +13187,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
 
       // deals
       get dealsCols() { return dealsCols(); },
+      dealsOtherShelf,
       get dealRows() { return dealRows(); },
       /** Deals → RVM sellers: what the bulk composer needs besides the rows (every role that sees Deals, TCs included). */
       dealsRvm: { workspaceId, canWrite, textCtx, toast, reload },
@@ -12832,6 +13346,8 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       B: {
         name: B.name, company: B.company, initials: B.initials, status: B.status, stage: B.stage ?? '',
         statusColor: buyerStatusTone(B.status).fg,
+        /** Migration 474: calls, texts, emails, voicemail drops sent and their replies (lib/touches.ts). */
+        touches: B.touches ?? null,
         type: B.type, phone: B.phone, email: B.email, pref: B.pref, doNot: B.doNot,
         engagement: B.engagement, engPct: B.engagement + '%', lastPurchase: B.lastPurchase,
         responseKnown: B.responseKnown !== false, sent: B.sent ?? null,
@@ -13089,7 +13605,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         const list = collectPhotos([...(house.photos ?? []), ...(deal?.sourcePhotos ?? [])]);
         if (list.length) {
           const id = ++photoShowSeq;
-          set({ photoShow: { id, title: P.property.addr, photos: list, index: 0 } });
+          set({ photoShow: { id, dealId: house.dealDbId, title: P.property.addr, photos: list, index: 0 } });
           if (house.dealDbId) {
             void loadDealAlbum(house.dealDbId).then((canon) => {
               const merged = collectPhotos([...canon, ...list]);
@@ -13195,6 +13711,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
 
       // notifications
       notifOpen: s.notifOpen, notifs, notifCats, sectionGapPops, sectionGapMore,
+      smsBanners: smsBannerList, dealCards: dealCardList,
       dismissSectionGaps: () => dismissNotifIds(gapUnread.map((g) => g.id)),
       // Every unread one, not only the hundred loaded: the rest are marked read
       // in the database too, so the next load does not bring a fresh page.
@@ -13204,6 +13721,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       },
       dismissNotifs: dismissNotifIds,
       bellReadNumber, notifMutes,
+      // A missed call or voicemail's corner card: that call in the Inbox (inboxHandoff), and out of the bell.
+      openInboxCall: (id: string, voicemail: boolean, phone?: string | null) => { requestInboxCall({ id, voicemail }); if (phone) bellReadNumber(phone); go('inbox'); },
+      callCardsMuted: !!notifMuted.Call,
 
       // the ⌘K command bar (CommandBar.tsx builds its rows from cmdData)
       openBuyerRecord: openBuyer,
@@ -13312,7 +13832,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       /** The sample graph (/demo): no workspace is coming. */
       isDemo: !live,
       // Database ids for the cards that talk to the server directly
-      // (contracts, Genius Mode). Null on the sample graph.
+      // (contracts, buyer matching). Null on the sample graph.
       /** A teammate's name by user id (note reactions and replies). */
       teammateName: repName,
       liveIds: live ? {
@@ -13328,7 +13848,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       /** The dispo property's campaign builder: the deal as merge fields and who is sending. Null on the sample graph. */
       dispoCampaign: live && ddId ? {
         dealFields: dispoFields(DD as Deal, DP, (DD as Deal).addr || DP.property.addr,
-          (DD as Deal).tracker?.marketedPrice || ((DD as Deal).contract && (DD as Deal).assignment ? (DD as Deal).contract! + (DD as Deal).assignment! : (DD as Deal).contract)),
+          blastPrice((DD as Deal).tracker?.marketedPrice, (DD as Deal).contract)),
         textCtx,
         demo: null,
         /** Names for the results' buyers, by database id. */
@@ -13339,7 +13859,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
         // The demo: the same merge fields from the sample deal, sent as its
         // dispo rep, over sample buyers and one past campaign. Nothing saves.
         dealFields: dispoFields({ ...(DD as Deal), photoUrl: (DD as Deal).photoUrl || DP.property.img }, DP, (DD as Deal).addr || DP.property.addr,
-          (DD as Deal).tracker?.marketedPrice || ((DD as Deal).contract && (DD as Deal).assignment ? (DD as Deal).contract! + (DD as Deal).assignment! : (DD as Deal).contract)),
+          blastPrice((DD as Deal).tracker?.marketedPrice, (DD as Deal).contract)),
         textCtx: { repName: ((DD as Deal).owner && D.team[(DD as Deal).owner as keyof typeof D.team]?.name) || 'Morgan Lane', company: 'Acme Homes' },
         demo: demoFor(ddId, (DD as Deal).addr || DP.property.addr, listingUrl),
         buyer: undefined,
@@ -13348,9 +13868,9 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       } : null,
       /** Call anyone on a deal team through the phone. */
       callParty: (name: string, phone: string) => startCall({ name, phone }),
-      /** What Genius Mode hands back to the app: dial, queue, open a buyer, go to the campaign or the Genius tab. */
+      /** What a buyer card hands back to the app: dial, queue, open a buyer, go to the campaign or the Genius tab. */
       /**
-       * The AI agent picker for buyers chosen in Genius or a deal's campaign
+       * The AI agent picker for buyers chosen on the Buyers list or a deal's campaign
        * builder: the same panel as the Buyers list (pick the agent, the
        * channels, what to do), so the agent is never chosen behind the rep's back.
        */
@@ -13365,14 +13885,43 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
       closeAgentPick: () => set({ agentPick: null }),
       agentPickDone: (msg: string) => { set({ agentPick: null }); toast(msg, 'success'); reload?.(); },
       genius: {
-        call: (name: string, phone: string) => startCall({ name, phone }),
-        queue: async (buyerIds: number[]) => {
+        call: (name: string, phone: string, buyerDbId?: number | null) => startCall({ name, phone, buyerId: buyers.find((x) => buyerDbId && dbId(x.id) === buyerDbId)?.id ?? null }),
+        /** A saved buyer's own phone and email: a search never re-traces them, so it has none of its own to dial. */
+        contactOf: (buyerDbId: number) => {
+          const b = buyers.find((x) => dbId(x.id) === buyerDbId);
+          return b ? { phone: toE164(b.phone) || null, email: b.email.includes('@') ? b.email : null } : null;
+        },
+        /**
+         * The quick text: send through Talkr from the rep's line (filed on the
+         * buyer when there is one), and any deal as dispo merge fields.
+         */
+        quickText: live ? {
+          rep: { name: textCtx.repName, company: textCtx.company },
+          send: async (to: string, body: string, buyerId?: number | null) => {
+            const ok = await phone.sendSms({ to_number: toE164(to) ?? to, body, ...(buyerId ? { record: { buyerId } } : {}) });
+            toast(ok ? `Text sent to ${to}` : 'The text did not send. Check the phone panel for why.', ok ? 'success' : 'error');
+            return ok;
+          },
+          dealFields: (dealDbId: number) => {
+            const d = deals.find((x) => dbId(x.id) === dealDbId);
+            const p = d ? D.people.find((x) => x.id === d.personId) : undefined;
+            if (!d || !p) return null;
+            return dispoFields(d, p, d.addr || p.property.addr, blastPrice(d.tracker?.marketedPrice, d.contract));
+          },
+        } : null,
+        /** `dealId`: the deal they were picked for. The dialer shows that house when it rings them. */
+        queue: async (buyerIds: number[], dealId?: number | null) => {
           if (!buyerIds.length) return;
           if (!live) return toast(`${buyerIds.length} buyer${buyerIds.length === 1 ? '' : 's'} added to your call queue (demo)`, 'info');
-          const r = await cq.add('buyer', buyerIds);
-          toast(!r.ok ? r.message || 'The call queue did not save.'
+          // A buyer another rep has already talked to stays with that rep (lib/buyer-overlap.ts).
+          const kept = workspaceId != null
+            ? await keepOffSpokenFor(workspaceId, buyerIds, (id) => teamNames.get(id) ?? 'A teammate')
+            : { ids: buyerIds, line: '' };
+          if (!kept.ids.length && kept.line) return toast(kept.line, 'info');
+          const r = await cq.add('buyer', kept.ids, dealId ?? null);
+          toast((!r.ok ? r.message || 'The call queue did not save.'
             : r.added ? `${r.added} buyer${r.added === 1 ? '' : 's'} added to your call queue` + (r.already ? ` · ${r.already} already on it` : '')
-            : 'Already on your call queue', !r.ok ? 'error' : r.added ? 'success' : 'info');
+            : 'Already on your call queue') + (r.ok && kept.line ? ` · ${kept.line}` : ''), !r.ok ? 'error' : r.added ? 'success' : 'info');
         },
         /** The buyer AI agent for these records: the picker opens (which agent, which channels, what to do). */
         startAgent: async (buyerIds: number[]) => {
@@ -13428,7 +13977,7 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
     perfLap('return-object');
     perfLapEnd();
     return vm;
-  }, [s, confirm, confirmReason, graph, dealIndex, facets, buyerList, buyerListRows, peopleCore, peopleListView, peopleColumnsView, isVendorList, listLen, peopleCursor, openListed, openListedAt, peopleRows, sellerStages, comms, buyerView, buyerPipelineMenu, buyerSearchView, secretHidden, myNotifications, sectionGapList, phoneTexts, buyerIndex, peopleSearchKeys, showAiCards, askAi, endCall, finishCall, go, openBuyer, openDispo, openPerson, openTc, set, startCall, toast, muteCat, unmuteCat, copyText, openAdd, closeAdd, clearAdd, setAddField, submitAdd, resolveAddAsk, runLane, openLane, openLaneRef, openLaneChat, newLaneChat, removeLaneChat, openGenius, nextId, sendToThread, D, ME, rep, repName, repInit, live, crmOk, reload, refreshPerson, refreshDealOf, refreshBuyer, refreshBuyers, rereadSellers, rereadDeals, rereadBuyers, loadGallery, persistStage, persistDealStage, persistTask, persistTasks, persistTaskDue, canWrite, workspaceId, me, workspaceName, now, role, placesKey, phone, phoneEnabled, sp, talkrLive, callState, callTimer, muted, hold, keypadOpen, transferOpen, recordComms, recordFeed, buyerRecordTimeline, recordStages, historyHits, peopleHistoryKey, buyerHistoryKey, cq, offerSend, readOnly, crmPartial, doNotCall, can, landing, todayBase, taskBase, taskScreen, refreshRecord, todayVocab, noteRecent, realtorPage, realtorPin, realtorCorpusTotal, realtorMarkets, floorNotify, alternates, patchLocal, buyerProfile, newDesign, base]);
+  }, [s, confirm, confirmReason, graph, dealIndex, facets, buyerList, buyerListRows, peopleCore, peopleListView, peopleColumnsView, peopleValuesOf, isVendorList, listLen, peopleCursor, openListed, openListedAt, peopleRows, sellerStages, comms, buyerView, buyerPipelineMenu, buyerSearchView, secretHidden, myNotifications, sectionGapList, phoneTexts, buyerIndex, peopleSearchKeys, showAiCards, askAi, endCall, finishCall, go, openBuyer, openDispo, openPerson, openTc, set, startCall, toast, muteCat, unmuteCat, copyText, openAdd, closeAdd, clearAdd, setAddField, submitAdd, resolveAddAsk, runLane, openLane, openLaneRef, openLaneChat, newLaneChat, removeLaneChat, openGenius, nextId, sendToThread, D, ME, rep, repName, repInit, live, crmOk, reload, refreshPerson, refreshDealOf, refreshBuyer, refreshBuyers, rereadSellers, rereadDeals, rereadBuyers, loadGallery, persistStage, persistDealStage, persistTask, persistTasks, persistTaskDue, canWrite, workspaceId, me, workspaceName, now, role, placesKey, phone, phoneEnabled, sp, talkrLive, callState, callTimer, muted, hold, keypadOpen, transferOpen, recordComms, recordFeed, buyerRecordTimeline, recordStages, historyHits, peopleHistoryKey, buyerHistoryKey, cq, offerSend, readOnly, crmPartial, doNotCall, can, landing, todayBase, taskBase, taskScreen, refreshRecord, todayVocab, noteRecent, realtorPage, realtorPin, realtorCorpusTotal, realtorMarkets, floorNotify, alternates, offListBuyers, patchLocal, buyerProfile, base, sellerPickOptions, recordLinks, herePath, addressFor]);
   usePerfTrack('V', V, vT0);
   // onCallOpened (above the view-model) finds the person by the view-model's phone lookup.
   useEffect(() => { dialerRecordForRef.current = V.dialerRecordFor; }, [V.dialerRecordFor]);
@@ -13570,11 +14119,15 @@ export function useClozr({ showAiCards = true, live = null, me = null, workspace
   useEffect(() => {
     // A drop, or a machine hung up on with nothing to drop: the person counts
     // as reached on voicemail and the session moves on. Only a drop is a drop.
-    const after = (dropped: boolean) => () => {
+    const after = (dropped: boolean) => (ev: Event) => {
       if (dropped) phone.session.logOutcome('vm');
+      // Talkr dropped it by itself (lib/softphone.ts, a session line's machine verdict).
+      const auto = !!(ev as CustomEvent<{ auto?: boolean }>).detail?.auto;
       set((st) => ({
-        advanceAfterSave: afterVmDrop(talkrMode, st.machineStep !== null).advance || st.advanceAfterSave,
+        advanceAfterSave: afterVmDrop(talkrMode, auto || st.machineStep !== null).advance || st.advanceAfterSave,
         machineStep: null,
+        // Nobody to wrap up: the screen comes off the call it was put on when the batch dialed.
+        callState: 'idle',
       }));
     };
     const onDrop = after(true);

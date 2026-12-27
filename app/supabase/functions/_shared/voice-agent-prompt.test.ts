@@ -203,7 +203,7 @@ ok('...and the locked block is still last', endsWithLocked(hostile));
 for (const id of ['lead_manager', 'acquisitions']) {
   const t = TEMPLATES[id];
   ok(`template ${id}: data is complete`, !!t.name && !!t.description && t.sections.length >= 4 && t.sections.every((s) => s.id && s.title && s.body) && Array.isArray(t.open_items));
-  ok(`template ${id}: its prompt is a sensible size`, estimateTokens(P(withTemplate(id))) > 1500 && estimateTokens(P(withTemplate(id))) < (id === 'acquisitions' ? 9500 : 6000), estimateTokens(P(withTemplate(id))));
+  ok(`template ${id}: its prompt is a sensible size`, estimateTokens(P(withTemplate(id))) > 1500 && estimateTokens(P(withTemplate(id))) < (id === 'acquisitions' ? 9600 : 6000), estimateTokens(P(withTemplate(id))));
 }
 ok('lead manager never offers a price', /You do not make offers/.test(P(withTemplate('lead_manager'))) && /Never: Negotiate, never state or hint at a price except as the offer authority rules allow/.test(P(withTemplate('lead_manager'))) && !/\{\{offer_low\}\}|ballpark/.test(P(withTemplate('lead_manager'))));
 {
@@ -218,13 +218,7 @@ ok('lead manager never offers a price', /You do not make offers/.test(P(withTemp
   eq('<<if offers>> follows offer authority', [resolveConditionals('<<if offers>>a<<else>>b<<end>>', mk({ offer_authority: { mode: 'range_only' } })), resolveConditionals('<<if offers>>a<<else>>b<<end>>', D)], ['a', 'b']);
 }
 ok('the opening block waits for hello, then says opening_line', /when they say hello, start with \{\{opening_line\}\}/.test(P(D)) && /If \{\{opening_line\}\} is empty, your first line has already been said/.test(P(D)));
-{
-  // Cody: Compr's demo setter calls investors about a demo, not about buying or selling a house.
-  const cp = P(mk({ live_transfer: { enabled: true, mode: 'warm', destinations: [{ id: 'alex', label: 'Alex', number: '(210) 555-0100' }] } }, withTemplate('compr_demo_setter')));
-  ok('Compr opener asks what they are working on, never whether they are still buying', /first real question from your script, for a Compr lead: what are they working on right now/.test(cp) && !/are they still buying/.test(cp), cp);
-  ok('Compr transfer goes to Alex with an investor brief, no acquisitions or seller copy', /Want me to grab Alex real quick\?/.test(cp) && /the address they want run/.test(cp) && !/acquisitions team|why they are selling/.test(cp), cp);
-  ok('buyer assistant keeps the buyer opener', /are they still buying/.test(P(withTemplate('buyer_assistant'))));
-}
+ok('buyer assistant keeps the buyer opener', /are they still buying/.test(P(withTemplate('buyer_assistant'))));
 ok('lead manager forbids guarantee wording', /Never say these words or phrases: "no fees", "guaranteed cash", "guaranteed closing", "guaranteed price"/.test(P(withTemplate('lead_manager'))));
 ok('acquisitions has an approved range and approval', /approved range is \{\{offer_low\}\} to \{\{offer_high\}\}/.test(P(withTemplate('acquisitions'))) && /A person on the team approves any agreement/.test(P(withTemplate('acquisitions'))));
 ok('acquisitions branches on lead_source', /If \{\{lead_source\}\} is "form"/.test(P(withTemplate('acquisitions'))) && /If \{\{lead_source\}\} is "outbound"/.test(P(withTemplate('acquisitions'))));

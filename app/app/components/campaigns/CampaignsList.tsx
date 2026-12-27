@@ -5,7 +5,7 @@
 // row actions SmarterContact has: follow-up, export CSV, duplicate, delete.
 
 import React, { useMemo, useState } from 'react';
-import { Copy, Download, FileText, Megaphone, Plus, Repeat, Search, Send, Trash2 } from 'lucide-react';
+import { Copy, Download, FileText, Megaphone, Plus, Repeat, Search, Send, Trash2 } from '@/lib/icons';
 import { useConfirm } from '@/components/ds/Confirm';
 import { ScreenHeader } from '@/components/ds/Screen';
 import { STATUS_LABEL, audienceCount, audienceLabel, type CampaignStatus, type SmsCampaign } from '@/lib/sms-campaigns';

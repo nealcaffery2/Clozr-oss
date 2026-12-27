@@ -44,7 +44,7 @@ export type TraceTarget = {
   mail_parts: { address: string; city: string; state: string; zip: string } | null; mailing: string | null;
 };
 
-/** The same skip trace for records that are not Genius candidates (People and Buyers bulk action). */
+/** The same skip trace for records already on file (People and Buyers bulk action). */
 export const skipTraceTargets = (workspaceId: number, targets: TraceTarget[]) =>
   call<{ results: Record<string, { hits: SkipHit[]; cached: boolean; at: string } | { error: string }>; credits: Record<string, number> }>({
     workspace_id: workspaceId, action: 'skiptrace',
@@ -68,7 +68,7 @@ export type TraceWrite = {
 /**
  * What a skip trace should write onto a buyer who is already in the CRM.
  * Re-adding a found owner used to stop at "already in buyers" and leave the
- * phones on the Genius card. Wrong numbers and duplicates are left out.
+ * phones on the buyer card. Wrong numbers and duplicates are left out.
  */
 export function traceWrites(c: Candidate, existing: { phone: string | null; email: string | null; phoneKeys: string[] }): TraceWrite {
   const phones = phonesOf(c).filter((p) => p.status !== 'wrong' && phoneDigits(p.number).length >= 10);
@@ -92,7 +92,7 @@ export function traceWrites(c: Candidate, existing: { phone: string | null; emai
 /**
  * buyer_phones checks kind (mobile, landline, voip, unknown; never null) and
  * position (1 to 3). A trace says "Wireless", "W", "Landline", "L". Writing the
- * trace's words, or a 4th position, failed every Genius phone insert silently.
+ * trace's words, or a 4th position, failed every phone insert silently.
  */
 export function phoneKind(t: string | null | undefined): 'mobile' | 'landline' | 'voip' | 'unknown' {
   const s = (t ?? '').trim();

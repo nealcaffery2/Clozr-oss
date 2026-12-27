@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { applyLeaderboardResets, buildLeaderboard, periodRange, type LeaderboardRaw } from '../lib/leaderboard';
 import type { ReportRaw } from '../lib/reporting';
 import {
-  boardRaw, boardRawFor, boardRetryMs, boardSince, catchUp, diffFloor, throttleLive, emailLooksSigned, findPasses, floorBadgeHits, snapFrom, spinWheel, wheelPrizes, windowKey,
+  boardRaw, boardRawFor, boardRetryMs, boardSince, catchUp, diffFloor, throttleLive, emailLooksSigned, findPasses, floorBadgeHits, signedFromContracts, snapFrom, spinWheel, wheelPrizes, windowKey,
   type BadgeHit, type DayStat, type FloorBoard, type FloorEvent, type SignedContract,
 } from '../lib/floor-show';
 import { BADGES } from '../lib/leaderboard';
@@ -249,6 +249,15 @@ const b: DayStat = { id: 'b', name: 'Jordan', calls: 4, offers: 3, talk: 200 };
   // A failed board read tries again soon, then backs off, never slower than the regular refresh.
   const refresh = 5 * 60_000;
   assert.deepEqual([1, 2, 3, 4, 5, 9].map((n) => boardRetryMs(n, refresh)), [30_000, 60_000, 120_000, 240_000, refresh, refresh]);
+}
+
+{
+  // A signed contract with no deal shows its own name and sender, never the type code; the spin stays with admins.
+  const row = { id: 325, deal_id: null, kind: 'psa', status: 'completed', completed_at: '2026-12-21T20:00:00Z' };
+  const none = () => { throw new Error('no deal to look up'); };
+  const [c] = signedFromContracts([{ ...row, name: 'Purchase Assignment Seller 1 Oak St', created_by: 'a' }], none, (id) => (id === 'a' ? 'Alex' : undefined));
+  assert.deepEqual([c.title, c.sentBy, c.ownerId], ['Purchase Assignment Seller 1 Oak St', 'Alex', null]);
+  assert.equal(signedFromContracts([row], none)[0].title, 'Contract');
 }
 
 console.log('floor-show ok');

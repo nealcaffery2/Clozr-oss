@@ -2,7 +2,8 @@
 // The first-paint reads (lib/crm.ts reuseShared, joinPages; lib/lead-refresh.ts
 // chunkIds) and the settings memo (lib/integrations.ts loadSettings, saveSettings).
 import assert from 'node:assert/strict';
-import { joinPages, reuseShared } from '../lib/crm';
+import { joinPages, loadSellerSlice, reuseShared } from '../lib/crm';
+import { listDealFiles } from '../lib/deal-files';
 import { chunkIds } from '../lib/lead-refresh';
 import type { Page } from '../lib/keyset';
 import { loadSettings, saveSettings } from '../lib/integrations';
@@ -81,6 +82,29 @@ async function main() {
   failNext = true;
   assert.deepEqual(await loadSettings(1), {}, 'a failed read answers empty, as before');
   assert.equal((await loadSettings(1)).places_key, 'k', 'and is not kept');
+  // The Offerpad contact has over 1,000 deals. Its deep link still names one
+  // specific deal, which the first paint and the files panel must both read.
+  const where: [string, string, unknown][] = [];
+  (supabase as unknown as { from: unknown }).from = (table: string) => {
+    const chain = {
+      select: () => chain,
+      eq: (column: string, value: unknown) => { where.push([table, column, value]); return chain; },
+      order: () => chain,
+      limit: () => chain,
+      maybeSingle: async () => ({ data: null, error: null }),
+      then: (resolve: (result: { data: unknown[]; error: null }) => void) => resolve({
+        data: table === 'deal_files' ? [{ kind: 'link', category: 'photos' }, { kind: 'link', category: 'inspection' }, { kind: 'link', category: 'tour' }] : [],
+        error: null,
+      }),
+    };
+    return chain;
+  };
+  await loadSellerSlice(11, 21848, 7490);
+  assert.deepEqual(where.filter(([table]) => table === 'deals'), [
+    ['deals', 'workspace_id', 11], ['deals', 'seller_id', 21848], ['deals', 'id', 7490],
+  ]);
+  assert.deepEqual((await listDealFiles(7490)).map((file) => file.category), ['photos', 'inspection', 'tour']);
+  assert.deepEqual(where.filter(([table]) => table === 'deal_files'), [['deal_files', 'deal_id', 7490]]);
   console.log('shell-read ok');
 }
 

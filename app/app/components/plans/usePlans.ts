@@ -15,8 +15,15 @@ import {
 } from '@/lib/plans';
 import { askPlanAi } from '@/lib/plans-ai';
 import { buildPlanProgress, fetchPlanProgress, type PlanProgress, type ResultsKind } from '@/lib/plan-progress';
+import { loadSmartLists, smartListVisible } from '@/lib/smart-lists';
+import { serverFilters } from '@/lib/people-page';
+import { SELLER_STAGE_LABELS } from '@/lib/stages';
+import type { Audience } from '@/lib/sms-campaigns';
 
 export type AiReview = { kind: 'goal' | 'edit'; changes: string[]; before: PlanDraft | null };
+
+/** A saved People smart list the builder can enrol as an audience (migration 577): its name and the resolvable filter. */
+export type AudiencePick = { id: string; name: string; audience: Audience };
 
 // One read is every plan's results (about 10 MB on Compr), so not every 15 s.
 const PROGRESS_POLL_MS = 60_000;
@@ -70,6 +77,7 @@ export function usePlans(opts: { onSaved?: () => void; notify?: (msg: string) =>
   const [enrolled, setEnrolled] = useState<EnrolledRow[]>([]);
   const [sellers, setSellers] = useState<SellerPick[]>([]);
   const [team, setTeam] = useState<Teammate[]>([]);
+  const [audienceLists, setAudienceLists] = useState<AudiencePick[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiReview, setAiReview] = useState<AiReview | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -150,6 +158,25 @@ export function usePlans(opts: { onSaved?: () => void; notify?: (msg: string) =>
     }
     return () => { alive = false; };
   }, [session.ready, workspaceId, refreshList, refreshProgress]);
+
+  // The saved People smart lists an audience-triggered plan can enrol: each one
+  // the server can run (serverFilters) becomes a resolvable filter audience.
+  useEffect(() => {
+    if (!session.ready) return;
+    let alive = true;
+    const teamIds = Object.fromEntries(team.map((t) => [t.name, t.id]));
+    void loadSmartLists<Record<string, string>>(workspaceId, userId).then((lists) => {
+      if (!alive || !lists) return;
+      const picks: AudiencePick[] = [];
+      for (const l of lists) {
+        if (userId && !smartListVisible(l, userId)) continue;
+        const spec = serverFilters({ list: l.name, saved: true, pf: l.filters, q: '', me: userId, teamIds, hiddenIds: [], stageOrder: SELLER_STAGE_LABELS });
+        if (spec) picks.push({ id: l.id, name: l.name, audience: { kind: 'filter', spec, label: l.name, count: 0 } });
+      }
+      setAudienceLists(picks);
+    });
+    return () => { alive = false; };
+  }, [session.ready, workspaceId, userId, team]);
 
   // Sends happen on the server every minute; re-read the counts while the tab
   // is in view so the meter moves without pressing Refresh.
@@ -483,7 +510,7 @@ export function usePlans(opts: { onSaved?: () => void; notify?: (msg: string) =>
 
   return {
     workspaceId, userId, canWrite, preview, loading, loadError,
-    plans, draft, saved, dirty, saving, enrolled, sellers, team, tags,
+    plans, draft, saved, dirty, saving, enrolled, sellers, team, tags, audienceLists,
     aiBusy, aiReview, toastMsg,
     progressByPlan, progressState, progressError, resultsKind,
     select, open, openResults, refreshProgress, newPlan, duplicate, remove, toggleActive,

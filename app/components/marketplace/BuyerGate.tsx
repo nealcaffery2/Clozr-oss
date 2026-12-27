@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, KeyRound, Lock, X } from 'lucide-react';
+import { ArrowLeft, Check, KeyRound, Lock, X } from '@/lib/icons';
 import { api, saveAccess } from './store';
 
 export type GateMode = 'login' | 'join';

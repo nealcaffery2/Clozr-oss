@@ -4,7 +4,7 @@
 'use client';
 
 import React from 'react';
-import { AudioLines, Eye, Rocket } from 'lucide-react';
+import { AudioLines, Eye, Rocket } from '@/lib/icons';
 import { Spinner, ghost, primary } from './kit';
 
 export type Note = { tone: 'ok' | 'warn' | 'error'; text: string } | null;

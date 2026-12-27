@@ -15,6 +15,8 @@ const hosting = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.u
 const SHELL_REWRITES = [
   { source: '/app/:path+', destination: '/app' },
   { source: '/demo/:path+', destination: '/demo' },
+  { source: '/lane/app/:path+', destination: '/lane/app' },
+  { source: '/lane/demo/:path+', destination: '/lane/demo' },
 ];
 for (const want of SHELL_REWRITES) {
   assert.ok(hosting.rewrites.some((r) => r.source === want.source && r.destination === want.destination), `vercel.json rewrites ${want.source}`);
@@ -33,7 +35,7 @@ assert.deepEqual(
 const headersFor = (path: string) => hosting.headers
   .filter((b) => new RegExp('^' + b.source + '$').test(path))
   .flatMap((b) => b.headers);
-for (const path of ['/app', '/app/people/s42', '/app/deals/d7/tc', '/demo', '/demo/deals', '/login', '/login/reset', '/playground/jev-triage']) {
+for (const path of ['/app', '/app/people/s42', '/app/deals/d7/tc', '/demo', '/demo/deals', '/login', '/login/reset', '/lane/app', '/lane/app/files/f1', '/lane/demo', '/lane/demo/files/f1', '/lane/login', '/playground/jev-triage']) {
   const hs = headersFor(path);
   assert.ok(hs.some((h) => h.key === 'X-Robots-Tag' && /noindex/.test(h.value)), `${path} is noindex`);
   assert.ok(hs.some((h) => h.key === 'Cache-Control' && h.value === 'no-store'), `${path} is no-store`);

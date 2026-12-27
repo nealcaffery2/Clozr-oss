@@ -8,7 +8,7 @@
 // lib/mms limits), and go on the same Talkr send.
 
 import React, { useMemo, useRef, useState } from 'react';
-import { Paperclip, Trash2 } from 'lucide-react';
+import { Paperclip, Trash2 } from '@/lib/icons';
 import type { ClozrView } from '@/app/clozr/view';
 import { SmsFromPicker } from '@/components/SmsFromPicker';
 import { EmojiButton, insertAtCaret } from '@/app/components/talkr/EmojiPicker';
@@ -100,7 +100,7 @@ export function TextCompose({ V, to, mergeFields, value, onChange, onSend, input
         onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); void sendNow(); } }} />
       <PendingAttachments attachments={att.attachments} uploading={att.uploading} onRemove={att.remove} className="rec-email-files rec-mms" />
       <div className="rec-compose-foot" style={{ marginTop: '6px' }}>
-        <SmsFromPicker compact />
+        <SmsFromPicker compact to={to.phone} />
         <input ref={fileIn} type="file" accept={MMS_ACCEPT} multiple hidden aria-hidden onChange={(e) => { if (e.target.files?.length) void att.addFiles(e.target.files); e.target.value = ''; }} />
         <button type="button" className="rec-tool-btn" aria-label="Attach a photo or file" aria-pressed={att.attachments.length > 0} disabled={att.uploading || att.full}
           title={att.full ? `A text holds ${MMS_MAX_FILES} attachments at most` : 'Attach a photo, short video, PDF or contact card (sends as MMS, 3 MB each)'} onClick={() => fileIn.current?.click()}>

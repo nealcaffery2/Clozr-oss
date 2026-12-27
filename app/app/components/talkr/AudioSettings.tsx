@@ -15,9 +15,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type ReactNode } from 'react';
+import { SilentModeControl } from './SilentMode';
 import {
   NOTIFY_EVENTS,
   RINGTONES,
+  alertDeviceFor,
   audioLinkProblem,
   TONES,
   micConstraints,
@@ -215,7 +217,12 @@ function DeviceSelect({ devices, value, onChange, disabled, label }: { devices: 
       {!hasDefault && <option value="">System default</option>}
       {devices.map((d, i) => (
         <option key={`${d.deviceId}-${i}`} value={d.deviceId}>
-          {d.label ? shortDeviceLabel(d.label) : `${label} ${i + 1}`}
+          {/* Windows lists its default and call (communications) devices again under their own ids; name them, or two rows read the same. */}
+          {d.label
+            ? d.deviceId === 'default' ? `Windows default: ${shortDeviceLabel(d.label)}`
+              : d.deviceId === 'communications' ? `Windows call device: ${shortDeviceLabel(d.label)}`
+              : shortDeviceLabel(d.label)
+            : `${label} ${i + 1}`}
         </option>
       ))}
     </select>
@@ -383,7 +390,7 @@ export function AudioSettings({ who, workspaceId = null, userId = null }: { who:
       </p>
       {/* ── 1. Microphone and speaker ──────────────────────────────── */}
       <Card className="flex flex-col gap-3.5">
-        <CardHead icon="mic" title="1 · Microphone and speaker" right={<StatusMarker color={permission.color} label={`Mic ${permission.label}`} />} />
+        <CardHead icon="mic" title="1 · Microphone and speakers" right={<StatusMarker color={permission.color} label={`Mic ${permission.label}`} />} />
         {!dev.supported ? (
           <p style={HELP}>This browser cannot list audio devices. Calls use the system default mic and speaker.</p>
         ) : (
@@ -419,9 +426,9 @@ export function AudioSettings({ who, workspaceId = null, userId = null }: { who:
             </div>
 
             <div className="flex flex-col gap-1.5">
-              <Eyebrow>Speaker</Eyebrow>
+              <Eyebrow>Speaker for calls</Eyebrow>
               <div className="flex gap-1.5">
-                <DeviceSelect label="Speaker" devices={dev.outputs} value={p.outputDeviceId} disabled={!sinkOk} onChange={(id) => setAudioPrefs({ outputDeviceId: id })} />
+                <DeviceSelect label="Speaker for calls" devices={dev.outputs} value={p.outputDeviceId} disabled={!sinkOk} onChange={(id) => setAudioPrefs({ outputDeviceId: id })} />
                 <Button tone="ghost" className="shrink-0" onClick={() => testOutput(p.outputDeviceId)}>
                   <Icon name="play" size={12} />
                   Test speaker
@@ -429,12 +436,42 @@ export function AudioSettings({ who, workspaceId = null, userId = null }: { who:
               </div>
               <span style={HELP}>
                 {sinkOk
-                  ? 'Where you hear the caller, and your notification sounds. Switches live on a call.'
+                  ? 'Where you hear the caller: your headset. Switches live on a call.'
                   : isIOSDevice()
                     ? 'On a phone the call starts in the earpiece. Speaker on the call screen switches it to the loudspeaker. Headphones and Bluetooth take over when they connect.'
                     : 'This browser (Safari, Firefox on some systems) cannot choose an output; audio follows the system default. Chrome or Edge can pick a speaker.'}
               </span>
             </div>
+
+            {sinkOk ? (
+              <>
+                <div className="flex flex-col gap-1.5">
+                  <Eyebrow>Speaker for ringing</Eyebrow>
+                  <div className="flex gap-1.5">
+                    <DeviceSelect label="Speaker for ringing" devices={dev.outputs} value={p.ringDeviceId} onChange={(id) => setAudioPrefs({ ringDeviceId: id })} />
+                    <Button tone="ghost" className="shrink-0" onClick={() => previewActiveRingtone(p)}>
+                      <Icon name="phone" size={12} />
+                      Test ring
+                    </Button>
+                  </div>
+                  <span style={HELP}>Where incoming calls ring. Pick your computer speakers to hear calls with the headset off.</span>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <Eyebrow>Speaker for alerts</Eyebrow>
+                  <div className="flex gap-1.5">
+                    <DeviceSelect label="Speaker for alerts" devices={dev.outputs} value={alertDeviceFor(p)} onChange={(id) => setAudioPrefs({ notifyDeviceId: id })} />
+                    <Button tone="ghost" className="shrink-0" onClick={() => previewEvent('sms', p)}>
+                      <Icon name="play" size={12} />
+                      Test alert
+                    </Button>
+                  </div>
+                  <span style={HELP}>
+                    New texts, missed calls, voicemails and desktop notifications. With your computer speakers picked, desktop notifications play their sound there too.
+                  </span>
+                </div>
+              </>
+            ) : null}
 
             <div className="flex flex-col">
               <Eyebrow>Processing</Eyebrow>
@@ -501,17 +538,7 @@ export function AudioSettings({ who, workspaceId = null, userId = null }: { who:
         </Row>
 
         <Volume label="Ringtone volume" value={p.ringVolume} onChange={(v) => setAudioPrefs({ ringVolume: v })} />
-        <div className="flex flex-col gap-1.5">
-          <Eyebrow>Ring on</Eyebrow>
-          <div className="flex gap-1.5">
-            <DeviceSelect label="Ringtone device" devices={dev.outputs} value={p.ringDeviceId} disabled={!sinkOk} onChange={(id) => setAudioPrefs({ ringDeviceId: id })} />
-            <Button tone="ghost" className="shrink-0" onClick={() => previewActiveRingtone(p)}>
-              <Icon name="phone" size={12} />
-              Test ring
-            </Button>
-          </div>
-          <span style={HELP}>Pick your desk speakers to hear calls with the headset off.</span>
-        </div>
+        <span style={HELP}>Which speaker rings is under <strong>1 · Microphone and speakers</strong>.</span>
       </Card>
 
       {/* ── 3. Voicemail drop ──────────────────────────────────────── */}
@@ -530,6 +557,7 @@ export function AudioSettings({ who, workspaceId = null, userId = null }: { who:
       {/* ── 5. Notification sounds ─────────────────────────────────── */}
       <Card className="flex flex-col gap-3">
         <CardHead icon="msg" title="5 · Notifications" right={<DesktopNotifications on={p.desktopNotifications} />} />
+        <SilentModeControl style={{ padding: '10px 12px', borderRadius: 9, background: 'var(--panel-2, #f4f4f5)' }} />
         <Volume label="Notification volume" value={p.notifyVolume} onChange={(v) => setAudioPrefs({ notifyVolume: v })} />
         <input
           ref={alertFile} type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg" hidden

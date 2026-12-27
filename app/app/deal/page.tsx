@@ -1,19 +1,5 @@
-// A deal's buyer page, on the app's own domain: /deal?s=<slug>&t=<token>.
-//
-// This is the link a dispo text or email carries (lib/dispo listingUrl). The
-// page itself is still rendered by the `listing` edge function, which records
-// the view against the buyer's token; this route fetches that HTML from the
-// buyer's own browser and writes it into this document, so the buyer stays on
-// our domain and the function still sees the buyer's IP for its rate limit.
-// The app is a static export, so there is no server here to proxy through.
-//
-// If the fetch fails (the function has not been redeployed with CORS on the
-// page yet, or the network drops), the buyer is sent to the function URL
-// instead, so the link never dead-ends.
-//
-// Whatever is written runs on the app's origin, so it is parsed and cleaned
-// first (lib/listing-html.ts): only http(s), mailto: and tel: links, no inline
-// handlers, frames or <base>.
+// The buyer-facing page of one deal, rendered from the listing function on
+// the app's own domain. The buyer's token stays on the offer form.
 'use client';
 
 import React, { useEffect, useSyncExternalStore } from 'react';

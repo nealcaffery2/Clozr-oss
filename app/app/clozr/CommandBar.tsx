@@ -31,20 +31,21 @@ import { type Mark, phoneQuery } from '@/lib/command';
 import { supabase } from '@/lib/supabase';
 import { Mark as Glyph } from '@/components/ds/mark';
 import { ComprIcon } from '@/components/ds/ComprIcon';
+import { SignrIcon } from '@/components/ds/SignrIcon';
+import { openSettings } from '@/lib/settings-sections';
 import { buildCommandRows, rowText, type CmdRow } from './command-rows';
 import { hitTitle, searchConversations, searchable, snippetParts, strangerHit, type CommHit } from '@/lib/comm-search';
 import { loadRealtorCorpus } from '@/lib/crm';
 import type { Buyer } from '@/lib/clozr-types';
-import { COMPR, DEAL_MACHINE, LANE, TALKR } from './brand';
+import { COMPR, LANE, TALKR } from './brand';
 import './command-bar.css';
+import { Search as SearchIcon } from '@/lib/icons';
 
 /** The row's dot: whose product does the work. */
 const MARK: Record<Mark, string> = {
   talkr: TALKR,
   compr: COMPR,
   lane: LANE,
-  genius: 'var(--c-genius)',
-  dealMachine: DEAL_MACHINE,
   clozr: 'var(--c-accent)',
   neutral: 'var(--subtle, #a1a1aa)',
 };
@@ -110,7 +111,7 @@ export function CommandBar({ V }: { V: ClozrView }) {
     return realtor.rows.filter((b) => !data.buyers.some((x) => x.id === b.id));
   }, [realtor, realtorQ, ws, data]);
   const realtorCmdRows = useMemo<CmdRow[]>(() => realtorRows.map((b) => ({
-    id: 'clozr-cmd-realtor-' + b.id, label: b.name, mark: 'genius' as const,
+    id: 'clozr-cmd-realtor-' + b.id, label: b.name, mark: 'neutral' as const,
     sub: ['Realtor', b.company, b.phone, b.markets.join(', ')].filter(Boolean).join(' · '),
     action: { t: 'open' as const, rec: 'buyer' as const, id: b.id },
   })), [realtorRows]);
@@ -193,6 +194,7 @@ export function CommandBar({ V }: { V: ClozrView }) {
     if (a.t === 'step') return enter(a.step);
     if (a.t === 'type') return type(a.text);
     if (a.t === 'theme') { close(); toggleTheme(); return; }
+    if (a.t === 'settings') { close(); openSettings(a.section); return; }
     ran.current = true;
     // The seller record reads these two: the composer on that channel, focused; the Make offer sheet.
     if (a.t === 'compose') { close(); V.openRecordComposer(a.pid, a.channel); return; }
@@ -268,6 +270,7 @@ export function CommandBar({ V }: { V: ClozrView }) {
       >
         {r.mark === 'compr'
           ? <span style={{ display: 'inline-flex', flex: 'none' }}><ComprIcon size={14} /></span>
+          : r.label === 'Signr' ? <span style={{ display: 'inline-flex', flex: 'none' }}><SignrIcon size={14} /></span>
           : <span style={{ color: r.dot ?? MARK[r.mark], display: 'inline-flex', flex: 'none' }}><Glyph label={r.glyph ?? r.label} /></span>}
         <span className="clozr-cmd-text">
           <span className="clozr-cmd-title">
@@ -302,10 +305,7 @@ export function CommandBar({ V }: { V: ClozrView }) {
       >
         <div className="clozr-cmd-field">
           <label htmlFor="clozr-cmd-input" className="clozr-cmd-label">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <circle cx="11" cy="11" r="8" />
-              <line x1="21" y1="21" x2="16.65" y2="16.65" />
-            </svg>
+            <SearchIcon aria-hidden size={16} />
             <span className="clozr-cmd-sr">{title ?? 'Search or type a command'}</span>
           </label>
           {title ? <span className="clozr-cmd-chip" aria-hidden>{title}</span> : null}

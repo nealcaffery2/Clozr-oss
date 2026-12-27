@@ -54,13 +54,13 @@
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { everyRow } from '../_shared/every-row.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
-import Anthropic from 'npm:@anthropic-ai/sdk';
+import Anthropic from 'npm:@anthropic-ai/sdk@1.13.0';
 import { corsFor, fence, jsonWith, rateLimit, serverError, tooMany, UNTRUSTED_RULE } from '../_shared/security.ts';
 import { CLAUDE_MODEL, CLAUDE_THINKING, cachedSystem, toolRule } from '../_shared/models.ts';
 import { recordUsage } from '../_shared/ai-usage.ts';
 import { gatherHistory } from '../_shared/lead-memory.ts';
 import { historyText } from '../../../lib/lead-memory.ts';
-import { BLACKLIST_UNREAD, isDoNotEngage } from '../../../lib/blacklist.ts';
+import { BLACKLIST_UNREAD, isBlacklisted } from '../../../lib/blacklist.ts';
 import { textRecipient } from '../_shared/docs-flow.ts';
 import { phoneE164 } from '../_shared/docs-people.ts';
 import { withOptOut } from '../_shared/sms-compliance.ts';
@@ -77,7 +77,7 @@ import { aiCallCap, pickLocalNumber } from '../_shared/agent-lines.ts';
 import { DNC_TAG, withDncTag } from '../_shared/voice-agent-tools.ts';
 import { hasDnc } from '../../../lib/rvm.ts';
 import { emailRep } from '../_shared/rep-alert.ts';
-import { alertPause } from '../_shared/send-alert.ts';
+import { sendResend, transactionalFrom } from '../_shared/resend.ts';
 import {
   autopilotStop, cadencePlan, callOutcome, reviewCall, CALL_LABEL, CALL_NEXT, type CallReview, firstTouch, followupInstructions, type Funnel, inCallWindow, isHumanTouch, leadZone, nextWindowOpen, normalizeAutopilot,
   reactivationEligible, reactivationInstructions, sourceKind, speedCallGoal, speedEligibility, speedEmail, speedText, spreadAt, whoOf, REACTIVATION_CADENCE,
@@ -93,18 +93,13 @@ import {
   type Channel, type ChatTurn, type Decision, type HandoffTrigger, type NextStage, type Persona, type Plan, type Reach, type RecordKind,
 } from '../_shared/ai-agent.ts';
 
-import {
-  BOOKER_NAME, COMPR_DECIDE_TOOL, allShut, DEFAULT_BOOKING_HOURS, isComprWorkspace, DEMO_MINUTES, avatarOf, bookingCheck, channelGate, checkMessage, composeEmail, comprSystemPrompt, demoSlots,
-  emailRefusal, emailVerified, findAddress, hotSignal, inboxDailyCap, inboxPauseReason, isComprRole, isOptOut, jitterMinutes, numberPauseReason, parseComprDecision,
-  runSummary, shareableReport, spokenSlot, threadSubject,
-  type BookingAsk, type ComprAction, type ComprDecision, type Consent, type GateChannel, type MessageCheck, type OfferedSlot, type UsAddress,
-} from '../_shared/compr-agent.ts';
-import { localDate, type Busy } from '../_shared/voice-agent-tools.ts';
 import { dayStartUtc } from '../_shared/deliverability-rules.ts';
 import { stateOf } from '../_shared/cold-campaign.ts';
 import type { Hours } from '../_shared/voice-agent-settings.ts';
 import { lanes, pool } from './pool.ts';
 import { LINE_DAILY_CAP, lastLineTo, loadLines, pickLine } from '../plan-tick/lines.ts';
+import { firstGoodPhone, phoneBlocked } from '../_shared/contact-gate.ts';
+import { dialerCaps, textableMobile } from '../_shared/plan-send.ts';
 
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 
@@ -112,10 +107,10 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void };
 type Any = any;
 type Body = Record<string, unknown> & { action?: string; workspace_id?: number | string };
 
-const READ = ['agents', 'status', 'log', 'report', 'autopilot', 'compr_settings'];
-const WRITE = ['chat', 'start', 'stop', 'handoff', 'bulk_start', 'bulk_stop', 'generate_avatar', 'set_audience', 'set_handoff', 'set_autopilot', 'run_reactivation', 'test_call', 'set_compr_settings'];
-// test_call is any member's (owner call 2026-10-26): it rings the rep's own phone and writes nothing.
-const ADMIN_ONLY = ['generate_avatar', 'set_audience', 'set_handoff', 'set_autopilot', 'run_reactivation', 'set_compr_settings'];
+const READ = ['agents', 'status', 'log', 'report', 'autopilot'];
+const WRITE = ['chat', 'start', 'stop', 'handoff', 'bulk_start', 'bulk_stop', 'generate_avatar', 'set_audience', 'set_handoff', 'set_autopilot', 'run_reactivation', 'test_call'];
+// test_call is any member's: it rings the rep's own phone and writes nothing.
+const ADMIN_ONLY = ['generate_avatar', 'set_audience', 'set_handoff', 'set_autopilot', 'run_reactivation'];
 const NOT_MIGRATED = 'AI agents are not set up: apply migration 123 (ai_agent_enrollments).';
 /** How the agent opens a call (migration 258): a first call, or a follow-up where we know it's them. */
 type Contact = 'first' | 'known';
@@ -246,6 +241,8 @@ async function relay(admin: SupabaseClient, ws: number, e: Any, from: AgentLite,
 type Rec = {
   kind: RecordKind; id: number; name: string; phone: string | null; email: string | null; tags: string[]; archived_at: string | null;
   assigned_to: string | null; vip: boolean; buyer_type: string | null; entity_type: string | null; blacklisted_at: string | null;
+  /** A STOP reply in contact_opt_outs. An imported do-not-call tag is not this. */
+  optedOut?: boolean;
 };
 
 /** One seller or buyer with what reaching them needs. `db` decides visibility: the caller's client for a member, admin for the tick. */
@@ -254,25 +251,38 @@ async function loadRecord(db: SupabaseClient, admin: SupabaseClient, ws: number,
     const { data } = await db.from('sellers').select('id, name, phone, email, tags, archived_at, assigned_to').eq('id', id).eq('workspace_id', ws).maybeSingle();
     if (!data) return null;
     const r = data as Any;
-    return { kind, id, name: String(r.name ?? ''), phone: phoneE164(r.phone), email: validEmail(r.email), tags: r.tags ?? [], archived_at: r.archived_at ?? null, assigned_to: r.assigned_to ?? null, vip: false, buyer_type: null, entity_type: null, blacklisted_at: null };
+    // Primary if it is a mobile and not wrong, else the first other mobile that is not wrong. Imported do-not-call flags are ignored. A carrier-dead number still is.
+    const { data: others } = await admin.from('seller_phones').select('phone, kind, is_wrong, position').eq('workspace_id', ws).eq('seller_id', id).order('position').limit(10);
+    let phone = textableMobile(r.phone, ((others ?? []) as Any[]).map((p) => ({ phone: p.phone ?? null, kind: p.kind ?? null, wrong: !!p.is_wrong, position: Number(p.position ?? 0) })));
+    if (phone && await phoneBlocked(admin, ws, phone, { seller_id: id }, { dnc: false })) phone = null;
+    const optedOut = await askedToStop(admin, ws, { sellerId: id, phone: r.phone, email: r.email });
+    return { kind, id, name: String(r.name ?? ''), phone, email: validEmail(r.email), tags: r.tags ?? [], archived_at: r.archived_at ?? null, assigned_to: r.assigned_to ?? null, vip: false, buyer_type: null, entity_type: null, blacklisted_at: null, optedOut };
   }
   const { data } = await db.from('buyers').select('id, name, company, phone, email, tags, vip, buyer_type, entity_type, blacklisted_at').eq('id', id).eq('workspace_id', ws).maybeSingle();
   if (!data) return null;
   const r = data as Any;
-  let phone = phoneE164(r.phone);
-  // A buyer's main number may be flagged DNC on buyer_phones; the next clean number is used instead.
-  const { data: phones } = await admin.from('buyer_phones').select('phone, is_dnc, position').eq('workspace_id', ws).eq('buyer_id', id).order('position').limit(10);
-  const list = (phones ?? []) as Any[];
-  const dncKeys = new Set(list.filter((p) => p.is_dnc).map((p) => phoneKey(p.phone)));
-  if (phone && dncKeys.has(phoneKey(phone))) phone = null;
-  if (!phone) phone = list.map((p) => (!p.is_dnc ? phoneE164(p.phone) : null)).find((p) => !!p) ?? null;
-  return { kind, id, name: String(r.name || r.company || ''), phone, email: validEmail(r.email), tags: r.tags ?? [], archived_at: null, assigned_to: null, vip: !!r.vip, buyer_type: r.buyer_type ?? null, entity_type: r.entity_type ?? null, blacklisted_at: r.blacklisted_at ?? null };
+  // Wrong, carrier-dead, or an imported do-not-call flag: skipped, as before.
+  const { data: phones } = await admin.from('buyer_phones').select('phone, position').eq('workspace_id', ws).eq('buyer_id', id).order('position').limit(10);
+  const phone = await firstGoodPhone(admin, ws, [phoneE164(r.phone), ...((phones ?? []) as Any[]).map((p) => phoneE164(p.phone))], { buyer_id: id });
+  const optedOut = await askedToStop(admin, ws, { buyerId: id, phone: r.phone, email: r.email });
+  return { kind, id, name: String(r.name || r.company || ''), phone, email: validEmail(r.email), tags: r.tags ?? [], archived_at: null, assigned_to: null, vip: !!r.vip, buyer_type: r.buyer_type ?? null, entity_type: r.entity_type ?? null, blacklisted_at: r.blacklisted_at ?? null, optedOut };
+}
+
+async function askedToStop(admin: SupabaseClient, ws: number, who: { sellerId?: number; buyerId?: number; phone?: string | null; email?: string | null }): Promise<boolean> {
+  const { data, error } = await admin.rpc('contact_asked_to_stop', {
+    p_ws: ws, p_phone: who.phone ?? null, p_email: who.email ?? null, p_seller: who.sellerId ?? null, p_buyer: who.buyerId ?? null,
+  });
+  if (error) {
+    if (/contact_asked_to_stop|does not exist|PGRST202/i.test(error.message)) return false;
+    throw new Error(`opt-out unread: ${error.message}`);
+  }
+  return data === true;
 }
 
 const validEmail = (v: unknown) => { const e = String(v ?? '').trim().toLowerCase(); return /^[^\s@<>,"]+@[^\s@<>,"]+\.[^\s@<>,"]+$/.test(e) ? e : null; };
 
 const reachOf = (r: Rec, a: AgentLite | null): Reach => ({ phone: !!r.phone, email: !!r.email, call: !!r.phone && !!a?.can_call });
-const dncOf = (r: Rec) => isDoNotEngage({ tags: r.tags, blacklisted_at: r.blacklisted_at });
+const dncOf = (r: Rec) => isBlacklisted({ tags: r.tags, blacklisted_at: r.blacklisted_at }) || !!r.optedOut || (r.kind === 'buyer' && hasDnc(r.tags));
 const tzOf = (a: AgentLite | null) => a?.settings.rules.compliance.quiet_hours.tz || a?.settings.call_handling.call_hours.tz || DEFAULT_TZ;
 
 async function firstNameOf(admin: SupabaseClient, userId: string | null | undefined): Promise<string> {
@@ -343,10 +353,10 @@ async function historyFor(admin: SupabaseClient, ws: number, kind: RecordKind, i
 
 /**
  * The ai_usage features that are an agent's step on a lead, for the daily
- * ceiling (AI Autopilot, limits): a plan, a decision, a Compr decision. Drawing
+ * ceiling (AI Autopilot, limits): a plan, a decision. Drawing
  * an avatar is a person's request, not a step.
  */
-const STEP_FEATURES = [...new Set([PLAN_TOOL.name, DECIDE_TOOL.name, COMPR_DECIDE_TOOL.name].map((n) => `ai_agent_${n}`))];
+const STEP_FEATURES = [...new Set([PLAN_TOOL.name, DECIDE_TOOL.name].map((n) => `ai_agent_${n}`))];
 /** Step calls this isolate made, by workspace: the tick adds the ones since its count to today's steps. */
 const stepCalls = new Map<number, number>();
 
@@ -881,43 +891,6 @@ Deno.serve(async (req) => {
         return json({ ok: true, ...(data as Any) });
       }
 
-      // The Compr demo setter's settings (migration 228): whose calendar, hours, length, postal address, 10DLC, opt-in sources.
-      case 'compr_settings': {
-        const { data, error } = await admin.from('compr_agent_settings').select('booking_user_id, booking_email, booking_hours, demo_minutes, physical_address, ten_dlc_approved_at, opt_in_sources, updated_at').eq('workspace_id', ws).maybeSingle();
-        if (error) return missingRelation(error.message) ? json({ error: COMPR_NOT_MIGRATED }, 503) : (() => { throw error; })();
-        return json({ ok: true, settings: data ?? null, defaults: { booking_hours: DEFAULT_BOOKING_HOURS, demo_minutes: DEMO_MINUTES } });
-      }
-
-      case 'set_compr_settings': {
-        const patch: Record<string, unknown> = { workspace_id: ws, updated_at: new Date().toISOString(), updated_by: userId };
-        if (body.booking_user_id !== undefined) {
-          const who = body.booking_user_id === null ? null : String(body.booking_user_id);
-          if (who) {
-            const { data: m } = await admin.from('workspace_members').select('user_id').eq('workspace_id', ws).eq('user_id', who).maybeSingle();
-            if (!m) return json({ error: 'The booking calendar has to belong to a member of this workspace.' }, 422);
-          }
-          patch.booking_user_id = who;
-        }
-        if (body.booking_hours !== undefined) {
-          const h = validHours(body.booking_hours);
-          if (!h) return json({ error: 'booking_hours needs days (mon to sun), start and end as HH:MM with start before end, and an IANA tz' }, 422);
-          patch.booking_hours = h;
-        }
-        if (body.demo_minutes !== undefined) {
-          const m = Math.round(Number(body.demo_minutes));
-          if (!Number.isFinite(m) || m < 10 || m > 60) return json({ error: 'demo_minutes is 10 to 60' }, 422);
-          patch.demo_minutes = m;
-        }
-        if (body.physical_address !== undefined) patch.physical_address = cleanText(body.physical_address, 300) || null;
-        if (body.ten_dlc_approved !== undefined) patch.ten_dlc_approved_at = body.ten_dlc_approved ? new Date().toISOString() : null;
-        if (body.opt_in_sources !== undefined) {
-          patch.opt_in_sources = Array.isArray(body.opt_in_sources) ? [...new Set(body.opt_in_sources.map((x) => cleanText(x, 80).toLowerCase()).filter(Boolean))].slice(0, 50) : [];
-        }
-        const { data, error } = await admin.from('compr_agent_settings').upsert(patch, { onConflict: 'workspace_id' }).select('booking_user_id, booking_hours, demo_minutes, physical_address, ten_dlc_approved_at, opt_in_sources, updated_at').maybeSingle();
-        if (error) return missingRelation(error.message) ? json({ error: COMPR_NOT_MIGRATED }, 503) : (() => { throw error; })();
-        return json({ ok: true, settings: data });
-      }
-
       case 'set_audience': {
         const audience = String(body.audience ?? '');
         if (!['sellers', 'buyers', 'both'].includes(audience)) return json({ error: 'audience must be sellers, buyers or both' }, 422);
@@ -1002,6 +975,39 @@ const OTHER_SENDER_QUIET_MS = 2 * 3_600_000;
 /** Anthropic's wording when the account is out of credits: not a per-record failure, so no per-record retry. */
 const BILLING_REFUSAL = /credit balance|insufficient_quota|billing/i;
 const BILLING_HOLD_MS = 6 * 3_600_000;
+
+/**
+ * Tell the workspace owner the agents stopped for money: a bell notification and an email,
+ * at most once a day per workspace while the outage lasts. Before this the
+ * only trace was the agent log, and the agents sat dark for 8 days (Nov 16 to 24, 2026).
+ * Best effort: a failed alert never blocks the hold.
+ */
+async function alertBillingHold(admin: SupabaseClient, ws: number, err: string): Promise<void> {
+  try {
+    const since = new Date(Date.now() - 24 * 3_600_000).toISOString();
+    const { count } = await admin.from('notifications').select('id', { count: 'exact', head: true })
+      .eq('workspace_id', ws).eq('category', 'AI agent').like('title', 'AI agents stopped in%').gte('created_at', since);
+    if (count) return;
+    const { data: w } = await admin.from('workspaces').select('name, owner_id').eq('id', ws).maybeSingle();
+    const owner = (w as { owner_id?: string } | null)?.owner_id;
+    if (!owner) return;
+    const title = `AI agents stopped in ${(w as { name?: string }).name || 'workspace ' + ws}: Anthropic credits ran out`;
+    const body = 'Every AI agent here is paused, so no texts, calls or hand-offs go out. Add credits at console.anthropic.com; the agents resume on their own within 6 hours.';
+    await admin.from('notifications').insert({ workspace_id: ws, user_id: owner, category: 'AI agent', title: title.slice(0, 120), body });
+    const from = transactionalFrom();
+    const { data: p } = await admin.from('profiles').select('email').eq('id', owner).maybeSingle();
+    const to = String((p as { email?: string } | null)?.email ?? '').trim();
+    if (from && to) {
+      await sendResend({
+        to, from: from.from, subject: title, text: `${body}\n\nError: ${err.slice(0, 300)}`,
+        html: `<p>${body}</p><p><a href="https://console.anthropic.com/settings/billing">Add credits</a></p><p style="color:#71717a;font-size:12px">${err.slice(0, 300).replace(/&/g, '&amp;').replace(/</g, '&lt;')}</p>`,
+        idempotencyKey: `agent-billing:${ws}:${new Date().toISOString().slice(0, 10)}`, tags: { kind: 'rep_alert' },
+      });
+    }
+  } catch (e) {
+    console.error('billing alert', String(e));
+  }
+}
 /** Enrollments worked at once. Each one is still claimed before it is worked; one person's turns share a lane. */
 const TICK_PARALLEL = 3;
 
@@ -1010,9 +1016,7 @@ type Due = { id: number; workspace_id: number; record_kind: RecordKind; record_i
 /**
  * What puts two due enrollments in one lane of the pool: the record, every
  * phone and email it is reached on (a stop on one record blocks a call to the
- * same number on another), and the whole workspace when a Compr setter is due
- * there (it reads its booking calendar, inbox ramp and number hourly count
- * before it acts). One read per table for the batch; a failed read puts
+ * same number on another). One read per table for the batch; a failed read puts
  * everything in one lane, one at a time as before the pool.
  */
 async function laneKeys(admin: SupabaseClient, due: Due[]): Promise<(d: Due) => string[]> {
@@ -1037,11 +1041,9 @@ async function laneKeys(admin: SupabaseClient, due: Due[]): Promise<(d: Due) => 
   for (const r of (sellers.data ?? []) as Any[]) add(`seller:${r.id}`, phone(r.phone), email(r.email));
   for (const r of (buyers.data ?? []) as Any[]) add(`buyer:${r.id}`, phone(r.phone), email(r.email));
   for (const r of (phones.data ?? []) as Any[]) add(`buyer:${r.buyer_id}`, phone(r.phone));
-  const compr = new Set(((agents.data ?? []) as Any[]).filter((a) => isComprRole(a.role)).map((a) => `${a.workspace_id}:${a.agent_key}`));
-  const comprWs = new Set(due.filter((d) => compr.has(`${d.workspace_id}:${d.agent_key}`)).map((d) => Number(d.workspace_id)));
   return (d) => {
     const rk = `${d.record_kind}:${d.record_id}`;
-    return [rk, ...(reach.get(rk) ?? []), ...(comprWs.has(Number(d.workspace_id)) ? [`ws:${d.workspace_id}`] : [])];
+    return [rk, ...(reach.get(rk) ?? [])];
   };
 }
 
@@ -1143,10 +1145,11 @@ async function tick(admin: SupabaseClient): Promise<Record<string, number>> {
         console.error('ai-agent work', e.id, String(err));
         if (BILLING_REFUSAL.test(String(err))) {
           // Anthropic refused for money, not for this record. Hold every agent in the workspace for six hours
-          // instead of letting each enrollment retry on the hour (208 failed looks in three days on Compr).
+          // instead of letting each enrollment retry on the hour.
           halted = true;
           const hold = new Date(Date.now() + BILLING_HOLD_MS).toISOString();
           await admin.from('ai_agent_enrollments').update({ claimed_at: null, next_action_at: hold }).eq('workspace_id', e.workspace_id).eq('status', 'active');
+          await alertBillingHold(admin, Number(e.workspace_id), String(err));
           await record(admin, { ws: e.workspace_id, agent: { agent_key: e.agent_key, name: e.agent_key }, enrollmentId: e.id, kind: e.record_kind, id: Number(e.record_id), channel: 'system', action: 'failed', status: 'failed', summary: 'Anthropic refused the request: the API credit balance is too low. Every agent in this workspace is holding for six hours. Add credits at console.anthropic.com.', detail: { error: String(err).slice(0, 300) }, timeline: false });
           return;
         }
@@ -1204,7 +1207,7 @@ async function work(admin: SupabaseClient, client: Anthropic | null, e: Any): Pr
   if (replies.length) {
     const said = replies.map((r) => String(r.body || r.summary || r.transcript || '')).join('\n');
     await record(admin, { ...base, channel: (replies[0].channel === 'call' ? 'call' : replies[0].channel === 'email' ? 'email' : 'sms'), action: 'reply_seen', summary: `They replied: ${said.replace(/\s+/g, ' ').slice(0, 300)}`, timeline: false });
-    if (asksToStop(said) || (isComprRole(agent.role) && isOptOut(said))) {
+    if (asksToStop(said)) {
       await applyStop(admin, ws, rec, said, replies[0]?.channel ?? null);
       await end('stopped', 'asked not to be contacted');
       await record(admin, { ...base, channel: 'system', action: 'marked_dnc', summary: `They asked not to be contacted ("${said.replace(/\s+/g, ' ').slice(0, 160)}"). Tagged ${DNC_TAG}; nothing else will go out.` });
@@ -1223,8 +1226,6 @@ async function work(admin: SupabaseClient, client: Anthropic | null, e: Any): Pr
     return 'waits';
   }
 
-  // The Compr demo setter has its own turn: run the address, offer two times, book, or hand a hot lead to Alex.
-  if (isComprRole(agent.role)) return await comprWork(admin, client, { e, ws, id, agent, rec, base, save, end, replies, repliedSince, seenAt, channels, reach, now });
 
   if (program && kind === 'seller') {
     // The stop rules first (booked, not interested, a rep took it, a dead or later stage), then the speed phases.
@@ -1373,14 +1374,14 @@ async function work(admin: SupabaseClient, client: Anthropic | null, e: Any): Pr
       ].filter(Boolean).join('\n');
       const link = { seller_id: kind === 'seller' ? id : null, buyer_id: kind === 'buyer' ? id : null };
       if (who) await admin.from('notifications').insert({ workspace_id: ws, user_id: who, category: 'AI agent', title: `Call ${rec.name || 'this ' + kind} now${phone} · ${agent.name} handed them to you`.slice(0, 120), body: note.slice(0, 500), ...link });
-      if (!(await isComprWorkspace(admin, ws))) await admin.from('tasks').insert({ workspace_id: ws, ...link, title: `Call ${rec.name || 'the ' + kind}${phone}: ${agent.name} says they're ready`.slice(0, 200), task_type: 'call', priority: 'high', due_at: new Date().toISOString(), assigned_to: who, created_by: who, notes: note });
+      await admin.from('tasks').insert({ workspace_id: ws, ...link, title: `Call ${rec.name || 'the ' + kind}${phone}: ${agent.name} says they're ready`.slice(0, 200), task_type: 'call', priority: 'high', due_at: new Date().toISOString(), assigned_to: who, created_by: who, notes: note });
       await emailRep(admin, who, { subject: `Call ${rec.name || 'this ' + kind} now${phone}: ${agent.name} says they're ready`, lines: note.split('\n'), name: rec.name || 'them', phone: rec.phone, kind, id, key: `handoff:${e.id}:${seenAt}` });
       await record(admin, { ...base, channel: 'system', action: 'handoff', summary: note });
       return 'finished';
     }
     case 'sms': {
       const body = textedBefore ? decision.body : withOptOut(decision.body);
-      const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: kind === 'seller' ? id : null, buyer_id: kind === 'buyer' ? id : null }, body, sender, { contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, kind, id, rec.phone) });
+      const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: kind === 'seller' ? id : null, buyer_id: kind === 'buyer' ? id : null }, body, sender, { dnc: false, contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, kind, id, rec.phone) });
       if (!sent.ok) {
         const optedOut = /opted out/.test(sent.reason);
         const patch: Record<string, unknown> = { next_action_at: /quiet hours/.test(sent.reason) ? nextLookAt(now, 1, tz) : nextLookAt(now, 6, tz), last_inbound_seen_at: seenAt };
@@ -1567,6 +1568,16 @@ async function placeCall(admin: SupabaseClient, ws: number, a: AgentLite, rec: R
   // checked before this; every other call keeps the agent's own call and quiet hours.
   if (!opts.leadWindowChecked && !outboundAllowedNow(a.live, Date.now())) return { ok: false, reason: 'outside the agent\'s call hours', retryHours: 1 };
   const key = phoneKey(rec.phone);
+  if (rec.optedOut) return { ok: false, reason: 'asked to stop', retryHours: 24 * 30, stop: true };
+  if (rec.kind === 'seller') {
+    const { data: seller } = await admin.from('sellers').select('dial_state').eq('id', rec.id).maybeSingle();
+    if ((seller as { dial_state?: string } | null)?.dial_state === 'exhausted') {
+      const { data: wsRow } = await admin.from('workspaces').select('settings').eq('id', ws).maybeSingle();
+      if (!dialerCaps((wsRow as { settings?: { dialer?: Record<string, unknown> } } | null)?.settings).allowColdAiRvm) {
+        return { ok: false, reason: 'cold AI calls are off for exhausted leads', retryHours: 24 };
+      }
+    }
+  }
   if (!rec.phone || !key) return { ok: false, reason: 'no phone number', retryHours: 24 };
   const res = resolveCaller(await loadCandidates(admin, ws, key));
   if (res.status === 'blocked') return { ok: false, reason: 'this number is on a do-not-contact list', retryHours: 24, stop: true };
@@ -1619,8 +1630,7 @@ async function flagDeadNumber(admin: SupabaseClient, ws: number, rec: Rec, agent
     `${agentName} called ${phone} ${DIAL_FAILURE_LIMIT} times in a row and it never connected. The line refused the call or the carrier never put it through, which usually means a call blocker, a disconnected line or a wrong number.`,
     `Find a better number or email and update the record. Once the number is fixed, turn calls back on for ${agentName} on this record.`,
   ].join('\n');
-  const { error } = await isComprWorkspace(admin, ws) ? { error: null }
-    : await admin.from('tasks').insert({ workspace_id: ws, ...link, title, task_type: 'call', priority: 'high', due_at: new Date().toISOString(), assigned_to: who, created_by: who, notes: note });
+  const { error } = await admin.from('tasks').insert({ workspace_id: ws, ...link, title, task_type: 'call', priority: 'high', due_at: new Date().toISOString(), assigned_to: who, created_by: who, notes: note });
   if (error) console.error('ai-agent dead number task', error.message);
   if (who) await admin.from('notifications').insert({ workspace_id: ws, user_id: who, category: 'AI agent', title: title.slice(0, 120), body: note.slice(0, 500), ...link });
 }
@@ -1631,122 +1641,6 @@ function dialRefused(reason: string, phone: string, key: string, prior: number):
   const tagged = `${reason} ${dialedTag(key)}`;
   if (prior + 1 < DIAL_FAILURE_LIMIT) return { ok: false, reason: tagged, retryHours: DIAL_RETRY_HOURS };
   return { ok: false, reason: `${tagged}. ${deadNumberReason(phone, prior + 1)}`, retryHours: 24 * 7, deadNumber: { phone, justNow: true } };
-}
-
-// ---- Compr demo setter (migration 228, docs/compr-agent.md) -------------------------------------
-//
-// The agent with role compr_demo_setter does not follow a drafted plan: every
-// look it reads what they said, runs their address when they give one, offers
-// two times from the booking person's calendar (Alex), books once it has a
-// time, a name, an email and a deal, and hands a hot lead to Alex at once.
-// Every message goes through checkMessage and every touch through channelGate
-// (compr-agent.ts) before anything is sent.
-
-const COMPR_NOT_MIGRATED = 'The Compr agent is not set up: apply migration 228 (compr_agent).';
-const COMPR_UNDERWRITE_URL = 'https://underwriting.example.com/api/v1/underwrite';
-/** Runs of their own addresses per enrollment. The first run on the site is free; this is a taste, not a free plan. */
-const COMPR_MAX_RUNS = 2;
-
-type ComprSettings = {
-  migrated: boolean; bookingUserId: string | null; hours: Hours; minutes: number; physicalAddress: string;
-  tenDlcApproved: boolean; optInSources: string[];
-  /** The owner took on reaching cold numbers (compr_agent_settings.outreach_without_consent_at). */
-  outreachWithoutConsent: boolean;
-};
-
-const validHours = (v: unknown): Hours | null => {
-  const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>;
-  const days = Array.isArray(o.days) ? o.days.map((d) => String(d).toLowerCase()).filter((d) => ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].includes(d)) : [];
-  const hm = (x: unknown) => (typeof x === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(x) ? x : null);
-  const tz = typeof o.tz === 'string' && o.tz ? o.tz : null;
-  try { if (tz) new Intl.DateTimeFormat('en-US', { timeZone: tz }); } catch { return null; }
-  const start = hm(o.start); const end = hm(o.end);
-  return days.length && start && end && tz && start < end ? { days, start, end, tz } : null;
-};
-
-async function comprSettings(admin: SupabaseClient, ws: number): Promise<ComprSettings> {
-  const { data, error } = await admin.from('compr_agent_settings')
-    .select('booking_user_id, booking_hours, demo_minutes, physical_address, ten_dlc_approved_at, opt_in_sources, outreach_without_consent_at').eq('workspace_id', ws).maybeSingle();
-  const r = (data ?? {}) as Any;
-  return {
-    migrated: !error || !missingRelation(error.message),
-    bookingUserId: r.booking_user_id ?? null,
-    hours: validHours(r.booking_hours) ?? DEFAULT_BOOKING_HOURS,
-    minutes: Number(r.demo_minutes) || DEMO_MINUTES,
-    physicalAddress: String(r.physical_address ?? '').trim(),
-    tenDlcApproved: !!r.ten_dlc_approved_at,
-    optInSources: Array.isArray(r.opt_in_sources) ? r.opt_in_sources.map((x: unknown) => String(x).toLowerCase()) : [],
-    outreachWithoutConsent: !!r.outreach_without_consent_at,
-  };
-}
-
-/** What the gate needs about the person: where they are, whether they asked to hear from us or replied, and whether the email is verified. */
-async function comprFacts(admin: SupabaseClient, ws: number, rec: Rec, optInSources: string[], ownerOverride = false) {
-  const { data } = await admin.from('buyers').select('markets, source, opted_in_at, email_safe_to_send, email_status').eq('id', rec.id).eq('workspace_id', ws).maybeSingle();
-  const b = (data ?? {}) as Any;
-  const { count: inbound } = await admin.from('communications').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('buyer_id', rec.id).eq('direction', 'inbound');
-  const source = String(b.source ?? '').toLowerCase();
-  return {
-    state: stateOf(null, b.markets ?? null),
-    consent: { optedIn: !!b.opted_in_at || (!!source && optInSources.includes(source)), replied: (inbound ?? 0) > 0, ownerOverride } as Consent,
-    emailVerified: emailVerified(b),
-  };
-}
-
-/** Did this phone or email ever opt out in this workspace (contact_opt_outs), on any record. */
-async function optedOutAnywhere(admin: SupabaseClient, ws: number, rec: Rec): Promise<boolean> {
-  const checks = [
-    rec.phone ? admin.from('contact_opt_outs').select('id').eq('workspace_id', ws).eq('phone_key', rec.phone).limit(1) : null,
-    rec.email ? admin.from('contact_opt_outs').select('id').eq('workspace_id', ws).eq('email', rec.email).limit(1) : null,
-  ].filter(Boolean);
-  for (const q of await Promise.all(checks)) if ((q as Any)?.data?.length) return true;
-  return false;
-}
-
-/** The booking person's appointments (Clozr's and their synced Google events) around the next ten days. */
-async function busyFor(admin: SupabaseClient, ws: number, userId: string): Promise<Busy[]> {
-  const now = Date.now();
-  const { data } = await admin.from('appointments').select('starts_at, ends_at').eq('workspace_id', ws).eq('assigned_to', userId).is('deleted_at', null)
-    .gte('starts_at', new Date(now - 86_400_000).toISOString()).lte('starts_at', new Date(now + 11 * 86_400_000).toISOString()).limit(2000);
-  return ((data ?? []) as Any[]).map((r) => {
-    const start = Date.parse(r.starts_at);
-    const end = r.ends_at ? Date.parse(r.ends_at) : start + 30 * 60_000;
-    return { start, end: Math.max(end, start + 60_000) };
-  }).filter((b) => Number.isFinite(b.start));
-}
-
-/**
- * Health of one sending number: the number guard's verdict (paused, an "At risk" or poor grade, a high
- * carrier spam risk on number_health or the caller line), then the hang-up and block rates Clozr logged
- * on it over the last 7 days.
- */
-async function numberHealth(admin: SupabaseClient, ws: number, phone: string | null): Promise<{ sentLastHour: number; paused: string | null }> {
-  if (!phone) return { sentLastHour: 0, paused: null };
-  const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const hourAgo = new Date(Date.now() - 3_600_000).toISOString();
-  const [{ data: rows }, { count: lastHour }, { data: guard }, { data: line }] = await Promise.all([
-    admin.from('communications').select('channel, duration_s, status').eq('workspace_id', ws).eq('from_phone', phone).eq('direction', 'outbound').gte('occurred_at', since).limit(5000),
-    admin.from('communications').select('id', { count: 'exact', head: true }).eq('workspace_id', ws).eq('from_phone', phone).eq('direction', 'outbound').eq('channel', 'sms').gte('occurred_at', hourAgo),
-    admin.from('number_health').select('paused, grade, spam_risk, spam_category').eq('workspace_id', ws).eq('phone_e164', phone).limit(1).maybeSingle(),
-    admin.from('caller_lines').select('spam_risk, spam_category').eq('workspace_id', ws).eq('phone_e164', phone).limit(1).maybeSingle(),
-  ]);
-  const g = (guard ?? {}) as Any; const l = (line ?? {}) as Any;
-  const grade = String(g.grade ?? '').toLowerCase();
-  const high = [g.spam_risk, l.spam_risk].some((r) => String(r ?? '').toLowerCase() === 'high');
-  const spamLabel = g.paused ? 'paused by the number guard'
-    : grade === 'at_risk' || grade === 'poor' ? `reputation ${grade.replace('_', ' ')}`
-    : high ? `spam risk high${g.spam_category || l.spam_category ? ` (${g.spam_category || l.spam_category})` : ''}` : null;
-  const list = (rows ?? []) as Any[];
-  const calls = list.filter((r) => r.channel === 'call' && Number(r.duration_s) > 0);
-  const texts = list.filter((r) => r.channel === 'sms');
-  return {
-    sentLastHour: lastHour ?? 0,
-    paused: numberPauseReason({
-      answered: calls.length, quickHangups: calls.filter((r) => Number(r.duration_s) <= 10).length,
-      texts: texts.length, blocked: texts.filter((r) => /fail|undeliver|block|filter|spam|reject/i.test(String(r.status ?? ''))).length,
-      spamLabel,
-    }),
-  };
 }
 
 /**
@@ -1766,458 +1660,6 @@ async function aiTextLine(admin: SupabaseClient, ws: number, sender: string | nu
   } catch {
     return null;
   }
-}
-
-/** The line a rep's texts go out from: their caller-ID line (migration 200), else any line they own. */
-async function senderLine(admin: SupabaseClient, ws: number, userId: string | null): Promise<string | null> {
-  if (!userId) return null;
-  const { data } = await admin.from('rep_phone_numbers').select('phone_e164, is_caller_id').eq('workspace_id', ws).eq('user_id', userId).limit(10);
-  const rows = (data ?? []) as Any[];
-  return (rows.find((r) => r.is_caller_id) ?? rows[0])?.phone_e164 ?? null;
-}
-
-/** Run their address through Compr. The same lead id for the same address, so a retry replays instead of billing again. */
-async function comprRun(ws: number, id: number, a: UsAddress): Promise<{ ok: true; summary: string; prices: number[]; reportUrl: string | null } | { ok: false; reason: string; retry: boolean }> {
-  const key = Deno.env.get('COMPR_API_KEY');
-  if (!key) return { ok: false, reason: 'COMPR_API_KEY is not set', retry: false };
-  const slug = `${a.street} ${a.city} ${a.state} ${a.zip}`.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60);
-  try {
-    const res = await fetch(COMPR_UNDERWRITE_URL, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-      body: JSON.stringify({ address: { street: a.street, city: a.city, state: a.state, zip: a.zip }, lead_id: `clozr-compr-agent-w${ws}-b${id}-${slug}` }),
-      signal: AbortSignal.timeout(75_000),
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      console.error('compr agent run', { status: res.status, body: text.slice(0, 300) });
-      return { ok: false, reason: res.status === 422 ? 'Compr could not resolve that address' : res.status === 429 ? 'Compr is busy or out of runs' : `Compr answered ${res.status}`, retry: res.status === 429 || res.status >= 500 };
-    }
-    const r = runSummary(text ? JSON.parse(text) : {});
-    return { ok: true, summary: r.summary, prices: r.prices, reportUrl: shareableReport(r.reportUrl) };
-  } catch (err) {
-    return { ok: false, reason: (err as Error).name === 'TimeoutError' ? 'the run is still going' : 'could not reach Compr', retry: true };
-  }
-}
-
-type InboxState = { paused: string | null; sentToday: number; dailyCap: number };
-
-/**
- * The sending inbox, as the gate needs it: paused (over 2% bounces or any spam complaint in 7 days pauses it
- * here, as well as a pause already on the mailbox), today's sends, and today's cap on the 5/10/15/20 ramp.
- */
-async function inboxState(admin: SupabaseClient, accountId: number): Promise<InboxState> {
-  const since7 = new Date(Date.now() - 7 * 86_400_000).toISOString();
-  const today = localDate(Date.now(), DEFAULT_TZ);
-  const [{ data: log }, { count: complaints }, { data: box }] = await Promise.all([
-    admin.from('email_send_log').select('sent_at, bounced_at').eq('account_id', accountId).gte('sent_at', since7).limit(5000),
-    admin.from('email_suppressions').select('id', { count: 'exact', head: true }).eq('account_id', accountId).eq('reason', 'complaint').gte('created_at', since7),
-    admin.from('mailbox_settings').select('paused, paused_reason, ramp_started_on').eq('account_id', accountId).maybeSingle(),
-  ]);
-  const sends = (log ?? []) as Any[];
-  const pause = inboxPauseReason({ sent: sends.length, bounced: sends.filter((r) => r.bounced_at).length, complaints: complaints ?? 0 });
-  if (pause && !(box as Any)?.paused) {
-    await admin.from('mailbox_settings').update({ paused: true, paused_auto: true, paused_reason: `Auto-paused: ${pause}.`, paused_at: new Date().toISOString() }).eq('account_id', accountId);
-    const { data: acct } = await admin.from('google_accounts').select('workspace_id, email').eq('id', accountId).maybeSingle();
-    if (acct) await alertPause(admin, Number((acct as Any).workspace_id), 'gmail_mailbox', accountId, String((acct as Any).email || 'A Gmail mailbox'), pause);
-  }
-  const startOfDay = dayStartUtc(new Date(), DEFAULT_TZ).toISOString();
-  return {
-    paused: pause ?? ((box as Any)?.paused ? String((box as Any).paused_reason || 'paused') : null),
-    sentToday: sends.filter((r) => r.sent_at >= startOfDay).length,
-    dailyCap: inboxDailyCap((box as Any)?.ramp_started_on ?? null, today),
-  };
-}
-
-/** The inbox the agent would send from (the sender's Gmail), or null when they have none that can send. */
-async function senderInbox(admin: SupabaseClient, ws: number, sender: string | null): Promise<InboxState | null> {
-  if (!sender) return null;
-  const { data } = await admin.from('google_accounts').select('id, scopes, gmail_send').eq('workspace_id', ws).eq('user_id', sender).eq('shared', false).eq('status', 'active').limit(1).maybeSingle();
-  const a = data as Account | null;
-  return a && a.gmail_send && has(a, SCOPE.gmailSend) ? await inboxState(admin, a.id) : null;
-}
-
-/** An email for the Compr agent: plain text only, in the same thread as the last one, CAN-SPAM footer, verified address, healthy inbox under its ramp. */
-async function sendComprEmail(admin: SupabaseClient, ws: number, sender: string | null, rec: Rec, msg: { subject: string; body: string }, p: Persona, s: ComprSettings, verified: boolean): Promise<{ ok: true; communicationId: number | null } | { ok: false; reason: string; retryHours: number }> {
-  if (!rec.email) return { ok: false, reason: 'no email on file', retryHours: 24 };
-  const refused = emailRefusal({ verified, physicalAddress: s.physicalAddress, body: msg.body });
-  if (refused) return { ok: false, reason: refused, retryHours: 24 };
-  if (!sender) return { ok: false, reason: 'no rep to send as', retryHours: 24 };
-  const { data } = await admin.from('google_accounts').select('id, workspace_id, user_id, email, scopes, calendar_id, status, gmail_send').eq('workspace_id', ws).eq('user_id', sender).eq('shared', false).eq('status', 'active').limit(1).maybeSingle();
-  const account = data as Account | null;
-  if (!account || !account.gmail_send || !has(account, SCOPE.gmailSend)) return { ok: false, reason: 'the rep has no Gmail connected with sending on (Settings, Google)', retryHours: 24 };
-  const inbox = await inboxState(admin, account.id);
-  const gate = channelGate({
-    channel: 'email', consent: { optedIn: false, replied: false }, optedOut: false, tenDlcApproved: false, nowMs: Date.now(), leadTz: DEFAULT_TZ, emailVerified: verified, inbox,
-  });
-  if (!gate.ok) return { ok: false, reason: gate.reason, retryHours: gate.code === 'inbox_cap' ? 12 : 24 };
-  const token = await accessFor(admin, account);
-  if (!token) return { ok: false, reason: 'Gmail needs reconnecting', retryHours: 24 };
-  const claim = await guardSend(admin, account, [rec.email], 'bulk');
-  if (!claim.ok) return { ok: false, reason: claim.message, retryHours: claim.code === 'suppressed' ? 24 * 14 : 6 };
-  // Follow-ups reply in the same thread: the newest email on this record from or to this mailbox.
-  const { data: prior } = await admin.from('communications').select('subject, thread_id, source_id, from_email, to_email').eq('workspace_id', ws).eq('buyer_id', rec.id)
-    .eq('channel', 'email').not('thread_id', 'is', null).order('occurred_at', { ascending: false }).limit(10);
-  const mine = account.email.toLowerCase();
-  const thread = ((prior ?? []) as Any[]).find((c) => String(c.from_email ?? '').toLowerCase() === mine || String(c.to_email ?? '').toLowerCase().includes(mine)) ?? null;
-  const subject = threadSubject(thread?.subject, msg.subject || 'Running comps on your deals');
-  const link = unsubscribeUrl(await unsubscribeToken({ w: ws, e: rec.email, a: account.id }));
-  const text = composeEmail(msg.body, { signature: `${p.name}\n${p.company}`, physicalAddress: s.physicalAddress, unsubscribeUrl: link });
-  const sent = await sendMail(token, {
-    to: rec.email, subject, text, html: textToHtml(text), plainOnly: true,
-    from: `"${`${p.name} · ${p.company}`.replace(/["\r\n<>]/g, '')}" <${account.email}>`,
-    threadId: thread?.thread_id ?? null, inReplyTo: /^<[^>]+>$/.test(String(thread?.source_id ?? '')) ? thread.source_id : null,
-    headers: { 'List-Unsubscribe': `<${link}>, <mailto:${account.email}?subject=unsubscribe>`, 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' },
-  });
-  if (!sent) { await release(admin, claim.ids); return { ok: false, reason: 'Gmail refused that send', retryHours: 6 }; }
-  const messageId = (await messageIdOf(token, sent.id)) ?? `gmail:${sent.id}`;
-  const { data: comm } = await admin.from('communications').upsert({
-    workspace_id: ws, buyer_id: rec.id, rep_id: account.user_id, channel: 'email', direction: 'outbound', occurred_at: new Date().toISOString(), subject, body: text.slice(0, 20_000),
-    from_email: mine, to_email: rec.email, status: 'sent', source: 'gmail', source_id: messageId, thread_id: sent.threadId,
-  }, { onConflict: 'workspace_id,source,source_id' }).select('id').maybeSingle();
-  return { ok: true, communicationId: (comm as Any)?.id ?? null };
-}
-
-/** A hot lead or a booking: Alex hears about it now, with everything he needs to pick up the phone. */
-async function tellBooker(admin: SupabaseClient, ws: number, who: string | null, rec: Rec, a: { title: string; lines: string[]; key: string; due: string; priority: 'Urgent' | 'high' }) {
-  if (!who) return;
-  const link = { seller_id: null, buyer_id: rec.id };
-  const body = a.lines.filter(Boolean).join('\n');
-  await admin.from('notifications').insert({ workspace_id: ws, user_id: who, category: 'AI agent', title: a.title.slice(0, 120), body: body.slice(0, 500), ...link });
-  // No task: in Compr Alex sets his own call tasks (isComprWorkspace). The bell and the email carry it.
-  await emailRep(admin, who, { subject: a.title, lines: a.lines.filter(Boolean), name: rec.name || 'them', phone: rec.phone, kind: 'buyer', id: rec.id, key: a.key });
-  // The lead is Alex's from here.
-  await admin.from('buyers').update({ assigned_to: who }).eq('id', rec.id).eq('workspace_id', ws).is('assigned_to', null);
-}
-
-/** Put the demo on the booking person's calendar, with the prospect as an attendee so Google sends them the invite. */
-async function comprBook(admin: SupabaseClient, ws: number, agent: AgentLite, rec: Rec, b: BookingAsk, s: ComprSettings, phone: string | null): Promise<{ ok: true; id: number | null } | { ok: false; reason: string }> {
-  if (!s.bookingUserId) return { ok: false, reason: 'no booking calendar set (compr_agent_settings.booking_user_id)' };
-  const start = Date.parse(b.starts_at);
-  if ((await busyFor(admin, ws, s.bookingUserId)).some((x) => x.start < start + s.minutes * 60_000 && start < x.end)) return { ok: false, reason: 'that time was just taken' };
-  const row: Record<string, unknown> = {
-    workspace_id: ws, seller_id: null, buyer_id: rec.id, title: `Compr demo with ${b.name}`.slice(0, 300), kind: 'Call',
-    starts_at: new Date(start).toISOString(), ends_at: new Date(start + s.minutes * 60_000).toISOString(), location: null,
-    notes: [`Booked by the AI agent ${agent.name}.`, `Email: ${b.email}`, phone ? `Phone: ${prettyPhone(phone)}` : '', `Deal to run: ${b.deal}`].filter(Boolean).join('\n'),
-    source: 'clozr', assigned_to: s.bookingUserId, created_by: null, attendees: [{ email: b.email, name: b.name }],
-    booked_by: 'ai_agent', ai_agent_key: agent.agent_key,
-  };
-  let { data, error } = await admin.from('appointments').insert(row).select('id').maybeSingle();
-  if (error && /booked_by|ai_agent_key/.test(error.message)) {
-    const { booked_by: _b, ai_agent_key: _k, ...older } = row;
-    ({ data, error } = await admin.from('appointments').insert(older).select('id').maybeSingle());
-  }
-  if (error) return { ok: false, reason: error.message };
-  // Fill what the record was missing.
-  const { data: cur } = await admin.from('buyers').select('name, email').eq('id', rec.id).maybeSingle();
-  const patch: Record<string, unknown> = {};
-  if (!(cur as Any)?.email) patch.email = b.email;
-  if (!(cur as Any)?.name) patch.name = b.name;
-  if (Object.keys(patch).length) await admin.from('buyers').update(patch).eq('id', rec.id).eq('workspace_id', ws);
-  return { ok: true, id: (data as Any)?.id ?? null };
-}
-
-type ComprState = {
-  offered?: OfferedSlot[]; booking?: Partial<BookingAsk>;
-  run?: { address: string; summary: string; reportUrl: string | null; prices: number[]; at: string } | null;
-  runs?: number; held_for?: string | null; failed_address?: string | null;
-};
-
-/** The Compr agent's turn on one record. Called from work() after the shared checks (eligibility, a stop request). */
-async function comprWork(admin: SupabaseClient, client: Anthropic | null, c: {
-  e: Any; ws: number; id: number; agent: AgentLite; rec: Rec; base: { ws: number; agent: { agent_key: string; name: string }; enrollmentId: number; kind: RecordKind; id: number };
-  save: (patch: Record<string, unknown>) => PromiseLike<unknown>; end: (status: 'stopped' | 'done', reason: string) => Promise<void>;
-  replies: Any[]; repliedSince: boolean; seenAt: string; channels: Channel[]; reach: Reach; now: number;
-}): Promise<Outcome> {
-  const { e, ws, id, agent, rec, base, save, end, replies, repliedSince, seenAt, channels, reach, now } = c;
-  const s = await comprSettings(admin, ws);
-  if (!s.migrated) {
-    await save({ next_action_at: new Date(now + 6 * 3_600_000).toISOString() });
-    await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: COMPR_NOT_MIGRATED, timeline: false });
-    return 'waits';
-  }
-  if (await optedOutAnywhere(admin, ws, rec)) {
-    await end('stopped', 'opted out on another record or channel');
-    await record(admin, { ...base, channel: 'system', action: 'marked_dnc', summary: 'This phone or email asked us to stop before. Nothing goes to them on any channel.' });
-    return 'stopped';
-  }
-  const facts = await comprFacts(admin, ws, rec, s.optInSources, s.outreachWithoutConsent);
-  const leadTz = leadZone(rec.phone, facts.state, DEFAULT_TZ);
-  const { data: row } = await admin.from('ai_agent_enrollments').select('compr').eq('id', e.id).maybeSingle();
-  const st: ComprState = ((row as Any)?.compr && typeof (row as Any).compr === 'object' ? (row as Any).compr : {}) as ComprState;
-  const saveState = (patch: Record<string, unknown>, next: Partial<ComprState> = {}) => save({ ...patch, compr: { ...st, ...next } });
-  const said = replies.map((r) => String(r.body || r.summary || r.transcript || '')).join('\n').trim();
-  const lastChannel = replies[0]?.channel === 'email' ? 'email' : replies[0]?.channel === 'sms' ? 'sms' : null;
-
-  // Nothing answers a fresh reply on the minute: a person takes a couple of minutes.
-  if (repliedSince && st.held_for !== seenAt) {
-    const wait = jitterMinutes(`${e.id}:${seenAt}`, true);
-    await saveState({ next_action_at: new Date(now + wait * 60_000).toISOString() }, { held_for: seenAt });
-    return 'waits';
-  }
-
-  const hot = said ? hotSignal(said) : null;
-  const persona = await personaFor(admin, ws, agent, e.started_by ?? rec.assigned_to);
-  const sender = e.started_by ?? rec.assigned_to ?? s.bookingUserId ?? null;
-  const touches = Number(e.touches ?? 0); const maxTouches = Number(e.max_touches ?? MAX_TOUCHES_DEFAULT);
-
-  // Their address: run it before deciding, so the reply can quote it.
-  const addr = said ? findAddress(said) : null;
-  const addrLine = addr ? `${addr.street}, ${addr.city}, ${addr.state} ${addr.zip}`.trim() : '';
-  if (addr && st.run?.address !== addrLine && st.failed_address !== addrLine && (st.runs ?? 0) < COMPR_MAX_RUNS) {
-    const r = await comprRun(ws, id, addr);
-    if (r.ok) {
-      st.run = { address: addrLine, summary: r.summary, reportUrl: r.reportUrl, prices: r.prices, at: new Date().toISOString() };
-      st.runs = (st.runs ?? 0) + 1;
-      await record(admin, { ...base, channel: 'system', action: 'compr_run', summary: `Ran ${addrLine}: ${r.summary}${r.reportUrl ? ` ${r.reportUrl}` : ''}` });
-    } else if (r.retry) {
-      await saveState({ next_action_at: new Date(now + 3 * 60_000).toISOString() });
-      await record(admin, { ...base, channel: 'system', action: 'compr_run', status: 'skipped', summary: `Could not run ${addrLine} yet: ${r.reason}. Trying again in a few minutes.`, timeline: false });
-      return 'waits';
-    } else {
-      st.failed_address = addrLine;
-      await record(admin, { ...base, channel: 'system', action: 'compr_run', status: 'failed', summary: `Could not run ${addrLine}: ${r.reason}.` });
-    }
-  }
-
-  // Two times from the booking calendar, in their zone.
-  const offered = s.bookingUserId ? demoSlots({ nowMs: now, busy: await busyFor(admin, ws, s.bookingUserId), hours: s.hours, leadTz, minutes: s.minutes, previous: st.offered }) : [];
-  const history = await historyFor(admin, ws, 'buyer', id);
-  const avatar = avatarOf(`${said}\n${history.slice(-6000)}`);
-
-  // What each channel would say right now, so the model only picks one that is open.
-  const line = await senderLine(admin, ws, sender);
-  const health = await numberHealth(admin, ws, line);
-  const inbox = reach.email && channels.includes('email') ? await senderInbox(admin, ws, sender) : null;
-  const gateFor = (channel: GateChannel) => channelGate({
-    channel, consent: facts.consent, optedOut: false, tenDlcApproved: s.tenDlcApproved, nowMs: now, leadTz,
-    number: channel === 'sms' ? health : { sentLastHour: 0, paused: null }, emailVerified: facts.emailVerified,
-    ...(channel === 'email' && inbox ? { inbox } : {}),
-  });
-  const open = (ch: Channel) => channels.includes(ch) && (ch === 'sms' || ch === 'rvm' ? reach.phone : ch === 'email' ? reach.email : reach.call);
-  const gateLine = (['sms', 'email', 'call', 'rvm'] as Channel[]).map((ch) => {
-    if (!open(ch)) return `${ch}: not available`;
-    const g = gateFor(ch);
-    return `${ch}: ${g.ok ? 'open now' : `closed (${g.reason})`}`;
-  }).join('; ');
-
-  const system = comprSystemPrompt({ agentName: persona.name, slots: offered, booking: st.booking, run: st.run ?? null, avatar, hot });
-  const user = [
-    `Now: ${nowLabel(now, leadTz)} (their time zone).`,
-    `Touches so far: ${touches} of at most ${maxTouches}.`,
-    `Channels right now: ${gateLine}.`,
-    repliedSince ? `They wrote since your last touch${lastChannel ? ` (by ${lastChannel === 'sms' ? 'text' : 'email'}, answer there)` : ''}:\n${fence('reply', said, 4000)}` : 'No reply since your last touch.',
-    touches === 0 ? 'You have not reached out before: say your first name and that you are with Compr.' : '',
-    st.failed_address ? `Their address ${st.failed_address} could not be run: ask them to double-check the street, city, state and ZIP, or say Alex will run it on the demo.` : '',
-    `Their record and history:\n${history}`,
-  ].filter(Boolean).join('\n\n');
-
-  // No reply to read, not hot, and every channel shut: the model could only say wait, and it would be sent the
-  // whole history to say it. Wait for the soonest channel to open instead (a day when none opens on its own).
-  if (!repliedSince && !hot) {
-    // Email has no hours gate of its own, so without this the setter asked the model what to do every hour overnight.
-    const early = gateDecision({ action: 'email', body: '', subject: '', call_goal: '', next_check_hours: 1, reason: '' }, { nowMs: now, tz: leadTz, lastActionAt: e.last_action_at, repliedSince, touches, maxTouches: Number(e.max_touches ?? MAX_TOUCHES_DEFAULT) });
-    if (early.action === 'wait') {
-      const at = new Date(Date.parse(nextLookAt(now, early.next_check_hours, leadTz)) + jitterMinutes(`${e.id}:${now}`, false) * 60_000).toISOString();
-      await saveState({ next_action_at: at, last_inbound_seen_at: seenAt });
-      await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: `Holding: ${early.reason}. Next look ${at}.`, timeline: false });
-      return 'waits';
-    }
-    const shut = allShut((['sms', 'email', 'call', 'rvm'] as Channel[]).filter(open).map(gateFor));
-    if (shut) {
-      const hours = shut.retryAtMs ? Math.max(1, (shut.retryAtMs - now) / 3_600_000) : 24;
-      const at = new Date(Date.parse(nextLookAt(now, hours, leadTz)) + jitterMinutes(`${e.id}:${now}`, false) * 60_000).toISOString();
-      await saveState({ next_action_at: at, last_inbound_seen_at: seenAt });
-      await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: `No channel is open (${shut.reasons.join('; ')}). Next look ${at}.`, timeline: false });
-      return 'waits';
-    }
-  }
-
-  let d: ComprDecision = { action: 'wait', body: '', subject: '', call_goal: '', address: '', booking: {}, next_check_hours: 24, reason: 'the AI model is not configured (ANTHROPIC_API_KEY)' };
-  let check: MessageCheck | null = null;
-  const replyChannel: 'sms' | 'email' | null = (lastChannel && open(lastChannel) && gateFor(lastChannel).ok) ? lastChannel
-    : open('email') && gateFor('email').ok ? 'email' : open('sms') && gateFor('sms').ok ? 'sms' : null;
-  const bodyChannel = (a: ComprAction): 'sms' | 'email' | 'call' | 'rvm' | null => (a === 'sms' || a === 'email' || a === 'call' || a === 'rvm' ? a : a === 'book' || a === 'handoff' ? replyChannel : null);
-  if (client) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const extra = attempt && check ? `\n\nYour last draft was held and was not sent: ${check.problems.join('; ')}. Write it again without those problems.` : '';
-      d = parseComprDecision(await claudeTool(client, system, COMPR_DECIDE_TOOL, user + extra, 1500, ws));
-      if (hot && !['book', 'handoff', 'finish'].includes(d.action)) d = { ...d, action: 'handoff', reason: `hot: ${hot}${d.reason ? `; ${d.reason}` : ''}` };
-      const ch = bodyChannel(d.action);
-      if (!d.body || !ch || ch === 'call') { check = null; break; }
-      check = checkMessage(d.body, { channel: ch, theySaid: said, runPrices: st.run?.prices ?? [] });
-      if (!check.problems.length) { d.body = check.text; break; }
-    }
-  }
-  if (check?.problems.length && hot && d.action === 'handoff') {
-    // A hot lead goes to Alex now even when the reply could not be written within the rules: no message, just the hand-off.
-    await record(admin, { ...base, channel: 'system', action: 'skipped', status: 'skipped', summary: `Held the hand-off message (${check.problems.join('; ')}); handing to ${BOOKER_NAME} without it.`, detail: { body: d.body }, timeline: false });
-    d = { ...d, body: '' };
-    check = null;
-  }
-  if (check?.problems.length) {
-    // The reply stays unread (last_inbound_seen_at does not move), so the next look answers it again: a hot lead
-    // is still handed to Alex and what they gave toward a booking is still read.
-    await saveState({ next_action_at: new Date(now + 60 * 60_000).toISOString() });
-    await record(admin, { ...base, channel: 'system', action: 'skipped', status: 'skipped', summary: `Held a message that broke the rules: ${check.problems.join('; ')}. Trying again in an hour.`, detail: { body: d.body } });
-    return 'waits';
-  }
-
-  const nextAt = (hours: number, reply = false) => new Date(Date.parse(nextLookAt(now, hours, leadTz)) + jitterMinutes(`${e.id}:${now}`, reply) * 60_000).toISOString();
-  /** Send the body on a channel after the gate; the communication id, or why not. */
-  const deliver = async (ch: 'sms' | 'email', body: string, subject: string): Promise<{ ok: true; comm: number | null } | { ok: false; reason: string; retryAtMs: number | null; optedOut?: boolean }> => {
-    const g = gateFor(ch);
-    if (!g.ok) return { ok: false, reason: g.reason, retryAtMs: g.retryAtMs, optedOut: g.code === 'opted_out' };
-    if (ch === 'sms') {
-      const { count: textedBefore } = await admin.from('ai_agent_actions').select('id', { count: 'exact', head: true }).eq('enrollment_id', e.id).eq('action', 'sms_sent').eq('status', 'done');
-      const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: null, buyer_id: id }, textedBefore ? body : withOptOut(body), sender, { contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, 'buyer', id, rec.phone) });
-      return sent.ok ? { ok: true, comm: sent.communication_id ?? null } : { ok: false, reason: sent.reason, retryAtMs: now + 6 * 3_600_000, optedOut: /opted out/.test(sent.reason) };
-    }
-    const r = await sendComprEmail(admin, ws, sender, rec, { subject, body }, persona, s, facts.emailVerified);
-    return r.ok ? { ok: true, comm: r.communicationId } : { ok: false, reason: r.reason, retryAtMs: now + r.retryHours * 3_600_000 };
-  };
-
-  switch (d.action) {
-    case 'wait': {
-      await saveState({ next_action_at: nextAt(d.next_check_hours), last_inbound_seen_at: seenAt });
-      await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: d.reason || 'Waiting.', timeline: false });
-      return 'waits';
-    }
-    case 'finish': {
-      await end('done', d.reason || 'nothing more to do');
-      await save({ last_inbound_seen_at: seenAt });
-      await record(admin, { ...base, channel: 'system', action: 'finished', summary: d.reason || 'Done.' });
-      return 'finished';
-    }
-    case 'run_address': {
-      const a = findAddress(d.address);
-      if (!a || (st.runs ?? 0) >= COMPR_MAX_RUNS) {
-        await saveState({ next_action_at: new Date(now + 2 * 60_000).toISOString(), last_inbound_seen_at: seenAt }, { failed_address: a ? null : d.address || 'the address they gave' });
-        return 'waits';
-      }
-      const r = await comprRun(ws, id, a);
-      const line2 = `${a.street}, ${a.city}, ${a.state} ${a.zip}`.trim();
-      if (r.ok) {
-        await saveState({ next_action_at: new Date(now + 60_000).toISOString() }, { run: { address: line2, summary: r.summary, reportUrl: r.reportUrl, prices: r.prices, at: new Date().toISOString() }, runs: (st.runs ?? 0) + 1 });
-        await record(admin, { ...base, channel: 'system', action: 'compr_run', summary: `Ran ${line2}: ${r.summary}${r.reportUrl ? ` ${r.reportUrl}` : ''}` });
-      } else {
-        await saveState({ next_action_at: new Date(now + (r.retry ? 3 : 1) * 60_000).toISOString() }, r.retry ? {} : { failed_address: line2 });
-        await record(admin, { ...base, channel: 'system', action: 'compr_run', status: r.retry ? 'skipped' : 'failed', summary: `Could not run ${line2}: ${r.reason}.`, timeline: !r.retry });
-      }
-      return 'waits';
-    }
-    case 'book': {
-      const merged: Partial<BookingAsk> = { ...st.booking, ...Object.fromEntries(Object.entries(d.booking).filter(([, v]) => v)) };
-      const ok = bookingCheck(merged, offered);
-      if (!ok.ok) {
-        // Not enough to book yet: what they gave is kept, and the message (asking for the rest) goes out like any reply.
-        if (!d.body || !replyChannel) {
-          await saveState({ next_action_at: nextAt(1, true), last_inbound_seen_at: seenAt }, { booking: merged, offered });
-          await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: `Not booked yet, missing ${ok.missing.join(', ')}.`, timeline: false });
-          return 'waits';
-        }
-        d = { ...d, action: replyChannel };
-        st.booking = merged; st.offered = offered;
-        break;
-      }
-      const made = await comprBook(admin, ws, agent, rec, ok.booking, s, rec.phone);
-      if (!made.ok) {
-        await saveState({ next_action_at: new Date(now + 2 * 60_000).toISOString(), last_inbound_seen_at: seenAt }, { booking: { ...merged, starts_at: undefined }, offered: [] });
-        await record(admin, { ...base, channel: 'system', action: 'failed', status: 'failed', summary: `Could not book ${ok.booking.starts_at}: ${made.reason}. Offering new times.` });
-        return 'waits';
-      }
-      const label = spokenSlot(Date.parse(ok.booking.starts_at), now, leadTz);
-      await tellBooker(admin, ws, s.bookingUserId, rec, {
-        title: `Compr demo booked: ${ok.booking.name}, ${label}`, priority: 'high', due: ok.booking.starts_at, key: `compr-book:${e.id}:${ok.booking.starts_at}`,
-        lines: [`${agent.name} booked ${ok.booking.name} for ${label} (${s.minutes} minutes).`, `Email: ${ok.booking.email}`, rec.phone ? `Phone: ${prettyPhone(rec.phone)}` : '', `Deal to run: ${ok.booking.deal}`, st.run ? `Ran ${st.run.address}: ${st.run.summary}` : '', hot ? `Hot: ${hot}.` : ''],
-      });
-      await record(admin, { ...base, channel: 'system', action: 'appointment_booked', summary: `Booked a ${s.minutes}-minute demo with ${BOOKER_NAME} for ${label}: ${ok.booking.name}, ${ok.booking.email}, ${ok.booking.deal}.`, detail: { appointment_id: made.id, starts_at: ok.booking.starts_at } });
-      if (d.body && replyChannel) {
-        const sent = await deliver(replyChannel, d.body, 'Your Compr demo');
-        if (sent.ok) await record(admin, { ...base, channel: replyChannel, action: replyChannel === 'sms' ? 'sms_sent' : 'email_sent', summary: `"${d.body}"`, communicationId: sent.comm });
-      }
-      await end('done', `booked: demo ${label}`);
-      await save({ last_inbound_seen_at: seenAt, compr: { ...st, booking: ok.booking, offered: [] } });
-      return 'finished';
-    }
-    case 'handoff': {
-      if (d.body && replyChannel) {
-        const sent = await deliver(replyChannel, d.body, 'Alex will reach out');
-        if (sent.ok) await record(admin, { ...base, channel: replyChannel, action: replyChannel === 'sms' ? 'sms_sent' : 'email_sent', summary: `"${d.body}"`, communicationId: sent.comm });
-      }
-      const why = hot ?? d.reason ?? 'ready to talk';
-      await tellBooker(admin, ws, s.bookingUserId ?? sender, rec, {
-        title: `Call ${rec.name || 'this lead'} now${rec.phone ? ` · ${prettyPhone(rec.phone)}` : ''}: hot Compr lead`, priority: 'Urgent', due: new Date().toISOString(), key: `compr-hot:${e.id}:${seenAt}`,
-        lines: [`${rec.name || 'This lead'} is hot: ${why}.`, said ? `They said: "${said.replace(/\s+/g, ' ').slice(0, 220)}"` : '', rec.email ? `Email: ${rec.email}` : '', st.run ? `Ran ${st.run.address}: ${st.run.summary}` : '', offered.length ? `Open times we could offer: ${offered.map((o) => o.label).join(' or ')}.` : '', `${agent.name} has stopped; the conversation is on their record.`],
-      });
-      await end('done', `handed to ${BOOKER_NAME}: ${why}`);
-      await save({ last_inbound_seen_at: seenAt });
-      await record(admin, { ...base, channel: 'system', action: 'handoff', summary: `Hot, handed to ${BOOKER_NAME} now: ${why}.` });
-      return 'finished';
-    }
-  }
-
-  // A text, an email, a call or a voicemail: the shared spacing and touch cap (in their zone), then the Compr gate.
-  const shared = gateDecision({ action: d.action as Channel, body: d.body, subject: d.subject, call_goal: d.call_goal, next_check_hours: d.next_check_hours, reason: d.reason }, { nowMs: now, tz: leadTz, lastActionAt: e.last_action_at, repliedSince, touches, maxTouches });
-  if (shared.action === 'finish') { await end('done', shared.reason); await record(admin, { ...base, channel: 'system', action: 'finished', summary: shared.reason }); return 'finished'; }
-  if (shared.action === 'wait') {
-    await saveState({ next_action_at: nextAt(shared.next_check_hours), last_inbound_seen_at: seenAt }, { offered });
-    await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: shared.reason, timeline: false });
-    return 'waits';
-  }
-  const keep = { offered, booking: st.booking };
-  if (d.action === 'call') {
-    const g = gateFor('call');
-    if (!g.ok) {
-      await saveState({ next_action_at: g.retryAtMs ? new Date(g.retryAtMs).toISOString() : nextAt(24), last_inbound_seen_at: seenAt }, keep);
-      await record(admin, { ...base, channel: 'call', action: 'call_placed', status: 'skipped', summary: `Call not placed: ${g.reason}.`, timeline: false });
-      return 'waits';
-    }
-    const from = agent.live?.channels.phone_number_id ? await callerNumberFor(admin, ws, rec.phone, agent.live.channels.phone_number_id) : null;
-    const h = await numberHealth(admin, ws, from?.phone ?? null);
-    if (h.paused) {
-      await saveState({ next_action_at: nextAt(6), last_inbound_seen_at: seenAt }, keep);
-      await record(admin, { ...base, channel: 'call', action: 'call_placed', status: 'skipped', summary: `Call not placed: the number ${from?.phone ?? ''} is paused (${h.paused}).` });
-      return 'waits';
-    }
-    const r = await placeCall(admin, ws, agent, rec, { action: 'call', body: '', subject: '', call_goal: d.call_goal || 'Ask what they are working on and book a 15-minute demo with Alex.', next_check_hours: d.next_check_hours, reason: d.reason }, persona, { leadWindowChecked: true });
-    if (!r.ok) {
-      await saveState({ next_action_at: nextAt(r.retryHours), last_inbound_seen_at: seenAt }, keep);
-      await record(admin, { ...base, channel: 'call', action: 'call_placed', status: callStatus(r), summary: `Call not placed: ${r.reason}.` });
-      if (r.deadNumber?.justNow) await flagDeadNumber(admin, ws, rec, agent.name, r.deadNumber.phone);
-      if (r.stop) { await end('stopped', r.reason); return 'stopped'; }
-      return 'failed';
-    }
-    await saveState({ touches: touches + 1, last_action_at: new Date().toISOString(), next_action_at: nextAt(d.next_check_hours), last_inbound_seen_at: seenAt }, keep);
-    await record(admin, { ...base, channel: 'call', action: 'call_placed', summary: `Calling ${rec.phone}: ${d.call_goal}\n\nWhy: ${d.reason}`, conversationId: r.conversationId, detail: { from_number: r.from.phone } });
-    return 'calls';
-  }
-  if (d.action === 'rvm') {
-    if (await rvmRecently(admin, ws, rec.kind, id, now)) {
-      await saveState({ next_action_at: nextAt(24), last_inbound_seen_at: seenAt }, keep);
-      await record(admin, { ...base, channel: 'system', action: 'waited', status: 'skipped', summary: `A voicemail went out in the last ${RVM_GAP_DAYS} days; waiting.`, timeline: false });
-      return 'waits';
-    }
-    const g = gateFor('rvm');
-    const r = g.ok ? await dropVoicemail(admin, ws, rec, d.body, sender) : { ok: false as const, reason: g.reason };
-    if (!r.ok) {
-      await saveState({ next_action_at: !g.ok && g.retryAtMs ? new Date(g.retryAtMs).toISOString() : nextAt(6), last_inbound_seen_at: seenAt }, keep);
-      await record(admin, { ...base, channel: 'rvm', action: 'rvm_sent', status: g.ok ? 'failed' : 'skipped', summary: `Voicemail not queued: ${r.reason}.`, detail: { body: d.body }, timeline: g.ok });
-      return g.ok ? 'failed' : 'waits';
-    }
-    await saveState({ touches: touches + 1, last_action_at: new Date().toISOString(), next_action_at: nextAt(d.next_check_hours), last_inbound_seen_at: seenAt }, keep);
-    await record(admin, { ...base, channel: 'rvm', action: 'rvm_sent', summary: `"${d.body}"\n\nWhy: ${d.reason}`, detail: { body: d.body, rvm_drop_id: r.dropId, library_id: r.libraryId } });
-    return 'voicemails';
-  }
-  const ch = d.action as 'sms' | 'email';
-  const sent = await deliver(ch, d.body, d.subject);
-  if (!sent.ok) {
-    await saveState({ next_action_at: sent.retryAtMs ? new Date(sent.retryAtMs).toISOString() : nextAt(6), last_inbound_seen_at: seenAt, ...(sent.optedOut && ch === 'sms' ? { channels: channels.filter((x) => x !== 'sms').length ? channels.filter((x) => x !== 'sms') : channels } : {}) }, keep);
-    await record(admin, { ...base, channel: ch, action: ch === 'sms' ? 'sms_sent' : 'email_sent', status: 'skipped', summary: `${ch === 'sms' ? 'Text' : 'Email'} not sent: ${sent.reason}.`, detail: { body: d.body }, timeline: false });
-    return 'waits';
-  }
-  await saveState({ touches: touches + 1, last_action_at: new Date().toISOString(), next_action_at: nextAt(d.next_check_hours), last_inbound_seen_at: seenAt }, keep);
-  await record(admin, { ...base, channel: ch, action: ch === 'sms' ? 'sms_sent' : 'email_sent', summary: `${ch === 'email' ? `Subject: ${d.subject}\n\n` : ''}"${d.body}"\n\nWhy: ${d.reason}`, detail: { body: d.body }, communicationId: sent.comm });
-  return ch === 'sms' ? 'texts' : 'emails';
 }
 
 // ---- AI Autopilot (migration 146) -------------------------------------------------------------
@@ -2397,7 +1839,7 @@ async function speedTouch(admin: SupabaseClient, i: {
     const kind = inCallWindow(now, tz, s.speed.window) ? 'first' : 'after_hours';
     if (kind === 'first' || s.speed.after_hours_text) {
       const body = withOptOut(speedText(kind, who));
-      const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: id }, body, sender, { contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, 'seller', id, rec.phone) });
+      const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: id }, body, sender, { dnc: false, contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, 'seller', id, rec.phone) });
       if (sent.ok) {
         await record(admin, { ...base, channel: 'sms', action: 'sms_sent', summary: `"${body}"\n\nWhy: speed to lead, ${kind === 'first' ? 'the first touch' : 'after hours; the call follows when the window opens'}.`, detail: { body, program: 'speed' }, communicationId: sent.communication_id ?? null });
         const phase = kind === 'after_hours' && ft.later === 'call' ? 'call_at_open' : 'followup';
@@ -2520,7 +1962,7 @@ async function speedPhase(admin: SupabaseClient, i: {
     const { count: before } = await admin.from('ai_agent_actions').select('id', { count: 'exact', head: true }).eq('enrollment_id', e.id).eq('action', 'sms_sent').eq('status', 'done');
     const plain = speedText(kind, who);
     const body = before ? plain : withOptOut(plain);
-    const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: rec.id }, body, sender, { contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, 'seller', rec.id, rec.phone) });
+    const sent = await textRecipient(admin, { workspace_id: ws, created_by: sender }, { phone: rec.phone, seller_id: rec.id }, body, sender, { dnc: false, contractsLine: false, fromPhoneNumberId: await aiTextLine(admin, ws, sender, 'seller', rec.id, rec.phone) });
     if (!sent.ok) {
       await record(admin, { ...base, channel: 'sms', action: 'sms_sent', status: 'failed', summary: `Text not sent: ${sent.reason}.`, detail: { body, program: 'speed' } });
       if (/quiet hours/.test(sent.reason) || sent.reason === BLACKLIST_UNREAD) {
@@ -2619,7 +2061,8 @@ async function reactivateRun(admin: SupabaseClient, onlyWs: number | null): Prom
     let n = 0;
     for (const c of (cands ?? []) as Any[]) {
       if (n >= room) break;
-      const el = reactivationEligible({ ...c, enrolled: false, reactivated_before: false }, s, { dnc: isDoNotEngage({ tags: c.tags }), nowMs: now });
+      if (await askedToStop(admin, ws, { sellerId: Number(c.id), phone: c.phone, email: c.email })) { tally.skipped++; continue; }
+      const el = reactivationEligible({ ...c, enrolled: false, reactivated_before: false }, s, { dnc: isBlacklisted({ tags: c.tags }), nowMs: now });
       if (!el.ok) { tally.skipped++; continue; }
       const { data: lead, error: lErr } = await admin.from('ai_autopilot_leads').insert({ workspace_id: ws, seller_id: c.id, program: 'reactivation', status: 'enrolled', lead_created_at: c.created_at, agent_key: agent.agent_key, detail: { list: el.list, stage: c.lead_stage, last_touch_at: c.last_touch_at } }).select('id').maybeSingle();
       if (lErr || !lead) { tally.skipped++; continue; }

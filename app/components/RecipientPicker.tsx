@@ -21,11 +21,11 @@ export function KindBadge({ kind }: { kind: Contact['kind'] }) {
   return <span style={{ fontSize: '11px', fontWeight: 700, color: c.color, background: c.bg, borderRadius: '999px', padding: '2px 7px', flex: 'none' }}>{KIND_LABEL[kind]}</span>;
 }
 
-export function RecipientPicker({ workspaceId, value, onChange, onPick, linked, onUnlink, placeholder = 'Name — or search People, Buyers, team', style, autoFocus, kinds }: {
+export function RecipientPicker({ workspaceId, value, onChange, onPick, linked, onUnlink, placeholder = 'Name — or search People, Buyers, team', style, autoFocus, kinds, label }: {
   workspaceId: number; value: string; onChange: (name: string) => void; onPick: (c: Contact) => void;
   /** "People", "Buyers"… when this recipient is linked to a record. */
   linked?: string | null; onUnlink?: () => void;
-  placeholder?: string; style?: React.CSSProperties; autoFocus?: boolean;
+  placeholder?: string; style?: React.CSSProperties; autoFocus?: boolean; label?: string;
   /** Limit the kinds offered (approvers: the team). */
   kinds?: Contact['kind'][];
 }) {
@@ -48,8 +48,10 @@ export function RecipientPicker({ workspaceId, value, onChange, onPick, linked, 
   const pick = (c: Contact) => { onPick(c); setOpen(false); setQ(''); };
 
   return (
-    <div style={{ position: 'relative', minWidth: 0, ...style }}>
+    <div className="recipient-picker" style={{ position: 'relative', minWidth: 0, ...style }}>
+      {label ? <label className="sg-label" htmlFor={`${listId}-input`}>{label}</label> : null}
       <input
+        id={`${listId}-input`}
         value={value}
         autoFocus={autoFocus}
         onChange={(e) => { onChange(e.target.value); setQ(e.target.value); setOpen(true); setActive(0); }}
@@ -67,15 +69,16 @@ export function RecipientPicker({ workspaceId, value, onChange, onPick, linked, 
         aria-expanded={shown.length > 0}
         aria-controls={listId}
         aria-autocomplete="list"
-        style={{ width: '100%', height: '34px', padding: linked ? '0 78px 0 10px' : '0 10px', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '9px', fontSize: '13px', outline: 0, background: 'var(--canvas, #fafafa)', color: 'var(--ink, #18181b)' }}
+        aria-label={label ? undefined : 'Recipient name or search contacts'}
+        style={{ width: '100%', height: '34px', boxSizing: 'border-box', padding: linked ? '0 78px 0 10px' : '0 10px', border: '1px solid var(--sg-control-line, var(--divider, #e4e4e7))', borderRadius: '9px', fontSize: 'var(--recipient-picker-font-size, 13px)', background: 'var(--sg-paper, var(--canvas, #fafafa))', color: 'var(--sg-ink, var(--ink, #18181b))' }}
       />
       {linked ? (
-        <button type="button" onClick={onUnlink} title={`Linked to ${linked}. Click to unlink.`} style={{ position: 'absolute', right: '6px', top: '7px', height: '20px', padding: '0 7px', border: 0, borderRadius: '999px', background: 'var(--mint-dim, #e7f8f1)', color: 'var(--tx-mint, #0a8560)', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
+        <button type="button" onClick={onUnlink} title={`Linked to ${linked}. Click to unlink.`} style={{ position: 'absolute', right: '6px', bottom: '5px', height: '24px', padding: '0 7px', border: 0, borderRadius: '999px', background: 'var(--mint-dim, #e7f8f1)', color: 'var(--tx-mint, #0a8560)', fontSize: '10.5px', fontWeight: 700, cursor: 'pointer' }}>
           {linked} ×
         </button>
       ) : null}
       {shown.length ? (
-        <ul id={listId} role="listbox" style={{ position: 'absolute', left: 0, right: 0, top: '38px', zIndex: 30, margin: 0, padding: '4px', listStyle: 'none', background: 'var(--surface, #fff)', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '10px', boxShadow: '0 12px 32px rgba(0,0,0,.14)', maxHeight: '280px', overflow: 'auto', minWidth: '280px' }}>
+        <ul id={listId} role="listbox" style={{ position: 'absolute', left: 0, right: 0, top: 'calc(100% + 4px)', zIndex: 30, margin: 0, padding: '4px', listStyle: 'none', background: 'var(--surface, #fff)', border: '1px solid var(--divider, #e4e4e7)', borderRadius: '10px', boxShadow: '0 12px 32px rgba(0,0,0,.14)', maxHeight: '280px', overflow: 'auto' }}>
           {shown.map((c, i) => (
             <li
               key={`${c.kind}:${c.id}`}

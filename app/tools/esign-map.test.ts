@@ -1,6 +1,11 @@
 // Native e-sign field mapping. Run: npx tsx tools/esign-map.test.ts
 import assert from 'node:assert/strict';
-import { buildTokens, fill, mappedFromRecord, partySigner } from '../supabase/functions/_shared/esign-map';
+import { buildTokens, canSignOffline, fill, mappedFromRecord, offlineSignatureLines, partySigner } from '../supabase/functions/_shared/esign-map';
+
+const signatureLines = '{{ sign:Seller }}\r\n{{sign:company}}\r\n';
+assert.equal(offlineSignatureLines(signatureLines, [{ role: 'seller', label: 'Seller' }]), '{{offline-sign:Seller|Seller}}\r\n{{sign:company}}\r\n');
+assert.equal(offlineSignatureLines(signatureLines, []), signatureLines);
+assert.deepEqual(['seller', 'seller2', 'buyer', 'company'].map(canSignOffline), [true, true, true, false]);
 
 const company = { name: 'Acme Homes', legal: 'Acme Homes LLC', address: '1 Main', signer: 'Casey', email: 'tc@acmehomes.com', phone: '555', escrow: 'Acme Homes Escrow' };
 const tokens = buildTokens({
@@ -37,5 +42,9 @@ assert.equal(s2.name, 'Jon Mitchell');
 assert.equal(s2.email, 'jon@example.com');
 const absent = partySigner({ role: 'seller2', label: 'Seller 2', party: 'seller2', optional: true }, { company });
 assert.equal(absent.name, null);
+// A role no record fills is optional, unless the template says it must sign (saved from a one-off document).
+assert.equal(partySigner({ role: 'escrow', label: 'Escrow', optional: true }, { company }).optional, true);
+assert.equal(partySigner({ role: 'morgan', label: 'Acme Holdings LLC', party: 'other', optional: false }, { company }).optional, false);
+assert.equal(partySigner({ role: 'agent', label: 'Agent' }, { company }).optional, true);
 
 console.log('esign-map.test.ts ok');

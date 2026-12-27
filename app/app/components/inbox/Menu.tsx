@@ -6,7 +6,7 @@
 // closes it, arrows move between the items.
 
 import React, { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Check } from 'lucide-react';
+import { Check } from '@/lib/icons';
 
 export type MenuItem = {
   label: string;

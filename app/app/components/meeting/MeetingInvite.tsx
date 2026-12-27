@@ -12,6 +12,7 @@
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useFocusTrap } from '@/app/components/record/useModal';
+import { AlertTriangle, Calendar, Copy, Video } from '@/lib/icons';
 import { supabase } from '@/lib/supabase';
 import { openReach } from '@/app/components/record/reach';
 import { GX_CSS, ICON, INK, INK_2, Icon, LINE, MUTED, HAIR, RED, SHADOW, Field, Pill, Toggle, btn, input } from '@/components/kit/parts';
@@ -79,11 +80,8 @@ export function MeetingInviteHost({ workspaceId, company, repName, isMobile, can
   );
 }
 
-const CAL_ICON = 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z';
-const VIDEO_ICON = 'm16 13 5.2 3.1a.5.5 0 0 0 .8-.4V8.3a.5.5 0 0 0-.8-.4L16 11M4 6h10a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z';
-const ALERT_ICON = 'M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z';
 
-export const CalendarIcon = ({ size = 14 }: { size?: number }) => <Icon d={CAL_ICON} size={size} />;
+export const CalendarIcon = ({ size = 14 }: { size?: number }) => <Icon d={Calendar} size={size} />;
 
 const MI_CSS = `${GX_CSS}
 [data-mi] input[type=date],[data-mi] input[type=time],[data-mi] input[type=email],[data-mi] input[type=tel],[data-mi] textarea{font:inherit;font-size:13px;color:${INK};font-variant-numeric:tabular-nums}
@@ -194,7 +192,7 @@ export function MeetingInviteModal({ target, workspaceId, company, repName, book
       <div ref={box} role="dialog" aria-modal="true" aria-labelledby="mi-title" data-mi-card data-sheet={isMobile ? '' : undefined}
         style={{ background: 'var(--surface, #fff)', width: isMobile ? '100%' : 'min(520px, 100%)', maxHeight: isMobile ? '94dvh' : '90vh', borderRadius: isMobile ? '16px 16px 0 0' : '14px', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: SHADOW.lg, color: INK }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '14px 16px 12px', borderBottom: `1px solid ${HAIR}` }}>
-          <span aria-hidden style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--c-action-soft, #e7f5ef)', color: 'var(--tx-mint, #0a8560)', display: 'grid', placeItems: 'center', flex: 'none' }}><Icon d={VIDEO_ICON} size={16} /></span>
+          <span aria-hidden style={{ width: 32, height: 32, borderRadius: 8, background: 'var(--c-action-soft, #e7f5ef)', color: 'var(--tx-mint, #0a8560)', display: 'grid', placeItems: 'center', flex: 'none' }}><Icon d={Video} size={16} /></span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id="mi-title" style={{ margin: 0, fontSize: '15px', fontWeight: 700, letterSpacing: '-0.015em', lineHeight: 1.2 }}>Send meeting invite</h2>
             <div style={{ fontSize: '12px', color: MUTED, marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={target.name}>
@@ -286,7 +284,7 @@ export function MeetingInviteModal({ target, workspaceId, company, repName, book
 
               {phase.kind === 'error' ? (
                 <div role="alert" style={{ display: 'flex', gap: '8px', alignItems: 'flex-start', padding: '10px 12px', borderRadius: 8, background: 'var(--tint-red, #fef2f2)', border: '1px solid var(--tint-red-2, #fecaca)', color: RED, fontSize: '12.5px', lineHeight: 1.45 }}>
-                  <span style={{ flex: 'none', marginTop: 1 }}><Icon d={ALERT_ICON} size={14} /></span>
+                  <span style={{ flex: 'none', marginTop: 1 }}><Icon d={AlertTriangle} size={14} /></span>
                   <span style={{ minWidth: 0 }}>{phase.message}</span>
                 </div>
               ) : null}
@@ -332,12 +330,12 @@ function Sent({ result, name, onClose }: { result: InviteResult; name: string; o
         </div>
         {result.meet_link ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '8px 8px 8px 12px', borderRadius: 8, border: `1px solid ${LINE}` }}>
-            <span style={{ color: 'var(--tx-mint, #0a8560)', flex: 'none', display: 'inline-flex' }}><Icon d={VIDEO_ICON} size={15} /></span>
+            <span style={{ color: 'var(--tx-mint, #0a8560)', flex: 'none', display: 'inline-flex' }}><Icon d={Video} size={15} /></span>
             <a href={result.meet_link} target="_blank" rel="noreferrer" style={{ flex: 1, minWidth: 0, fontSize: '13px', color: 'var(--tx-mint, #0a8560)', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', textUnderlineOffset: 2 }}>
               {result.meet_link.replace(/^https?:\/\//, '')}
             </a>
             <button type="button" onClick={() => void copy()} style={{ ...btn('ghost', true) }} aria-label="Copy the Meet link">
-              <Icon d={copied ? ICON.check : 'M8 8h12v12H8zM4 16V4h12'} size={13} />{copied ? 'Copied' : 'Copy'}
+              <Icon d={copied ? ICON.check : Copy} size={13} />{copied ? 'Copied' : 'Copy'}
             </button>
           </div>
         ) : null}
@@ -349,7 +347,7 @@ function Sent({ result, name, onClose }: { result: InviteResult; name: string; o
           ))}
           {result.warnings.map((w) => (
             <li key={w} style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '12.5px', color: 'var(--tx-amber, #b45309)', lineHeight: 1.45 }}>
-              <span style={{ display: 'inline-flex', marginTop: 1 }}><Icon d={ALERT_ICON} size={14} /></span>{w}
+              <span style={{ display: 'inline-flex', marginTop: 1 }}><Icon d={AlertTriangle} size={14} /></span>{w}
             </li>
           ))}
         </ul>

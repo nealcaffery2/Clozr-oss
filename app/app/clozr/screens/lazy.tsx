@@ -2,7 +2,7 @@
 //
 // The shell used to import all 26 screens up front, so /app shipped them in
 // one 4 MB chunk (1.16 MB gzipped) that had to download and parse before the
-// first row drew, including Genius maps, Import, Settings and the leaderboard
+// first row drew, including maps, Import, Settings and the leaderboard
 // that most sessions never open. Each screen is now its own chunk: the shell
 // and the screen in view load first, and the rest are fetched while the
 // browser is idle, so moving between screens is still instant from the
@@ -12,6 +12,7 @@
 import { lazy, type FunctionComponent } from 'react';
 import { SkeletonRows } from '@/components/ds/Skeleton';
 import { routeAt } from '@/lib/routes';
+import { parseSlugPath } from '@/lib/slug-links';
 import { canSee, landingFor, type Role } from '@/lib/team';
 
 type Loader = () => Promise<unknown>;
@@ -43,7 +44,8 @@ const loaders = {
   settings: () => import('./Settings'),
   plans: () => import('./ActionPlans'),
   automations: () => import('./Automations'),
-  dealMachine: () => import('./DealMachine'),
+  propertySearch: () => import('./MapSearch'),
+  offerBot: () => import('./OfferBot'),
   campaigns: () => import('./Campaigns'),
 } satisfies Record<string, Loader>;
 
@@ -87,7 +89,8 @@ export const Coaching = screen(loaders.coaching, 'Coaching');
 export const Settings = screen(loaders.settings, 'Settings');
 export const ActionPlans = screen(loaders.plans, 'ActionPlans');
 export const Automations = screen(loaders.automations, 'Automations');
-export const DealMachine = screen(loaders.dealMachine, 'DealMachine');
+export const MapSearch = screen(loaders.propertySearch, 'MapSearch');
+export const OfferBot = screen(loaders.offerBot, 'OfferBot');
 export const Campaigns = screen(loaders.campaigns, 'Campaigns');
 
 /**
@@ -132,9 +135,10 @@ export function preloadScreens(current: string) {
  */
 export function bootScreen(where: string, role: Role | null | undefined): keyof typeof loaders | null {
   const at = routeAt(where);
+  const slug = at.base === '/app' ? parseSlugPath(where.split(/[?#]/, 1)[0]) : null;
   // An address that names no screen reads as a screen with no chunk: nothing
   // extra for a role that sees every screen, the landing for one that doesn't.
-  const want = at.route?.screen ?? (at.bare ? null : '?');
+  const want = slug ? (slug.kind === 'submission' ? 'person' : slug.kind === 'deal' ? 'dealSheet' : 'buyer') : at.route?.screen ?? (at.bare ? null : '?');
   if (want && (!role || canSee(role, want))) return Object.prototype.hasOwnProperty.call(loaders, want) ? want as keyof typeof loaders : null;
   return role ? landingFor(role) : null;
 }

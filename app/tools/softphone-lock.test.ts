@@ -51,11 +51,11 @@ let now = 1_000_000;
 const clock = () => now;
 let lost = 0;
 const first = createSoftphoneLock({
-  tabId: 'first', now: clock, storage, channel: channel(), heartbeatMs: null, staleMs: 8_000,
+  tabId: 'first', now: clock, storage, channel: channel(), heartbeatMs: null, locks: null, staleMs: 8_000,
   onLost: () => { lost += 1; },
 });
 const second = createSoftphoneLock({
-  tabId: 'second', now: clock, storage, channel: channel(), heartbeatMs: null, staleMs: 8_000,
+  tabId: 'second', now: clock, storage, channel: channel(), heartbeatMs: null, locks: null, staleMs: 8_000,
 });
 
 eq('the first tab takes the phone', first.tryHold(), 'ok');

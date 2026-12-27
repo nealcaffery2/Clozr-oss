@@ -27,7 +27,7 @@
  *   bulk_tick         { bulk_send_id? }                          process up to 20 queued rows (also called by cron)
  *   verify            { contract_id }                            hash chain + stored PDF check
  *   timeline          { contract_id }                            events + deliveries + comments merged, for the tracker
- *   pandadoc_backfill { page?: number }                          owner/admin: page through ALL PandaDoc documents (contracts.sync stops at 100)
+ *   comment_resolve   { contract_id, comment_id, resolved? }      settle (or reopen with resolved: false) a change a signer asked for
  */
 import 'jsr:@supabase/functions-js/edge-runtime.d.ts';
 import { createClient, type SupabaseClient } from 'jsr:@supabase/supabase-js@2';
@@ -37,8 +37,6 @@ import { createPdfContract } from '../_shared/pdf-contracts.ts';
 import { delegateRecipient, dispatchSend, loadRecipients } from '../_shared/docs-flow.ts';
 import { publishContract } from '../_shared/contract-webhooks.ts';
 import { clampRect } from '../_shared/pdf-fields.ts';
-import { filedWorkspaces, pd } from '../_shared/pandadoc.ts';
-import { belongsElsewhere } from '../_shared/pandadoc-match.ts';
 import { safeOrigin } from '../_shared/parity/security.ts';
 import { notifyVoided } from '../_shared/parity/notify.ts';
 import { verifyContract } from '../_shared/parity/certificate.ts';
@@ -90,9 +88,8 @@ Deno.serve(async (req) => {
   if (!auth?.user) return json({ error: 'Sign in first.' }, 401);
   const ws = Number(b.workspace_id);
   if (!Number.isFinite(ws)) return json({ error: 'workspace_id is required' }, 400);
-  const templateAction = ['template_settings', 'template_fields_save', 'anchor_place', 'pandadoc_backfill'].includes(b.action);
+  const templateAction = ['template_settings', 'template_fields_save', 'anchor_place'].includes(b.action);
   if (!(await roleOk(user, ws, templateAction ? ADMINS : WRITERS))) return json({ error: 'You do not have access to documents in this workspace.' }, 403);
-
   const origin = safeOrigin(b.origin, req.headers.get('origin'));
   // The hop the nearest proxy appended (security.ts clientIp), never the client-supplied first
   // X-Forwarded-For value: this address goes on the signature block, certificate and audit trail.
@@ -404,6 +401,18 @@ ${row.message}` : ''}` : (row.message ?? null);
         if (!row) return json({ error: 'not found' }, 404);
         return json(await verifyContract(admin, { id: row.id }));
       }
+      // ------------------------------------------------------------ comment_resolve
+      // Settle (or reopen) a change a signer asked for. Their marks have no author_user_id,
+      // so the comments RLS would leave this to owners and admins; any writer may settle one.
+      case 'comment_resolve': {
+        const row = await loadContract(admin, ws, b.contract_id);
+        if (!row) return json({ error: 'not found' }, 404);
+        const { error } = await admin.from('contract_comments').update({ resolved_at: b.resolved === false ? null : new Date().toISOString() })
+          .eq('id', Number(b.comment_id)).eq('contract_id', row.id);
+        if (error) return json({ error: error.message }, 500);
+        return json({ ok: true });
+      }
+
       case 'timeline': {
         const row = await loadContract(admin, ws, b.contract_id);
         if (!row) return json({ error: 'not found' }, 404);
@@ -415,27 +424,6 @@ ${row.message}` : ''}` : (row.message ?? null);
           admin.from('contract_attachments').select('id, signer_id, field_id, label, content_type, byte_size, created_at').eq('contract_id', row.id).order('id'),
         ]);
         return json({ events: ev.data ?? [], deliveries: dl.data ?? [], comments: cm.data ?? [], revisions: rv.data ?? [], attachments: at.data ?? [], recipients: await loadRecipients(admin, row.id) });
-      }
-
-      // ------------------------------------------ PandaDoc full backfill
-      case 'pandadoc_backfill': {
-        const page = Math.max(1, Number(b.page ?? 1));
-        const list = await pd<{ results: Any[] }>('GET', `/documents?count=100&page=${page}&order_by=date_created`);
-        let upserted = 0;
-        // The PandaDoc key is shared by every workspace: leave documents filed elsewhere alone.
-        const filed = await filedWorkspaces(admin, (list.results ?? []).map((d) => String(d.id)));
-        for (const d of list.results ?? []) {
-          if (belongsElsewhere(d, ws, filed.get(String(d.id)) ?? [])) continue;
-          const { data: existing } = await admin.from('contracts').select('id').eq('workspace_id', ws).eq('pandadoc_id', d.id).maybeSingle();
-          const patch = {
-            workspace_id: ws, provider: 'pandadoc', pandadoc_id: d.id, name: d.name, status: String(d.status ?? '').replace(/^document\./, '') || 'draft',
-            sent_at: d.date_sent ?? null, completed_at: d.date_completed ?? null, expires_at: d.expiration_date ?? null,
-          };
-          if (existing) await admin.from('contracts').update(patch).eq('id', existing.id);
-          else await admin.from('contracts').insert({ ...patch, kind: guessKind(String(d.name)) });
-          upserted++;
-        }
-        return json({ ok: true, page, upserted, next_page: (list.results?.length ?? 0) === 100 ? page + 1 : null });
       }
 
       default: return json({ error: 'unknown action' }, 400);

@@ -13,10 +13,11 @@ import { dbId } from './crm';
 import { notificationDbIds } from './notif-dismiss';
 import type { Seller } from './database.types';
 import { supabase } from './supabase';
+import { resolveOrCreateSeller, type SellerResolveInput } from './seller-resolve';
 import { everyRowResult } from './every-row';
 import { type BuyBox, buyerTypeCode, normalizeBuyBox, summarizeBuyBox } from './buyer-profile';
 import { buyerContactProblem } from './buyer-contact';
-import { isDealStage } from './stages';
+import { isDealStage, submissionStageOf } from './stages';
 import { parseDollars } from './money';
 import { toE164 } from './talkr';
 import { dbPhoneKey } from './import-dedupe';
@@ -29,7 +30,8 @@ import { BLACKLIST_MESSAGE, blockReason, loadBlocked, type BlacklistDb, type Blo
 import { checklistIdForTitle, checklistItemById, normTcTitle } from './tc-sync';
 import { normalizeMarkets, normalizePlace, splitMarketCell, splitPlace, stateCodeOf } from './place-names';
 
-export type WriteResult = { ok: boolean; message?: string; id?: number; dealId?: number };
+/** `matched`: the seller was already in CLOZR (resolve_or_create_seller), so nothing new was made. */
+export type WriteResult = { ok: boolean; message?: string; id?: number; dealId?: number; dealIds?: number[]; matched?: boolean };
 
 /** A teammate picked on a Quick Add form: '' is the default, 'none' is nobody. */
 const pickedUser = (v: string | undefined): string | null | undefined => (v === 'none' ? null : v?.trim() ? v.trim() : undefined);
@@ -54,6 +56,30 @@ const fail = (e: { message: string } | null): WriteResult =>
 /** A seller insert or update refused by sellers_phone_uniq, said the way a person reads it. */
 export const sellerWriteFail = (e: { message: string } | null): WriteResult =>
   e && /sellers_phone_uniq/i.test(e.message) ? { ok: false, message: 'Another seller in this workspace already has that phone number.' } : fail(e);
+
+const MATCHED_BY: Record<string, string> = {
+  email: 'the same email', phone: 'the same phone', property_name: 'the same name on this house',
+  company_name: 'the same company', vendor: 'the same wholesaler',
+};
+/** Quick Add's "Already in CLOZR?" field: anything but "New person" matches first. */
+const forceNewOf = (f: Record<string, string>) => f.newPerson === 'New person';
+
+/**
+ * Find or make a seller through resolve_or_create_seller (571), the one
+ * matcher. `created` false means a live seller already in CLOZR was found
+ * (by email, phone, the same house and name, the company or its wholesaler).
+ */
+async function resolveSeller(workspaceId: number, input: SellerResolveInput): Promise<
+  { ok: true; id: number; created: boolean; matchedBy: string | null } | { ok: false; result: WriteResult }> {
+  const { data, error } = await resolveOrCreateSeller(supabase!, workspaceId, input);
+  if (error) return { ok: false, result: sellerWriteFail(error) };
+  if (data?.seller_id == null) return { ok: false, result: { ok: false, message: 'Could not save the seller.' } };
+  return { ok: true, id: data.seller_id, created: data.created, matchedBy: data.matched_by };
+}
+const alreadyHere = (id: number, matchedBy: string | null): WriteResult => ({
+  ok: true, id, matched: true,
+  message: 'Already in CLOZR (' + (MATCHED_BY[matchedBy ?? ''] ?? 'a match') + '). Opened that record; nothing new was saved.',
+});
 
 /**
  * Assemble a one-line address from the separate fields the forms collect.
@@ -243,7 +269,7 @@ export async function logActivities(
  * A new lead: the seller and the property they own, in one step.
  *
  * The property is find-or-create on the normalised address, so a seller typed
- * in by hand and the same address arriving later from Deal Machine land on one
+ * in by hand and the same address arriving later from a web form land on one
  * record rather than two.
  */
 export async function createSeller(
@@ -267,89 +293,159 @@ export async function createSeller(
       zip: f.zip?.trim() || null,
     })
     : null;
-  const { data, error } = await supabase.from('sellers').insert({
-    workspace_id: workspaceId,
-    name: f.name.trim(),
-    phone: phone.value,
-    email: email || null,
-    property_address: address || null,
-    property_id: propertyId,
-    asking_price: money(f.asking),
-    motivation: f.motivation || null,
-    lead_stage: f.stage || 'Lead',
-    source: f.source || 'Manual',
-    created_by: userId,
-    // Left out when nobody was picked: the database gives a new lead to whoever added it.
-    ...(pickedUser(f.assignTo) !== undefined ? { assigned_to: pickedUser(f.assignTo) } : {}),
-  }).select('id').single();
-  if (error) return sellerWriteFail(error);
-  await logActivity(workspaceId, 'seller', data.id, 'lead', 'Lead added', address || undefined, userId);
+  const made = await resolveSeller(workspaceId, {
+    name: f.name.trim(), phone: phone.value, email: email || null, propertyId,
+    source: f.source || 'Manual', mode: 'lead', forceNew: forceNewOf(f),
+    fields: {
+      property_address: address || null,
+      asking_price: money(f.asking),
+      motivation: f.motivation || null,
+      lead_stage: f.stage || 'Lead',
+      created_by: userId,
+      // Left out when nobody was picked: the database gives a new lead to whoever added it.
+      ...(pickedUser(f.assignTo) !== undefined ? { assigned_to: pickedUser(f.assignTo) } : {}),
+    },
+  });
+  if (!made.ok) return made.result;
+  if (!made.created) return alreadyHere(made.id, made.matchedBy);
+  const data = { id: made.id };
+  // The Activity line is written without holding Quick Add open, as setStage's is (here and in createProperty).
+  void logActivity(workspaceId, 'seller', data.id, 'lead', 'Lead added', address || undefined, userId).catch(() => {});
   const dealId = await teamDeal(workspaceId, data.id, propertyId, pickedUser(f.assignTo) ?? userId, pickedUser(f.tc) ?? null, userId);
   return { ok: true, id: data.id, ...(dealId ? { dealId } : {}) };
 }
 
 /**
- * A property and the seller who owns it — the form collects both, because a
- * property with nobody attached is not a lead.
+ * Quick Add › Property: the house, as a submission at the stage picked (New
+ * Submission by default), on an existing seller, a vendor, a new seller or
+ * nobody yet. It always gets a deal, so it always shows on Submissions.
  */
 export async function createProperty(
   workspaceId: number, f: Record<string, string>, userId: string | null,
 ): Promise<WriteResult> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const propertyId = await upsertProperty(workspaceId, {
-    line1: (f.addr || '').trim(),
-    city: f.city?.trim() || null,
-    state: f.st?.trim().toUpperCase() || null,
-    zip: f.zip?.trim() || null,
-  }, {
-    beds: Number(f.beds) || null,
-    baths: Number(f.baths) || null,
-    sqft: Number(String(f.sqft || '').replace(/[^0-9]/g, '')) || null,
-    year_built: Number(f.year) || null,
-    property_type: f.type || null,
-  });
+  // Checked before anything is written, so a bad field leaves no half-made record.
+  const askErr = moneyError(f.asking);
+  if (askErr) return { ok: false, message: 'Asking price: ' + askErr };
+  const asking = money(f.asking);
+  const lot = lotSqftOf(f.lot);
+  if ((f.lot || '').trim() && lot == null) return { ok: false, message: 'Lot size needs a number, like 8,700 or 0.2 ac.' };
+  // The photos link rides on the deal (deals.photos_url), which is what
+  // compr-underwrite hands COMPR, so the auto run grades them the first time.
+  const photos = photosLinkOf(f.photos);
+  if (photos.error) return { ok: false, message: photos.error };
+  const typed = (f.addr || '').trim();
+  const pasted = splitAddress(typed);
+  const full = pasted.city && pasted.state && pasted.zip ? pasted : null;
+  const place = normalizePlace({ city: f.city, state: f.st, zip: f.zip });
+  if (full && (
+    (place.city && place.city.toLowerCase() !== full.city?.toLowerCase()) ||
+    (place.state && place.state !== full.state) ||
+    (place.zip && place.zip !== full.zip)
+  )) {
+    return { ok: false, message: 'The pasted address and the City, State or ZIP fields disagree.' };
+  }
+  const address = full ?? { line1: typed, ...place };
+  const propertyId = await upsertProperty(workspaceId, address);
   if (!propertyId) return { ok: false, message: 'Could not save that address.' };
+  const shownAddress = joinAddress({ addr: address.line1, city: address.city ?? '', st: address.state ?? '', zip: address.zip ?? '' });
+  // What was typed lands on the house whether it is new or already here
+  // (upsertProperty only fills a row it inserts, so an address a web form or
+  // an import already made kept its old beds and baths). Blank leaves a value be.
+  const typedFacts = Object.fromEntries(Object.entries({
+    beds: factNum(f.beds, true), baths: factNum(f.baths), sqft: factNum(f.sqft, true),
+    year_built: factNum(f.year, true), lot_sqft: lot, property_type: f.type?.trim() || null,
+  }).filter(([, v]) => v != null));
+  if (Object.keys(typedFacts).length) {
+    const { error: factErr } = await supabase.from('properties').update(typedFacts as never).eq('workspace_id', workspaceId).eq('id', propertyId);
+    if (factErr) return { ok: false, message: 'Could not save the house details: ' + factErr.message };
+  }
+  // Notes go on the record as a note (Notes tab and timeline), on the deal when there is one.
+  const addNote = async (sellerId: number | null, dealId: number | null) => {
+    const body = (f.notes || '').trim();
+    if (body && sellerId != null) await createCommunication(workspaceId, { sellerId, dealId, channel: 'note', direction: 'outbound', body }).catch(() => undefined);
+  };
+
+  // Every house added here goes in as a submission at the stage picked (New
+  // Submission when none), whoever it is tied to. A house with no deal on it
+  // shows on no list: 5102 Sample Rd was saved that way and could not be found.
+  const { addSubmission, insertSubmissionDeal } = await import('./submission-import');
+  const owner = pickedUser(f.assignTo) ?? userId;
+  const submission = (sellerId: number | null) => insertSubmissionDeal({
+    workspace_id: workspaceId, seller_id: sellerId, property_id: propertyId, owner_id: owner,
+    created_by: userId, source: 'manual', photos_url: photos.value, asking_price: asking,
+  }, f.stage);
 
   // Tied to a vendor: one of its submissions, on its one contact.
   if (f.vendorId) {
-    const { addSubmission } = await import('./submission-import');
-    const r = await addSubmission(workspaceId, userId, Number(f.vendorId), propertyId, { owner: pickedUser(f.assignTo) ?? userId, stage: 'New Submission' });
+    const r = await addSubmission(workspaceId, userId, Number(f.vendorId), propertyId, { owner, stage: submissionStageOf(f.stage) });
     if (!r.ok) return r;
-    await logActivity(workspaceId, 'deal', r.dealId!, 'lead', 'Property added', joinAddress(f), userId);
+    if ((photos.value || asking != null) && r.dealId != null) {
+      await supabase.from('deals').update({ ...(photos.value ? { photos_url: photos.value } : {}), ...(asking != null ? { asking_price: asking } : {}) }).eq('id', r.dealId);
+    }
+    await addNote(r.id ?? null, r.dealId ?? null);
+    void logActivity(workspaceId, 'deal', r.dealId!, 'lead', 'Property added', shownAddress, userId).catch(() => {});
     return r;
   }
   // Tied to a seller already in CLOZR: the house is theirs, with a deal for it.
+  const onSeller = async (sellerId: number, matched = false): Promise<WriteResult> => {
+    const { data: cur } = await supabase!.from('sellers').select('property_id').eq('id', sellerId).maybeSingle();
+    if (cur && !cur.property_id) await supabase!.from('sellers').update({ property_id: propertyId, property_address: shownAddress }).eq('id', sellerId);
+    const { data: deal, error: e } = await submission(sellerId);
+    if (!deal) return { ok: false, message: e?.message || 'Could not save the submission.' };
+    // The seller's own asking only when they had none: a second house must not overwrite the first's.
+    if (asking != null) await supabase!.from('sellers').update({ asking_price: asking }).eq('id', sellerId).is('asking_price', null);
+    await addNote(sellerId, deal.id);
+    void logActivity(workspaceId, 'seller', sellerId, 'lead', 'Property added', shownAddress, userId).catch(() => {});
+    return { ok: true, id: sellerId, dealId: deal.id, ...(matched ? { matched: true, message: 'Already in CLOZR: the house went on their record as a submission.' } : {}) };
+  };
   if (f.personId) {
     const sellerId = dbId(f.personId);
     if (!Number.isFinite(sellerId)) return { ok: false, message: 'Unknown seller.' };
-    const { data: cur } = await supabase.from('sellers').select('property_id').eq('id', sellerId).maybeSingle();
-    if (cur && !cur.property_id) await supabase.from('sellers').update({ property_id: propertyId, property_address: joinAddress(f) }).eq('id', sellerId);
-    const { data: deal, error: e } = await supabase.from('deals').insert({
-      workspace_id: workspaceId, seller_id: sellerId, property_id: propertyId, stage: 'Prospect',
-      owner_id: pickedUser(f.assignTo) ?? userId, created_by: userId, source: 'manual',
-    }).select('id').single();
-    if (e) return fail(e);
-    await logActivity(workspaceId, 'seller', sellerId, 'lead', 'Property added', joinAddress(f), userId);
-    return { ok: true, id: sellerId, dealId: deal.id };
+    return onSeller(sellerId);
   }
 
-  if (!f.name?.trim()) return { ok: true, id: propertyId };
+  // Nobody on it yet: the submission stands on the house alone, as a sheet import's does.
+  if (!f.name?.trim()) {
+    const { data: deal, error: e } = await submission(null);
+    if (!deal) return { ok: false, message: e?.message || 'Could not save the submission.' };
+    void logActivity(workspaceId, 'deal', deal.id, 'lead', 'Property added', shownAddress, userId).catch(() => {});
+    return { ok: true, id: propertyId, dealId: deal.id };
+  }
   const phone = phoneOf(f.phone);
   if (phone.error) return { ok: false, message: phone.error };
-  const { data, error } = await supabase.from('sellers').insert({
-    workspace_id: workspaceId,
-    name: f.name.trim(),
-    phone: phone.value,
-    email: f.email || null,
-    property_address: joinAddress(f),
-    property_id: propertyId,
-    source: 'Manual',
-    created_by: userId,
-    ...(pickedUser(f.assignTo) !== undefined ? { assigned_to: pickedUser(f.assignTo) } : {}),
-  }).select('id').single();
-  if (error) return sellerWriteFail(error);
-  await logActivity(workspaceId, 'seller', data.id, 'lead', 'Lead added', joinAddress(f), userId);
-  return { ok: true, id: data.id };
+  const made = await resolveSeller(workspaceId, {
+    name: f.name.trim(), phone: phone.value, email: f.email || null, propertyId,
+    source: 'Manual', mode: 'lead', forceNew: forceNewOf(f),
+    fields: {
+      property_address: shownAddress, asking_price: asking, lead_stage: submissionStageOf(f.stage), created_by: userId,
+      ...(pickedUser(f.assignTo) !== undefined ? { assigned_to: pickedUser(f.assignTo) } : {}),
+    },
+  });
+  if (!made.ok) return made.result;
+  if (!made.created) return onSeller(made.id, true);
+  const data = { id: made.id };
+  void logActivity(workspaceId, 'seller', data.id, 'lead', 'Lead added', shownAddress, userId).catch(() => {});
+  // The new seller's house is their submission, carrying the photos link
+  // (compr-underwrite finds the deal by seller and property).
+  const { data: deal, error: e } = await submission(data.id);
+  if (!deal) return { ok: false, message: 'The seller was saved, but not the submission: ' + (e?.message || 'unknown error') };
+  await addNote(data.id, deal.id);
+  return { ok: true, id: data.id, dealId: deal.id };
+}
+
+/** A typed house fact: "3", "2.5", "1,500 sqft". Null when blank or not a positive number; `whole` rounds. */
+function factNum(raw: string | null | undefined, whole = false): number | null {
+  const n = Number(String(raw ?? '').replace(/[^0-9.]/g, ''));
+  return Number.isFinite(n) && n > 0 ? (whole ? Math.round(n) : n) : null;
+}
+
+/** The Quick Add photos link: blank, or one or more http(s) links (space or newline separated). */
+export function photosLinkOf(raw: string | null | undefined): { value: string | null; error?: string } {
+  const links = (raw ?? '').split(/\s+/).map((x) => x.trim()).filter(Boolean);
+  if (!links.length) return { value: null };
+  if (links.some((u) => !/^https?:\/\/\S+\.\S+/i.test(u))) return { value: null, error: 'The photos link has to start with http:// or https://.' };
+  return { value: links.join(' ') };
 }
 
 /**
@@ -364,18 +460,18 @@ export async function createCoSeller(
   if (!f.name?.trim()) return { ok: false, message: 'A name is required.' };
   const phone = phoneOf(f.phone);
   if (phone.error) return { ok: false, message: phone.error };
-  const { data, error } = await supabase.from('sellers').insert({
-    workspace_id: workspaceId,
-    name: f.name.trim(),
-    phone: phone.value,
-    email: f.email || null,
-    property_id: hostPropertyId,
-    property_address: hostAddress,
-    notes: f.role ? 'Relationship: ' + f.role : null,
-    source: 'Manual',
-    created_by: userId,
-  }).select('id').single();
-  return error ? sellerWriteFail(error) : { ok: true, id: data.id };
+  // A co-owner is a person in their own right: matched on their own email or
+  // phone, made new otherwise.
+  const made = await resolveSeller(workspaceId, {
+    name: f.name.trim(), phone: phone.value, email: f.email || null,
+    source: 'Manual', mode: 'homeowner', forceNew: forceNewOf(f),
+    fields: {
+      property_id: hostPropertyId, property_address: hostAddress,
+      notes: f.role ? 'Relationship: ' + f.role : null, created_by: userId,
+    },
+  });
+  if (!made.ok) return made.result;
+  return made.created ? { ok: true, id: made.id } : alreadyHere(made.id, made.matchedBy);
 }
 
 /**
@@ -493,7 +589,7 @@ export async function createBuyer(
   const status = /prospect/i.test(profile.status ?? '') ? 'Prospect' : 'Active';
   // A buyer added by hand needs a way to reach them: a phone or an email (a
   // contact at a buying company often comes with only an email). Prospects
-  // come from Genius and Buyr with whatever the trace found.
+  // come from a skip trace with whatever the trace found.
   const contact = status === 'Prospect' ? null : buyerContactProblem(profile, false);
   if (contact) return { ok: false, message: contact };
   const row: Record<string, unknown> = { name: (profile.name ?? '').trim(), company: null, phone: null, email: null, ...buyerRow({ criteria: {}, ...profile }) };
@@ -634,6 +730,7 @@ export async function createVendor(
     workspace_id: workspaceId,
     business_name: f.name.trim(),
     contact_name: f.contact || null,
+    title: f.title?.trim() || null,
     phone: f.phone || null,
     email: f.email || null,
     service_type: f.kind || null,
@@ -643,8 +740,9 @@ export async function createVendor(
     // Where the office is (migration 80): the address box fills street, city and state.
     ...(f.addr?.trim() ? { office_address: joinAddress(f) } : {}),
     ...(f.city?.trim() || f.st?.trim() ? (({ city, state }) => ({ city, state }))(normalizePlace({ city: f.city?.trim() || null, state: f.st?.trim() || null })) : {}),
-  }).select('id').single();
-  return error ? fail(error) : { ok: true, id: data.id };
+    // vendors.title is not in the generated types (setVendorTitle casts the same way).
+  } as never).select('id').single();
+  return error ? fail(error) : { ok: true, id: (data as { id: number }).id };
 }
 
 export async function createDeal(
@@ -781,7 +879,7 @@ export async function createAppointment(
  */
 export async function createCommunication(
   workspaceId: number,
-  opts: { sellerId: number | null; buyerId?: number | null; dealId?: number | null; channel: string; direction: 'inbound' | 'outbound'; body: string; subject?: string },
+  opts: { sellerId: number | null; buyerId?: number | null; dealId?: number | null; channel: string; direction: 'inbound' | 'outbound'; body: string; subject?: string; pin?: boolean },
 ): Promise<WriteResult> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
   // The signed-in rep wrote it, so the leaderboard credits them (migration 85).
@@ -797,13 +895,15 @@ export async function createCommunication(
     subject: opts.subject ?? null,
     occurred_at: new Date().toISOString(),
     ...(repId ? { rep_id: repId } : {}),
+    // A note a person writes goes in pinned (top of the record), theirs to unpin.
+    ...(opts.pin ? { pinned_at: new Date().toISOString(), pinned_by: repId } : {}),
     // Written here rather than received from a sender, and the pair is what
     // ingest_apply dedupes on — a UUID keeps a double-click from double-posting
     // under a key that could collide with a real delivery.
     source: 'clozr',
     source_id: (globalThis.crypto?.randomUUID?.() ?? String(Date.now())),
-  }).select('id').single();
-  return error ? fail(error) : { ok: true, id: data.id };
+  } as never).select('id').single();
+  return error ? fail(error) : { ok: true, id: (data as { id: number }).id };
 }
 
 /** Quick Add, dispatched by kind. Mirrors the eight entries in the menu. */
@@ -826,7 +926,8 @@ export async function saveAdd(
     case 'appointment': return createAppointment(workspaceId, f, userId);
     case 'note': return createCommunication(workspaceId, {
       sellerId: f.personId ? dbId(f.personId) : null,
-      channel: 'note', direction: 'outbound', body: f.body || '',
+      ...(f.dealId && Number.isFinite(Number(f.dealId)) ? { dealId: Number(f.dealId) } : {}),
+      channel: 'note', direction: 'outbound', body: f.body || '', pin: true,
     });
     default: return { ok: false, message: 'Unknown record type.' };
   }
@@ -948,25 +1049,30 @@ export async function applyComprReport(
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
   if (r.status === 'running' || (r.arv === null && r.mao === null)) return { ok: true };
   const { comprNote } = await import('./compr-sync');
-  const { bandOfRow, offerBand, offerBandColumns } = await import('./offer-band');
-  // The band a person set stays (migration 184). Before that migration the
-  // two set_at columns are not there, and the read goes without them.
+  const { bandOfRow, handHoldColumns, handReleaseNote, offerBand, offerBandColumns } = await import('./offer-band');
+  // A band a person set is held while the rehab, ARV and MAO it was typed
+  // against stand (migrations 184, 570). Before those migrations the columns
+  // are not there and the read goes without them (a hold then never drops).
   const cols = 'id, arv, rehab, mao, wholesale_offer, institutional_offer, underwriting_url, condition_notes, property_id';
-  const read = (withSet: boolean) => {
-    const q = supabase!.from('deals').select(withSet ? cols + ', offer_low_set_at, offer_high_set_at' : cols)
+  const read = (extra: string) => {
+    const q = supabase!.from('deals').select(cols + extra)
       .eq('workspace_id', workspaceId).eq('seller_id', sellerId);
     return (dealId != null ? q.eq('id', dealId) : q).limit(1);
   };
-  let res = await read(true);
-  if (res.error) res = await read(false);
+  let res = await read(', offer_low_set_at, offer_high_set_at, offer_hand_basis');
+  const hasBasis = !res.error;
+  if (res.error) res = await read(', offer_low_set_at, offer_high_set_at');
+  if (res.error) res = await read('');
   type Cur = {
     id: number; arv: number | null; rehab: number | null; mao: number | null;
     wholesale_offer: number | null; institutional_offer: number | null; underwriting_url: string | null;
     condition_notes: string | null; property_id: number | null; offer_low_set_at?: string | null; offer_high_set_at?: string | null;
+    offer_hand_basis?: import('./offer-band').HandBasis | null;
   };
   const cur = (res.data?.[0] ?? undefined) as Cur | undefined;
   if (dealId != null && !cur) return { ok: false, message: 'That submission is not on this record.' };
-  const band = offerBand({ ...bandOfRow(cur), mao: r.mao });
+  const band = offerBand({ ...bandOfRow(cur), mao: r.mao, arv: r.arv, rehab: r.rehab });
+  const held = !!(cur?.offer_low_set_at || cur?.offer_high_set_at);
   const note = comprNote({ ...r, wholesale: band.low, institutional: band.high });
   const num = (v: number | string | null | undefined) => (v == null ? null : Number(v));
   const replacing = (c: Cur | undefined) =>
@@ -979,6 +1085,7 @@ export async function applyComprReport(
   const patch = {
     arv: r.arv, rehab: r.rehab, mao: band.mao,
     ...offerBandColumns(band),
+    ...(hasBasis && held ? handHoldColumns(band, cur, new Date().toISOString()) : {}),
     ...(r.reportUrl ? { underwriting_url: r.reportUrl } : {}),
     ...(writeNote ? { condition_notes: note } : {}),
     updated_at: new Date().toISOString(),
@@ -1036,7 +1143,7 @@ export async function applyComprReport(
     workspaceId, dealId != null ? 'deal' : 'seller', dealId ?? sellerId, 'compr',
     `COMPR: ARV ${money(r.arv)} · rehab ${money(r.rehab)} · MAO ${money(band.mao)}${r.condition ? ` · ${r.condition}` : ''}${r.status !== 'underwritten' && r.status !== 'complete' ? ` · ${r.status}` : ''}`,
     [
-      `MAO ${money(band.mao)} — low ${money(band.low)}, high ${money(band.high)}${band.lowSet || band.highSet ? ' (set by hand, kept)' : ''}.`,
+      `MAO ${money(band.mao)} — low ${money(band.low)}, high ${money(band.high)}${band.lowSet || band.highSet ? ' (Hand Held, kept)' : band.released ? ' (hand hold released)' : ''}.`,
       r.arvLow != null && r.arvHigh != null ? `ARV range ${money(r.arvLow)}–${money(r.arvHigh)}.` : null,
       r.compCount != null ? `${r.compCount} comps.` : null,
       r.confidence !== null ? `Confidence ${r.confidence}%.` : null,
@@ -1046,25 +1153,35 @@ export async function applyComprReport(
     ].filter((l): l is string => !!l).join('\n'),
     userId,
   );
+  const released = handReleaseNote(band);
+  if (released) {
+    await logActivity(workspaceId, dealId != null ? 'deal' : 'seller', dealId ?? sellerId, 'offer', released,
+      `Low ${money(band.low)} · high ${money(band.high)} · MAO ${money(band.mao)}.`, userId);
+  }
   return { ok: true, changed: true };
 }
 
 /**
  * A person typed the low or the high offer on the record (or cleared it).
- * Typing owns that side, so no COMPR sync moves it again; clearing hands it
- * back to the MAO. Both columns are written, because the side nobody set
- * follows the other (a hand-set high pulls its low along).
+ * Typing holds that side ("Hand Held") against the deal's rehab, ARV and MAO
+ * right now (offer_hand_basis, migration 570); a later change to any of them
+ * releases it. Clearing hands it back to the MAO. Both columns are written,
+ * because the side nobody set follows the other (a hand-set high pulls its
+ * low along).
  */
 export async function saveOfferBand(
   workspaceId: number, dealId: number, which: 'low' | 'high', amount: number | null, userId: string | null,
 ): Promise<WriteResult & { band?: import('./offer-band').Band }> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
   const { bandOfRow, editOfferBand } = await import('./offer-band');
-  const cols = 'id, mao, wholesale_offer, institutional_offer';
-  let res = await supabase.from('deals').select(cols + ', offer_low_set_at, offer_high_set_at').eq('id', dealId).eq('workspace_id', workspaceId).maybeSingle();
+  const cols = 'id, mao, arv, rehab, wholesale_offer, institutional_offer';
+  const one = (extra: string) => supabase!.from('deals').select(cols + extra).eq('id', dealId).eq('workspace_id', workspaceId).maybeSingle();
+  let res = await one(', offer_low_set_at, offer_high_set_at, offer_hand_basis');
+  const basisCol = !res.error;
+  if (!basisCol) res = await one(', offer_low_set_at, offer_high_set_at');
   const flags = !res.error;
-  if (!flags) res = await supabase.from('deals').select(cols).eq('id', dealId).eq('workspace_id', workspaceId).maybeSingle();
-  const cur = res.data as { mao: number | null; wholesale_offer: number | null; institutional_offer: number | null; offer_low_set_at?: string | null; offer_high_set_at?: string | null } | null;
+  if (!flags) res = await one('');
+  const cur = res.data as { mao: number | null; arv: number | null; rehab: number | null; wholesale_offer: number | null; institutional_offer: number | null; offer_low_set_at?: string | null; offer_high_set_at?: string | null } | null;
   if (!cur) return { ok: false, message: 'That deal is not in this workspace.' };
   const band = editOfferBand(bandOfRow(cur), which, amount);
   const now = new Date().toISOString();
@@ -1074,14 +1191,15 @@ export async function saveOfferBand(
       offer_low_set_at: band.lowSet ? (which === 'low' ? now : cur.offer_low_set_at ?? now) : null,
       offer_high_set_at: band.highSet ? (which === 'high' ? now : cur.offer_high_set_at ?? now) : null,
     } : {}),
+    ...(basisCol ? { offer_hand_basis: band.basis } : {}),
   };
   const { error } = await supabase.from('deals').update(patch).eq('id', dealId);
   if (error) return fail(error);
   const money = (n: number | null) => (n === null ? '—' : '$' + n.toLocaleString('en-US'));
   void logActivity(
     workspaceId, 'deal', dealId, 'offer',
-    amount == null ? `${which === 'low' ? 'Low' : 'High'} offer back on COMPR's offer` : `${which === 'low' ? 'Low' : 'High'} offer set to ${money(amount)}`,
-    `Low ${money(band.low)} · high ${money(band.high)}${band.mao != null ? ` · MAO ${money(band.mao)}` : ''}.`,
+    amount == null ? `${which === 'low' ? 'Low' : 'High'} offer back on COMPR's offer` : `${which === 'low' ? 'Low' : 'High'} offer set to ${money(amount)}, Hand Held`,
+    `Low ${money(band.low)} · high ${money(band.high)}${band.mao != null ? ` · MAO ${money(band.mao)}` : ''}.${band.basis ? ` Held at rehab ${money(band.basis.rehab)} / MAO ${money(band.basis.mao)}; a rehab, ARV or MAO change releases it.` : ''}`,
     userId,
   ).catch(() => {});
   return { ok: true, band };
@@ -1227,11 +1345,15 @@ export async function updateTcFile(
   const { error } = await supabase.from('transactions').update({ ...patch, updated_at: new Date().toISOString() }).eq('id', transactionId);
   if (error) return fail(error);
   const rec = row as { workspace_id?: number; seller_id?: number | null; deal_id?: number | null } | null;
-  // The deal's close date is the one the board, the calendar and the Deal
-  // Sheet show (and the TC screen reads first), so a close date set on the
+  // The deal's dates are the ones the board, the calendar and the Deal Sheet
+  // show (and the TC screen reads first, D0 included), so a date set on the
   // file moves the deal with it, as Lane's applied date updates already do.
-  if ('close_date' in patch && rec?.deal_id) {
-    await supabase.from('deals').update({ close_date: patch.close_date ?? null, updated_at: new Date().toISOString() }).eq('id', rec.deal_id);
+  const dealDates: { close_date?: string | null; contract_date?: string | null; option_ends_on?: string | null } = {};
+  if ('close_date' in patch) dealDates.close_date = patch.close_date ?? null;
+  if ('contract_date' in patch) dealDates.contract_date = patch.contract_date ?? null;
+  if ('option_ends_on' in patch) dealDates.option_ends_on = patch.option_ends_on ?? null;
+  if (Object.keys(dealDates).length && rec?.deal_id) {
+    await supabase.from('deals').update({ ...dealDates, updated_at: new Date().toISOString() }).eq('id', rec.deal_id);
   }
   if (patch.emd_received_at && rec?.workspace_id && rec.seller_id) {
     await logTc(rec.workspace_id, rec.seller_id, 'EMD marked received', undefined, actorId);
@@ -1257,7 +1379,8 @@ export async function setDealStage(
  * A submission's own acquisitions stage (deals.lead_stage): Offerpad's 123 Main
  * St moves without moving Offerpad or its other forty houses. The database
  * notifies the underwriter, the owner on Underwriting Complete / Declined, and
- * Dispo and TC on Offer Accepted (migration 130).
+ * TC and the dispo rep on Offer Accepted (migration 130; the deal stays at
+ * Prospect, off Dispo, until it is under contract: migration 509).
  */
 export async function setSubmissionStage(
   workspaceId: number, dealIds: string[], stage: string, userId: string | null,
@@ -2221,15 +2344,15 @@ const CLOSED_DEAL_STAGES = '("Closed","Terminated","Realtor Referral")';
  */
 export async function moveOpenDeals(
   workspaceId: number, sellerIds: number[] | null, from: number | null, to: number,
-): Promise<{ ok: boolean; moved: number; message?: string }> {
+): Promise<{ ok: boolean; moved: number; dealIds?: number[]; message?: string }> {
   if (!supabase) return { ok: false, moved: 0, message: 'Supabase is not configured.' };
-  if (from === to || (!sellerIds && from == null)) return { ok: true, moved: 0 };
+  if (from === to || (!sellerIds && from == null)) return { ok: true, moved: 0, dealIds: [] };
   let q = supabase.from('deals').update({ property_id: to, updated_at: new Date().toISOString() })
     .eq('workspace_id', workspaceId).not('stage', 'in', CLOSED_DEAL_STAGES);
   q = from != null ? q.eq('property_id', from) : q.is('property_id', null);
   if (sellerIds) q = q.in('seller_id', sellerIds);
   const { data, error } = await q.select('id');
-  return error ? { ok: false, moved: 0, message: error.message } : { ok: true, moved: data?.length ?? 0 };
+  return error ? { ok: false, moved: 0, message: error.message } : { ok: true, moved: data?.length ?? 0, dealIds: (data ?? []).map((r) => r.id) };
 }
 
 /**
@@ -2249,7 +2372,7 @@ export async function moveOpenDeals(
 export async function setSellerAddress(
   workspaceId: number, personId: string, f: Record<string, string>,
   userId: string | null = null, scope: 'seller' | 'everyone' = 'seller',
-): Promise<WriteResult & { moved?: number }> {
+): Promise<WriteResult & { moved?: number; dealIds?: number[] }> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
   const sb = supabase;
   const sellerId = dbId(personId);
@@ -2300,7 +2423,8 @@ export async function setSellerAddress(
   );
   const n = deals.moved;
   return {
-    ok: true, id: propertyId, moved: ids.length,
+    // Moved deals lost the old house's COMPR report (migration 499); the record re-runs them.
+    ok: true, id: propertyId, moved: ids.length, dealIds: deals.dealIds ?? [],
     message: `${from ? 'Address changed' : 'Address saved'}${ids.length > 1 ? ` for ${ids.length} sellers` : ''}${n ? ` · ${n} open deal${n === 1 ? '' : 's'} moved with it` : ''}`,
   };
 }
@@ -2405,12 +2529,25 @@ const INTAKE_KEYS = new Set([
   'lease_end', 'mls', 'investorlift', 'lease_amount', 'contract', 'data_tape',
 ]);
 const INTAKE_MONEY = new Set(['lease_amount']);
-const PROPERTY_FIELDS = new Set(['beds', 'baths', 'sqft', 'year', 'type']);
+const PROPERTY_FIELDS = new Set(['beds', 'baths', 'sqft', 'year', 'type', 'lot']);
 
 /** Reads `{ ok, row }` and `{ ok, message }` as a WriteResult. */
 const fromPatch = (r: { ok: boolean; message?: string }): WriteResult => (r.ok ? { ok: true } : { ok: false, message: r.message });
 
-type PropertyPatch = { property_type?: string | null; beds?: number | null; baths?: number | null; sqft?: number | null; year_built?: number | null };
+type PropertyPatch = { property_type?: string | null; beds?: number | null; baths?: number | null; sqft?: number | null; year_built?: number | null; lot_sqft?: number | null };
+
+/**
+ * A typed lot size as square feet: "0.25 ac", "1 acre" and a bare number
+ * under 100 are acres; "8,712" or "8712 sqft" are square feet. Null when blank
+ * or not a number.
+ */
+export function lotSqftOf(raw: string | number | null | undefined): number | null {
+  const text = String(raw ?? '').trim();
+  if (!text) return null;
+  const n = Number(text.replace(/[^0-9.]/g, ''));
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.round(/ac/i.test(text) || n < 100 ? n * 43560 : n);
+}
 
 /**
  * One property fact ("property.beds" …) as the properties-row patch, checked
@@ -2422,9 +2559,16 @@ export function propertyFactPatch(field: string, value: FieldValue):
   const key = field.slice('property.'.length);
   if (!field.startsWith('property.') || !PROPERTY_FIELDS.has(key)) return { ok: false, message: `Unknown field "${field}".` };
   const text = asText(value).replace(/\s+/g, ' ').trim();
-  const intakeKey = key === 'type' ? 'property_type' : key === 'year' ? 'year_built' : key;
+  const intakeKey = key === 'type' ? 'property_type' : key === 'year' ? 'year_built' : key === 'lot' ? 'lot_sqft' : key;
   const patch: PropertyPatch = {};
   if (key === 'type') { patch.property_type = text || null; return { ok: true, patch, intakeKey, mirror: text || null }; }
+  if (key === 'lot') {
+    const lot = lotSqftOf(text);
+    if (text && lot == null) return { ok: false, message: 'Lot size needs a number, like 8,700 or 0.2 ac.' };
+    if (lot != null && lot > 50_000_000) return { ok: false, message: 'Lot size looks off.' };
+    patch.lot_sqft = lot;
+    return { ok: true, patch, intakeKey, mirror: lot };
+  }
   const n = typeof value === 'number' ? value : text ? Number(text.replace(/[^0-9.]/g, '')) : null;
   if (text && (n == null || !Number.isFinite(n))) return { ok: false, message: 'That needs a number.' };
   if (key === 'beds') {
@@ -2698,7 +2842,7 @@ export async function setVendorTitle(vendorDbId: number, title: string | null): 
  * One field on the vendor record. Text clears to null; the phone is stored
  * E.164 like the rest; markets and tags take a comma list.
  */
-export type VendorField = 'business_name' | 'contact_name' | 'title' | 'phone' | 'email' | 'service_type' | 'notes' | 'status' | 'markets' | 'tags';
+export type VendorField = 'business_name' | 'contact_name' | 'title' | 'phone' | 'email' | 'service_type' | 'notes' | 'status' | 'markets' | 'tags' | 'website' | 'submission_url';
 export async function setVendorField(vendorDbId: number, field: VendorField, raw: string): Promise<WriteResult> {
   if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
   const v = raw.trim();
@@ -2708,6 +2852,10 @@ export async function setVendorField(vendorDbId: number, field: VendorField, raw
   if (field === 'phone' && v) {
     value = toE164(v);
     if (!value) return { ok: false, message: 'Use a 10-digit phone number.' };
+  }
+  if ((field === 'website' || field === 'submission_url') && v) {
+    value = /^https?:\/\//i.test(v) ? v : `https://${v}`;
+    try { new URL(value); } catch { return { ok: false, message: 'That link does not look right.' }; }
   }
   if (field === 'markets') value = normalizeMarkets(splitMarketCell(v));
   if (field === 'tags') value = Array.from(new Set(v.split(',').map((t) => t.trim()).filter(Boolean)));
@@ -2925,25 +3073,6 @@ export async function renameBuyer(workspaceId: number, buyerId: number, name: st
   return error ? fail(error) : { ok: true };
 }
 
-/** The selected buyers as a CSV file the browser downloads. */
-export async function exportBuyersCsv(buyerIds: string[]): Promise<WriteResult> {
-  if (!supabase) return { ok: false, message: 'Supabase is not configured.' };
-  const rows: Record<string, unknown>[] = [];
-  for (const b of batches(buyerIds)) {
-    const { data, error } = await supabase.from('buyers').select('name, company, phone, email, status, buyer_type, entity_type, markets, min_purchase_price, max_purchase_price, tags, created_at').in('id', b);
-    if (error) return fail(error);
-    rows.push(...((data ?? []) as Record<string, unknown>[]));
-  }
-  const cols = ['name', 'company', 'phone', 'email', 'status', 'buyer_type', 'entity_type', 'markets', 'min_purchase_price', 'max_purchase_price', 'tags', 'created_at'];
-  const cell = (v: unknown) => { const s = Array.isArray(v) ? v.join('; ') : v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const csv = [cols.join(','), ...rows.map((r) => cols.map((c) => cell(r[c])).join(','))].join('\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
-  a.download = `buyers-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  return { ok: true };
-}
 export const untagBuyers = (buyerIds: string[], tag: string) => editTags('buyers', buyerIds, tag, false);
 
 /**

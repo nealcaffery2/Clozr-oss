@@ -22,7 +22,7 @@ import { SETTINGS_GROUPS } from './settings-sections';
 export const URL_SCREENS = [
   'home', 'people', 'person', 'vendor', 'import', 'inbox', 'tasks', 'calendar', 'deals', 'dealSheet', 'dispo', 'dispoProperty',
   'buyers', 'buyer', 'tc', 'reporting', 'dialer', 'plans', 'automations', 'leaderboard', 'settings',
-  'account', 'liveLists', 'dealMachine', 'today', 'contracts', 'coaching', 'campaigns',
+  'account', 'liveLists', 'today', 'contracts', 'coaching', 'campaigns', 'propertySearch', 'offerBot',
 ] as const;
 export type UrlScreen = (typeof URL_SCREENS)[number];
 
@@ -69,12 +69,14 @@ const SLUG: Partial<Record<UrlScreen, string>> = {
   home: 'home', today: 'today', people: 'people', import: 'import', liveLists: 'database', inbox: 'inbox',
   dialer: 'dialer', tasks: 'tasks', calendar: 'calendar', plans: 'plans', automations: 'automations',
   deals: 'deals', contracts: 'contracts', dispo: 'dispo', buyers: 'buyers', campaigns: 'campaigns',
-  dealMachine: 'deal-machine', reporting: 'reporting', leaderboard: 'leaderboard', coaching: 'coaching',
+  propertySearch: 'property-search', offerBot: 'offer-bot', reporting: 'reporting', leaderboard: 'leaderboard', coaching: 'coaching',
   settings: 'settings',
 };
-const BY_SLUG: Record<string, UrlScreen> = Object.fromEntries(
-  Object.entries(SLUG).map(([k, v]) => [v, k as UrlScreen]),
-);
+const BY_SLUG: Record<string, UrlScreen> = {
+  ...Object.fromEntries(Object.entries(SLUG).map(([k, v]) => [v, k as UrlScreen])),
+  // Listing Search folded into Property Search (one Map Search surface).
+  'listing-search': 'propertySearch',
+};
 
 /** Settings: `/app/settings/<group>/<section>`, from lib/settings-sections.ts. */
 export const SETTINGS_SECTIONS: Readonly<Record<string, readonly string[]>> = Object.fromEntries(

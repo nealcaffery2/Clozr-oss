@@ -5,7 +5,7 @@
 // (migration 410). Loads when the note scrolls near, like CallInsight.
 
 import React, { useEffect, useRef, useState } from 'react';
-import { MessageSquareReply, SmilePlus } from 'lucide-react';
+import { MessageSquareReply, SmilePlus } from '@/lib/icons';
 import { supabase } from '@/lib/supabase';
 import { relative } from '@/lib/crm';
 import type { NoteReaction, NoteReply } from '@/lib/database.types';

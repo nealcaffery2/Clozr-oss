@@ -1,0 +1,15 @@
+/* The TC screen's closing checklist table (TransactionCoordination.tsx).
+   Tokens from tokens.css; sizes from DESIGN.md §3 and §4. */
+.tc-cl { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.tc-cl thead th { padding: 6px 16px; border-bottom: 1px solid var(--divider-2, #f0f0f1); background: var(--canvas, #fafafa); }
+.tc-cl td { padding: 0 16px; border-bottom: 1px solid var(--divider-2, #f0f0f1); vertical-align: middle; }
+.tc-cl tbody tr { cursor: pointer; }
+.tc-cl tbody tr:last-child td { border-bottom: 0; }
+.tc-cl__tick {
+  display: flex; align-items: center; gap: 10px; width: 100%; min-width: 0; min-height: 40px; padding: 8px 0; margin: 0;
+  border: 0; background: none; text-align: left; font: inherit; cursor: pointer;
+}
+.tc-cl__tick:focus-visible { outline: 2px solid var(--c-action, #0A8560); outline-offset: 2px; border-radius: 6px; }
+.tc-cl__box { width: 18px; height: 18px; border-radius: 5px; display: grid; place-items: center; flex: none; box-sizing: border-box; }
+.tc-cl__meta { font-size: 12px; color: var(--muted, #52525b); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+

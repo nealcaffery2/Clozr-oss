@@ -4,6 +4,8 @@
 import { CLOZR_DATA } from './clozr-data';
 import type { GapFacts } from './section-gaps';
 import type { NotifLink } from './notif-target';
+import type { MsgFocus } from './msg-focus';
+import type { Touches } from './touches';
 
 export type Stage =
   | 'New Lead' | 'Contacted' | 'Qualified' | 'Appointment' | 'Offer Sent' | 'Negotiation'
@@ -37,6 +39,13 @@ export type Property = {
 
 export type Person = {
   id: string; name: string; stage: string;
+  /** Migration 474: calls, texts, emails, voicemail drops sent, and their replies. Null when none; missing on sample rows. */
+  touches?: Touches | null;
+  /** Migration 479: power-dialer rotation. Missing on sample rows, which stay on the list. */
+  dialState?: 'active' | 'out' | 'exhausted';
+  dialPasses?: number;
+  dialLastPassAt?: string | null;
+  dialStateReason?: string | null;
   /** A lead score, 0–100. Null where nothing has scored the lead (every live one, for now). */
   score: number | null;
   assigned: string | null; source: string; phone: string; email: string;
@@ -102,6 +111,9 @@ export type Deal = {
   photos?: string[];
   /** Source photo links (Podio Photos, a Drive folder, a listing). Not drawn as tiles. */
   sourcePhotos?: string[];
+  /** The deal's saved photos_url, before gallery and Files & Links enrichment. */
+  sourcePhotoLink?: string | null;
+  sourceId?: string | null;
   /** Live rows only: public COMPR buyer report (underwriting.example.com/v/<token>). */
   buyerReportUrl?: string | null;
   /** Live rows only: downloadable buyer CMA PDF from COMPR comps. */
@@ -116,7 +128,8 @@ export type Deal = {
    * The seller's property can be another house, so merge fields and the
    * record read these first when they are here.
    */
-  home?: Pick<Property, 'beds' | 'baths' | 'sqft' | 'year' | 'type'>;
+  home?: Pick<Property, 'beds' | 'baths' | 'sqft' | 'year' | 'type'> & { lot?: string; apn?: string };
+  motivation?: string | null;
   addr?: string; city?: string; leadStage?: string | null; asking?: number | null; submittedAt?: string | null; targetAssignment?: number | null;
   /** Live rows only: the property's state, ZIP and geocoded point, for the People map. */
   st?: string; zip?: string; lat?: number; lng?: number;
@@ -129,6 +142,8 @@ export type Deal = {
    * a sellers-table seller stays, and these are the vendor records attached beside them.
    */
   vendorSellers?: { id: string; name: string; phone: string; email: string; company: string }[];
+  /** Live only: everyone on the deal outside the team (buyer, title, lender, agents), as search text (lib/vendor-sellers partyFindByDeal). */
+  partyFind?: string;
 };
 
 export type DealTracker = {
@@ -147,6 +162,8 @@ export type BuyBox = {
 
 export type Buyer = {
   id: string; name: string; company: string; initials: string; status: string;
+  /** Migration 474: calls, texts, emails, voicemail drops sent, and their replies. Null when none; missing on sample rows. */
+  touches?: Touches | null;
   /** The teammate this buyer is assigned to (buyers.assigned_to, migration 128). */
   assigned?: string | null;
   /** Where the buyer is with us (buyers.status, lib/stages BUYER_STAGES). `status` is the derived label (VIP, Vetted…). */
@@ -168,7 +185,7 @@ export type Buyer = {
   why: string[]; issue: string;
   /** Live rows only. */
   vip?: boolean; vetted?: boolean; blacklisted?: boolean; buyerType?: string | null; tags?: string[];
-  /** buyers.source. Discovery sources (buyr, genius) file into a prospect list until vetted. */
+  /** buyers.source. Discovery sources file into a prospect list until vetted. */
   source?: string | null;
   /** Holding list id from lib/prospect-lists. Null on the real buyer list. */
   prospectList?: string | null;
@@ -186,7 +203,7 @@ export type TimelineEntry = {
   /** Live rows only: when it happened (ISO), so rows loaded apart (stage history) sort in among the rest. */
   at?: string;
   title: string; body?: string; recording?: boolean;
-  /** An inbound text or call: the teammate whose line it reached ("to Diego Ortiz"). */
+  /** An inbound text or call: the teammate whose line it reached ("to Marco Ortiz"). */
   toRep?: string;
   /** A text or call: our line it went out on or came in to ("(210) 555-0125 · Morgan"), so the feed says the number as well as the person. */
   line?: string;
@@ -254,6 +271,15 @@ export type Notification = {
   phone?: string;
   /** A reply's tone (lib/reply-tone): the Important view shows only good replies. */
   tone?: 'good' | 'bad' | 'auto' | null;
+  /** A text (category inbound_sms): the sender and their words apart, for the banner (lib/sms-banner). */
+  who?: string;
+  preview?: string;
+  /** This device's clock when the row came in over the live feed. Absent on a row read at load. */
+  arrivedAt?: number;
+  /** A reply: the exact message, for the Inbox to scroll to and flash (lib/msg-focus). */
+  focus?: MsgFocus;
+  /** A missed call or voicemail (lib/bell-events): the Talkr call, opened in the Inbox. */
+  call?: { id: string; voicemail: boolean };
 };
 
 export type Offer = {
@@ -398,6 +424,8 @@ export type Vendor = {
   city?: string; state?: string; markets?: string[]; office?: string; mainPoc?: boolean;
   /** Job title at the company (migration 398). */
   title?: string;
+  /** Every market served, spelled out (the list cell shows two). Their site and deal-submission link (migration 498). */
+  marketsFull?: string; website?: string; submitUrl?: string;
   /** Live only (migration 91): deals this source sent us, offered on, accepted, closed. */
   subs?: number; offered?: number; accepted?: number; closed?: number;
 };

@@ -39,9 +39,15 @@ If you want an AI coding assistant to run the steps for you, give it
 - **A Supabase account** with room for one project.
 - **A Talkr deployment** if you want calling and SMS. Talkr is a separate
   open-source repository with its own setup.
-- Optional: a Vercel account (the repo ships a `vercel.json`), a Google Cloud
+- **A Cloudflare or Vercel account** to host the app. Both have a config in the
+  repo.
+- Optional: a Google Cloud
   project for Gmail and Calendar, and accounts for the integrations you plan
   to use.
+
+What each account costs is in the README under
+[What it costs to run](README.md#what-it-costs-to-run). The demo needs none of
+them.
 
 Check:
 
@@ -185,7 +191,7 @@ supabase functions list --project-ref your-project-ref
 curl -s -o /dev/null -w "%{http_code}\n" https://your-project-ref.supabase.co/functions/v1/calendar-feed
 ```
 
-The list shows 69 functions. The curl prints `401` (the feed needs a token).
+The list shows 80 functions. The curl prints `401` (the feed needs a token).
 A `404` means the deploy did not reach this project.
 
 ### Secrets
@@ -230,11 +236,7 @@ These are dashboard settings; no migration can set them.
      local work, `http://localhost:3000/auth/callback`
 2. **Authentication → Attack protection → Prevent use of leaked passwords**:
    on.
-3. **hCaptcha (optional).** Authentication → Attack protection → Enable
-   Captcha protection, provider hCaptcha, with your hCaptcha secret. Then set
-   `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` on the frontend build (step 8). Do both or
-   neither.
-4. **Multi-factor.** Leave TOTP enabled. Members enroll under Account →
+3. **Multi-factor.** Leave TOTP enabled. Members enroll under Account →
    Two-factor authentication.
 
 Sign-up confirmation, magic links and password resets all return to
@@ -253,12 +255,26 @@ leaked-password protection.
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | your publishable key |
 | `NEXT_PUBLIC_SITE_URL` | `https://crm.yourcompany.com` |
 | `NEXT_PUBLIC_TALKR_API_URL` | `https://talkr.yourcompany.com` |
-| `NEXT_PUBLIC_HCAPTCHA_SITE_KEY` | only if you turned on hCaptcha |
 
 Optional: `NEXT_PUBLIC_APP_URL`, `NEXT_PUBLIC_GOOGLE_PLACES_KEY`,
 `NEXT_PUBLIC_MAPBOX_TOKEN`, `NEXT_PUBLIC_TALKR_WEB_URL`, `NEXT_PUBLIC_COMPR_URL`
 (see the README). For local work, put the same values in `app/.env.local`
 (copy `app/.env.example`).
+
+### On Cloudflare Workers
+
+1. In `app/vercel.json`, replace `your-project-ref` in the
+   `/oauth/google/callback` rewrite with your project ref. The Worker reads this
+   file too.
+2. Put the variables above in `app/.env.production.local` (git ignores it).
+3. From `app/`, run `npx wrangler login`, then `pnpm cf:deploy`. It prints a
+   `workers.dev` address.
+4. For your own domain, uncomment `routes` in `app/cloudflare/wrangler.jsonc`,
+   put `crm.yourcompany.com` in it and deploy again. The domain has to be on your
+   Cloudflare account.
+
+More in [app/CLOUDFLARE.md](app/CLOUDFLARE.md). Check:
+`https://crm.yourcompany.com/version.json` answers.
 
 ### On Vercel
 
@@ -428,16 +444,16 @@ a form in Settings, unless noted.
 | **Lead intake** | Settings → Workspace → Integrations → mint an ingest key per source. Sources post to `https://your-project-ref.supabase.co/functions/v1/ingest` with `Authorization: Bearer clz_…` or `?key=clz_…`. Zapier, Make or n8n use the Zapier / Webhook key; Jotform forms use a Jotform key in their WebHooks setting. |
 | **Outbound webhooks** | Settings → Workspace → Integrations → Zapier & webhooks: subscribe a URL to events such as `seller.created` or `contract.completed`. |
 | **Podio** | Settings → Workspace → Integrations → Podio: client ID, client secret and each app's ID and token. Import, then turn on the ten-minute sync. |
-| **PandaDoc** | `PANDADOC_API_KEY`; in PandaDoc, subscribe `https://your-project-ref.supabase.co/functions/v1/pandadoc-webhook` to document and recipient events and set the shared key as `PANDADOC_WEBHOOK_KEY`. CLOZR's own e-sign works without it. |
+| **Signing emails and texts** | Settings → Workspace → Integrations → Signing emails and texts: your colors, logo link, footer line and the wording of each message. Emails go out through Resend, so set `RESEND_API_KEY` and `MAIL_FROM` first. Texts need Talkr. |
 | **AI** | `ANTHROPIC_API_KEY` covers Ask CLOZR, Lane, AI agents, coaching and drafting. `GEMINI_API_KEY` adds agent pictures and photo checks. |
 | **Voice agent** | `ELEVENLABS_API_KEY` plus `ELEVENLABS_PERSONALIZE_SECRET`, `ELEVENLABS_TOOL_SECRET` and `ELEVENLABS_WEBHOOK_SECRET`; then Settings → Workspace → AI Agent. |
 | **Live transcript fallback** | `DEEPGRAM_API_KEY` (used when Talkr has no transcription key to give). |
 | **10DLC, number health, RVM** | `TELNYX_API_KEY`, `TELNYX_PUBLIC_KEY`, `TELNYX_MESSAGING_PROFILE_ID`, `TELNYX_CONNECTION_ID` (or the lower-case Vault secrets). Ringless voicemail through Drop Cowboy (`DROPCOWBOY_*`) or Slybroadcast (`SLYBROADCAST_*`). Then Settings → Workspace → Company & 10DLC. |
-| **Buyer data** | `REAL_ESTATE_API_API_KEY` and `BATCHDATA_API_KEY` for Genius and skip tracing; `ATTOM_API_KEY`; `DISPOGENIUS_API_KEY`; InvestorBase and iVueit keys in Settings → Workspace → Integrations. |
+| **Buyer data** | `REAL_ESTATE_API_API_KEY` and `BATCHDATA_API_KEY` for Property Search and skip tracing; `ATTOM_API_KEY`; `DISPOGENIUS_API_KEY`; InvestorBase and iVueit keys in Settings → Workspace → Integrations. |
 | **Address autocomplete and maps** | `NEXT_PUBLIC_GOOGLE_PLACES_KEY` (restrict it to your domain), `NEXT_PUBLIC_MAPBOX_TOKEN`. Rebuild the frontend. |
 | **Public marketplace** | `MARKETPLACE_WORKSPACE_ID` if you have more than one workspace; it defaults to the first. |
 | **Bank feed** | Brex token from the Reporting bank panel, or `BREX_API_TOKEN`. |
-| **Lock CORS** | Make sure `ALLOWED_ORIGINS` lists every origin you serve CLOZR from, including preview patterns such as `https://your-app-*-your-team.vercel.app`. |
+| **Lock CORS** | Make sure `ALLOWED_ORIGINS` lists every origin you serve CLOZR from, including your `workers.dev` address or preview patterns such as `https://your-app-*-your-team.vercel.app`. |
 
 ## 12. Verify the install
 
@@ -471,6 +487,8 @@ Run through this list once everything is set:
       names and aliases are in `app/supabase/functions/_shared/flat.ts`.)
 - [ ] The dialer places a call through Talkr and the call lands on the record.
 - [ ] Connect Google succeeds and calendar events sync.
+- [ ] A test contract sent to your own email arrives in your colors, and its
+      link opens the signing page.
 - [ ] The underwriting screen says no provider is configured (expected until
       you replace `compr-underwrite`).
 

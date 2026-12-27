@@ -523,9 +523,13 @@
 }
 
 /* The keypad. Sizes come from --key so it fits any phone without scrolling:
-   78px at 390×844, smaller on an SE or with Safari's toolbar up. */
+   78px at 390×844, smaller on an SE or with a browser's toolbars up.
+   The budget: head 44 + search 40 + display 96 + call-row gap 16 + spacer 16
+   + tab bar 49 = 261px fixed, plus 16px slack, and 5.66 keys of height (four
+   digit rows, three 0.22 gaps, the call row). Under-counting it pushed the
+   tab bar below the fold in Chrome on iPhone. */
 .clozr-phone .phone-pad {
-  --key: clamp(60px, min(20vw, calc((100dvh - 250px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 5.5)), 78px);
+  --key: clamp(46px, min(20vw, calc((100dvh - 277px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)) / 5.66)), 78px);
   display: grid;
   grid-template-columns: repeat(3, var(--key));
   column-gap: min(26px, calc((100vw - 3 * var(--key) - 48px) / 2));
@@ -1011,7 +1015,7 @@
   color: var(--muted);
 }
 /* Part of a number typed: whose it could be, as a button under the box. */
-.talkr-dialer .dial-hint {
+.talkr-dialer button.dial-hint {
   min-height: 28px;
   margin-left: auto;
   margin-right: auto;
@@ -1021,10 +1025,10 @@
   background: none;
   cursor: pointer;
 }
-.talkr-dialer .dial-hint:hover {
+.talkr-dialer button.dial-hint:hover {
   background: var(--panel-2);
 }
-.talkr-dialer .dial-hint:focus-visible {
+.talkr-dialer button.dial-hint:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -1089,11 +1093,13 @@
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
-/* The phone's dark Recents: the light band and wash left its white names unreadable. */
+/* The dark phones (the mobile one, and the desk's): the light band and wash left their white names unreadable. */
+.talkr-dialer .dcn-phone .dial-row:nth-child(odd),
 .clozr-phone .phone-dark .dial-row:nth-child(odd) {
   background-color: rgba(255, 255, 255, 0.06);
 }
 @media (hover: hover) and (pointer: fine) {
+  .talkr-dialer .dcn-phone .dial-row:hover,
   .clozr-phone .phone-dark .dial-row:hover {
     background-color: rgba(255, 255, 255, 0.1) !important;
   }
@@ -1182,7 +1188,7 @@
 }
 .talkr-dialer .dial-chip[aria-checked='true'] {
   background: var(--text);
-  color: #fff;
+  color: var(--panel);
   box-shadow: none;
 }
 .talkr-dialer .dial-mode {
@@ -1462,3 +1468,6 @@
 
 /* The inbox in the dialer's middle: the dialer's own bar already has the status, clock and phone. */
 .talkr-dialer .dial-inbox .topbar-tools { display: none; }
+
+/* The empty number field's hint fits its box ("Number or name" was cut at 30px); digits keep the big size. */
+.talkr-dialer .dial-display input::placeholder { font-size: 20px; font-weight: 500; letter-spacing: 0; }

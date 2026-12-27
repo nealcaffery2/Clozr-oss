@@ -5,7 +5,7 @@
 // accepts is a file the other accepts too. Pure, so it is tested
 // (tools/mms.test.ts); the upload itself is app/components/talkr/MmsAttachments.
 
-export type AttachmentKind = 'image' | 'video' | 'file';
+export type AttachmentKind = 'image' | 'video' | 'audio' | 'file';
 
 /** Carrier MMS ceiling is ~5 MB per message; 3 MB per file matches Talkr's upload API. */
 export const MMS_MAX_BYTES = 3 * 1024 * 1024;
@@ -29,6 +29,8 @@ export function kindFromType(contentType: string): AttachmentKind {
 export function kindFromUrl(url: string): AttachmentKind {
   const path = url.split('?')[0]!.toLowerCase();
   if (/\.(mp4|3gp|3gpp|mov|m4v)$/.test(path)) return 'video';
+  // A voice note: phones send AMR (.amr), which no browser plays, so it gets a link too.
+  if (/\.(amr|mp3|m4a|wav|ogg|oga|aac|awb)$/.test(path)) return 'audio';
   if (/\.(pdf|vcf|txt|csv|docx?|xlsx?)$/.test(path)) return 'file';
   return 'image';
 }
@@ -60,4 +62,15 @@ export function recordBody(text: string, mediaUrls: readonly string[] = []): str
   if (!mediaUrls.length) return text;
   const lines = mediaUrls.map((u) => `Attachment: ${u}`);
   return [text.trim(), ...lines].filter(Boolean).join('\n');
+}
+
+/** recordBody read back: the text, and the attachment URLs on their own lines. */
+export function splitRecordBody(body: string): { text: string; media: string[] } {
+  const media: string[] = [];
+  const text = body.split('\n').filter((l) => {
+    const m = /^Attachment: (https?:\/\/\S+)\s*$/.exec(l);
+    if (m) media.push(m[1]!);
+    return !m;
+  }).join('\n').trim();
+  return { text, media };
 }

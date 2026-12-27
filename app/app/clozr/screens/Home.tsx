@@ -12,7 +12,7 @@ import { ScreenHeader } from '@/components/ds/Screen';
 import { Button, IconButton } from '@/components/ds/Button';
 import { Badge } from '@/components/ds/Text';
 import { textTone } from '@/lib/text-tone';
-import { Check, Clock, Phone, Users } from 'lucide-react';
+import { Check, Clock, Phone, Users } from '@/lib/icons';
 
 const none = (text: string) => (
   <div style={{padding: "18px 16px", fontSize: "12.5px", color: "var(--meta, #71717a)"}}>{text}</div>
@@ -57,7 +57,7 @@ export function Home({ V }: { V: ClozrView }) {
         <div style={{background: "var(--surface, #fff)", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "12px", boxShadow: "0 1px 2px rgba(0,0,0,.03)"}}>
           <Empty
             title="Your workspace is empty"
-            hint="Records arrive three ways: the Deal Machine extension pushes scraped leads, Talkr posts calls and texts against them, and Quick Add (Q) creates anything by hand. Settings → Ingest keys has the endpoint and a key for each source."
+            hint="Records arrive three ways: web forms and Zapier push leads in, Talkr posts calls and texts against them, and Quick Add (Q) creates anything by hand. Settings → Ingest keys has the endpoint and a key for each source."
             failed={!V.crmOk}
             onRetry={V.reloadCrm}
             action={V.goSettings}

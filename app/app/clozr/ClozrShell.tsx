@@ -18,10 +18,13 @@
 // the page linked both stylesheets up front already.
 import './talkr-inbox.css';
 import './talkr-dialer.css';
+import '@/components/signr/signr.css';
 import { Markdown } from '@/components/Markdown';
 import { SearchSelect } from '@/components/SearchSelect';
-import { ContractsHub, ContractsListPopup } from '@/components/ContractsHub';
+import { ContractsListPopup } from '@/components/ContractsHub';
+import { SignrHub } from '@/components/signr/SignrHub';
 import { ContractRequestHost } from '@/components/contract-request/ContractRequestHost';
+import { OfferAlertHost } from '@/components/contract-request/OfferAlertHost';
 import React, { Suspense, useEffect, useRef } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { CommandBar } from './CommandBar';
@@ -29,7 +32,7 @@ import { NavIcon } from './NavIcon';
 import { NAV_GROUPS } from '@/lib/nav-model';
 import { NotifList, type NotifListHandle } from './NotifList';
 import { FloorShow } from './FloorShow';
-import { SectionGapPops } from './SectionGapPops';
+import { CornerStack } from './SmsBanners';
 import { DialerReadinessHost } from '@/app/components/talkr/DialerReadiness';
 import { VoicemailRecorderHost } from '@/app/components/talkr/VoicemailDrop';
 import { AddInput, flushAddInputs } from '@/components/ds/AddInput';
@@ -41,13 +44,16 @@ import { ArchiveConfirm } from './ArchiveConfirm';
 import { TaskEditSheet } from '@/app/components/tasks/TaskEditSheet';
 import { BulkAgentPanel } from '@/app/components/ai-agent/BulkAgentPanel';
 import { TalkrSoftphoneProvider } from '@/app/components/talkr/softphoneAdapter';
+import { AutoWrapUp } from '@/app/components/talkr/AutoWrapUp';
+import { CallHotkeys } from '@/app/components/talkr/CallHotkeys';
 import { DialerIncoming, DialerLauncher, DialerPanel } from '@/app/components/talkr/DialerPanel';
+import { HelpBarButtons, HelpDock } from '@/app/components/help/HelpButtons';
 import { CallBar } from '@/app/components/talkr/CallBar';
 import { PhoneCallPill, PhoneScreen } from '@/app/components/talkr/PhoneScreen';
 import { applyStoredPrefs } from './prefs';
 import { ScreenEnter, usePressFeedback } from './motion';
-import { ActionPlans, Automations, BuyerRecord, Buyers, Calendar, Campaigns, Coaching, DealMachine, DealSheet, Deals, Dialer, Dispo, DispoProperty, Home, Import, Inbox, People, Reporting, SalesLeaderboard, ScreenLoading, SellerRecord, Settings, Tasks, Today, TransactionCoordination, VendorRecord, preloadScreens } from './screens/lazy';
-import { ClozrAppIcon, ClozrMark } from '@/components/ds/ClozrMark';
+import { ActionPlans, Automations, BuyerRecord, Buyers, Calendar, Campaigns, Coaching, DealSheet, OfferBot, Deals, Dialer, Dispo, DispoProperty, Home, Import, Inbox, People, MapSearch, Reporting, SalesLeaderboard, ScreenLoading, SellerRecord, Settings, Tasks, Today, TransactionCoordination, VendorRecord, preloadScreens } from './screens/lazy';
+import { ClozrAppIcon } from '@/components/ds/ClozrMark';
 import { displayName, useSession } from '@/lib/session';
 import { usePendingLeads } from '@/lib/use-crm';
 import { UserAvatar } from '@/components/UserAvatar';
@@ -58,35 +64,22 @@ import { MeetingInviteHost } from '@/app/components/meeting/MeetingInvite';
 import { Mark } from '@/components/ds/mark';
 import { Drawer } from '@/components/ds/Drawer';
 import { Button, buttonClass } from '@/components/ds/Button';
-import { Plus } from 'lucide-react';
+import { Plus } from '@/lib/icons';
 import { SideNav } from './SideNav';
 import { AccountMenu, QuickAddMenu } from './ShellMenus';
 import { SignPrompt } from '@/components/SignPrompt';
 import { dismissToast, useToast } from './toastStore';
-import { Icon as ResIcon, LaneResources, RESOURCES_ICON } from './LaneResources';
+import { LaneChats, LaneResources, RESOURCES_ICON } from './LaneResources';
 import { closeResources, toggleResources, useResourcesPanel } from '@/lib/resources';
+import { Bell, BellOff, Briefcase, Calendar as CalendarGlyph, Check, ChevronRight, House, MoreHorizontal, Search as SearchIcon, X } from '@/lib/icons';
+import { SilentModeControl } from '@/app/components/talkr/SilentMode';
+import { useSilentUntil } from '@/lib/silent-mode';
 
-/** Lucide geometry, currentColor, for the shell's few icons (DESIGN.md §1: no glyphs). */
 /** The More sheet's headings, in the order the desk's side menu uses. */
 const MORE_GROUPS = NAV_GROUPS;
 
-const ICON_PATHS = {
-  x: 'M18 6 6 18M6 6l12 12',
-  chevronRight: 'm9 18 6-6-6-6',
-  home: 'M3 10.5 12 3l9 7.5M5 9.5V21h14V9.5',
-  briefcase: 'M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z',
-  calendar: 'M8 2v4M16 2v4M3 10h18M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z',
-  check: 'M20 6 9 17l-5-5',
-};
-function CardIcon({ d, size = 14 }: { d: string; size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flex: 'none' }}>
-      <path d={d} />
-    </svg>
-  );
-}
-const XIcon = () => <CardIcon d={ICON_PATHS.x} size={16} />;
-const ChevronRightIcon = () => <CardIcon d={ICON_PATHS.chevronRight} size={14} />;
+const XIcon = () => <X size={16} aria-hidden />;
+const ChevronRightIcon = () => <ChevronRight size={14} aria-hidden />;
 
 function NewLeadsBar() {
   const { count, refresh } = usePendingLeads();
@@ -137,6 +130,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
   const session = useSession();
   const who = displayName(session);
   const notifList = useRef<NotifListHandle>(null);
+  const silent = useSilentUntil() > 0;
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   // Quick Add's Enter reads the form a beat after the fields hand over what was just typed.
@@ -157,20 +151,20 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
 
   return (
     <TalkrSoftphoneProvider V={V}>
+    <AutoWrapUp V={V} />
+    <CallHotkeys V={V} />
     <div ref={shellRef} data-screen-label="CLOZR shell" className="clozr-shell" tabIndex={-1} style={{minWidth: "0", width: "100%", display: "flex", flexDirection: V.isMobile ? "column" : "row", fontSize: "13px", lineHeight: "1.45", background: "var(--canvas, #fafafa)", color: "var(--ink, #18181b)", paddingBottom: V.isMobile ? "calc(58px + env(safe-area-inset-bottom, 0px) + var(--clozr-callbar, 0px))" : "0"}}>
       {V.isMobile ? null : <SideNav V={V} />}
       <div style={{flex: "1", minWidth: "0", minHeight: "0", display: "flex", flexDirection: "column"}}>
       {/* The phone keeps this bar; on a desk the side menu carries all of it. */}
-      <header inert={V.isMobile && V.phoneUp ? true : undefined} style={{height: "56px", flex: "none", display: V.isMobile ? V.chromeDisplay : "none", alignItems: "center", gap: "8px", padding: "0 16px", background: "var(--surface, #fff)", borderBottom: "1px solid var(--divider, #e4e4e7)", position: "relative", zIndex: "var(--z-sticky)", minWidth: "0"}}>
-        <button onClick={V.goHome} style={{display: "flex", alignItems: "center", gap: "10px", background: "none", border: "0", padding: "0 6px 0 0", cursor: "pointer", color: "var(--ink, #18181b)"}}>
-          <ClozrMark size={18} />
+      <header inert={V.isMobile && V.phoneUp ? true : undefined} style={{height: "56px", flex: "none", display: V.isMobile ? V.chromeDisplay : "none", alignItems: "center", gap: "6px", padding: "0 12px", background: "var(--surface, #fff)", borderBottom: "1px solid var(--divider, #e4e4e7)", position: "relative", zIndex: "var(--z-sticky)", minWidth: "0"}}>
+        {/* The mark without the wordmark: seven controls share this bar, and it has to hold at 360px. */}
+        <button onClick={V.goHome} aria-label="Clozr home" style={{display: "flex", alignItems: "center", background: "none", border: "0", padding: "0", cursor: "pointer", flex: "none"}}>
+          <ClozrAppIcon size={32} />
         </button>
         <div style={{flex: "1", minWidth: "8px"}}></div>
         <button className="dc32" onClick={V.openSearch} aria-label="Search or type a command" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" style={{height: "34px", flex: V.isMobile ? "none" : "1", width: V.isMobile ? "34px" : "auto", justifyContent: V.isMobile ? "center" : "flex-start", minWidth: V.isMobile ? "34px" : "132px", maxWidth: "280px", display: "flex", alignItems: "center", gap: "9px", padding: V.isMobile ? "0" : "0 10px", border: "1px solid var(--divider, #e4e4e7)", borderRadius: "9px", background: "var(--canvas, #fafafa)", color: "var(--meta, #71717a)", cursor: "pointer", fontSize: "13px", textAlign: "left", whiteSpace: "nowrap", overflow: "hidden"}}>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
+          <SearchIcon aria-hidden size={15} />
           <span style={{flex: "1", overflow: "hidden", textOverflow: "ellipsis", display: V.isMobile ? "none" : "block"}}>
             Search or type a command
           </span>
@@ -180,9 +174,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
         </button>
         <div style={{position: "relative"}}>
           <button className="dc10" onClick={V.toggleQuickAdd} aria-label="Quick add" style={{height: "34px", padding: V.isMobile ? "0" : "0 12px", width: V.isMobile ? "34px" : "auto", borderRadius: "9px", border: "1px solid var(--c-primary)", background: "var(--c-primary)", color: "#fff", fontWeight: "600", fontSize: "13px", cursor: "pointer", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: "6px", whiteSpace: "nowrap", flex: "none"}}>
-            <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
+            <Plus aria-hidden size={16} />
             <span style={{display: V.isMobile ? "none" : "inline"}}>Quick Add</span>
             <span style={{display: V.isMobile ? "none" : "inline", fontSize: "10.5px", color: "var(--on-dark, #fff)", whiteSpace: "nowrap", border: "1px solid rgba(255,255,255,.4)", borderRadius: "4px", padding: "0 4px", marginLeft: "2px"}}>
               Q
@@ -191,24 +183,15 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           {V.quickAddOpen ? <QuickAddMenu V={V} style={{position: V.isMobile ? "fixed" : "absolute", top: V.isMobile ? "58px" : "40px", right: V.isMobile ? "12px" : "0", left: V.isMobile ? "12px" : "auto", width: V.isMobile ? "auto" : "240px"}} /> : null}
         </div>
         <DialerLauncher V={V} />
-        <button className="dc6" onClick={V.toggleNotif} title="Notifications" aria-label={V.unreadNotifs ? `Notifications, ${V.unreadNotifs} unread` : 'Notifications'} style={{position: "relative", width: "34px", height: "34px", borderRadius: "9px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", color: "var(--muted, #52525b)", cursor: "pointer", display: "grid", placeItems: "center"}}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
-            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
-          </svg>
+        {V.isMobile ? <HelpBarButtons V={V} /> : null}
+        <button className="dc6" onClick={V.toggleNotif} title={silent ? 'Notifications · silent' : 'Notifications'} aria-label={(V.unreadNotifs ? `Notifications, ${V.unreadNotifs} unread` : 'Notifications') + (silent ? ', silent mode on' : '')} style={{position: "relative", width: "34px", height: "34px", borderRadius: "9px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", color: silent ? "var(--tx-red, #b91c1c)" : "var(--muted, #52525b)", cursor: "pointer", display: "grid", placeItems: "center"}}>
+          {silent ? <BellOff aria-hidden size={16} /> : <Bell aria-hidden size={16} />}
           {/* Nothing unread, no badge: a "0" reads as something to look at. */}
           {V.unreadNotifs > 0 ? (
             <span aria-hidden="true" style={{position: "absolute", top: "-5px", right: "-5px", minWidth: "18px", height: "18px", borderRadius: "9px", background: "var(--c-accent)", color: "#fff", fontSize: "11px", fontWeight: "600", fontVariantNumeric: "tabular-nums", display: "grid", placeItems: "center", padding: "0 4px", border: "2px solid #fff"}}>
               {V.unreadNotifs > 99 ? '99+' : V.unreadNotifs}
             </span>
           ) : null}
-        </button>
-        <button className="dc6" onClick={V.toggleAi} title="Help — ask CLOZR" style={{display: V.isMobile ? "none" : "grid", width: "34px", height: "34px", borderRadius: "9px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", color: "var(--muted, #52525b)", cursor: "pointer", placeItems: "center"}}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <circle cx="12" cy="12" r="10" />
-            <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
         </button>
         <div style={{position: "relative", flex: "none"}}>
           <button onClick={V.toggleAccountMenu} aria-haspopup="menu" aria-expanded={V.accountMenuOpen} title={`${who} · account and settings`} style={{width: "34px", height: "34px", borderRadius: "9px", border: "1px solid var(--divider, #e4e4e7)", background: "var(--mint-dim, #e7f8f1)", color: "var(--tx-mint, #0a8560)", fontWeight: "700", fontSize: "12px", cursor: "pointer", padding: "0", overflow: "hidden", display: "grid", placeItems: "center"}}>
@@ -218,6 +201,16 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
         </div>
       </header>
       <NewLeadsBar />
+      {V.recordLinkChoices.length > 1 ? (
+        <details style={{ padding: '8px 16px', borderBottom: '1px solid var(--divider)' }}>
+          <summary>Choose a matching record</summary>
+          <ul>
+            {V.recordLinkChoices.map((choice) => (
+              <li key={choice.path}><a href={choice.path}>{choice.label} ({choice.route.deal ?? choice.route.id})</a></li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
       <main ref={mainRef} inert={V.isMobile && V.phoneUp ? true : undefined} style={{flex: "1", minHeight: "0", minWidth: "0", display: "flex", position: "relative", overflowX: "clip"}}>
         <ScreenBoundary screen={V.screen} label={V.screenLabel} onHome={V.goHome}>
         <Suspense fallback={<ScreenLoading />}>
@@ -242,7 +235,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           <Deals V={V} />
           </>
         ) : null}
-        {V.isContracts ? <ContractsHub V={V} /> : null}
+        {V.isContracts ? <SignrHub V={V} /> : null}
         {(V.isDispo) ? (
           <>
           <Dispo V={V} />
@@ -307,7 +300,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
         {/* Account is Settings › You › Account (/app/settings/you/account). */}
         {(V.isSettings || V.isAccount) ? (
           <>
-          <Settings isMobile={V.isMobile} section={V.settingsSection} onSection={V.openSettingsSection} blacklist={V.secretList} openPerson={V.openPerson} openBuyer={V.openBuyerRecord} onImported={V.reloadCrm} onViewAs={V.goHome} onToast={V.showToast} talkrAuthed={V.talkrAuthed} newDesign={V.newDesign} onNewDesign={V.setNewDesign} recording={V} />
+          <Settings isMobile={V.isMobile} section={V.settingsSection} onSection={V.openSettingsSection} blacklist={V.secretList} openPerson={V.openPerson} openBuyer={V.openBuyerRecord} onImported={V.reloadCrm} onViewAs={V.goHome} onToast={V.showToast} talkrAuthed={V.talkrAuthed} recording={V} />
           </>
         ) : null}
         {(V.isLeaderboard) ? (
@@ -327,11 +320,8 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           </>
         ) : null}
         {V.isCampaigns ? <Campaigns V={V} /> : null}
-        {(V.isDealMachine) ? (
-          <>
-          <DealMachine V={V} />
-          </>
-        ) : null}
+        {V.isPropertySearch ? <MapSearch V={V} /> : null}
+        {V.isOfferBot ? <OfferBot V={V} /> : null}
         <ScreenEnter screen={V.screen} host={mainRef} />
         </Suspense>
         {children}
@@ -339,10 +329,9 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
       </main>
       <CallBar V={V} />
       </div>
-      {/* No floating buttons over the screens: they covered row actions and
-          names. On a desk Ask CLOZR and the dialer live in the side menu's
-          foot; on a phone the dialer is in the top bar, and the theme switch
-          is in the account menu on both. */}
+      {/* A desk floats three buttons in a stack at the bottom right (HelpDock):
+          Help, Clozr AI and the Talkr dialer. A phone floats none, they covered
+          row actions and names there: the same three sit in its top bar. */}
       {/* A phone has one phone: the full-screen PhoneScreen, which also rings
           and carries the call; the desk keeps the banner and the slide-out. */}
       {V.isMobile ? (
@@ -356,6 +345,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
         {(V.dialerOpen && !V.isDialer && !V.todayHidesDialer) ? (
           <DialerPanel V={V} />
         ) : null}
+        {V.chromeDisplay !== 'none' ? <HelpDock V={V} dialer={!V.isDialer && !V.todayHidesDialer} /> : null}
         </>
       )}
       {(V.notifOpen) ? (
@@ -372,6 +362,8 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
               </React.Fragment>
             ))}
           </div>
+          {/* Silent mode: everything inbound quiet for a while, then back on by itself. */}
+          <SilentModeControl style={{padding: "8px 14px", borderBottom: "1px solid var(--divider-2, #f0f0f1)"}} />
           {/* What Mute has quieted, until when, and the way back. */}
           {(V.notifMutes || []).map((m) => (
             <div key={m.cat} role="status" data-testid="notif-muted" style={{display: "flex", alignItems: "center", gap: "6px", padding: "6px 14px", borderBottom: "1px solid var(--divider-2, #f0f0f1)", background: "var(--canvas, #fafafa)", fontSize: "12px", color: "var(--muted, #52525b)"}}>
@@ -480,7 +472,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           meta={V.laneList ? 'your chats' : V.laneReading.title}
           actions={<>
             <button className={buttonClass('ghost', 28, 'lr-head-btn')} aria-label="Resources" aria-pressed={resPanel.open} onClick={toggleResources} title="Team resources: TC Bible, scripts, checklists, templates" style={V.isMobile ? {width: "28px", padding: 0} : undefined}>
-              <ResIcon d={RESOURCES_ICON} size={13} />
+              <RESOURCES_ICON size={13} aria-hidden />
               {V.isMobile ? null : <span>Resources</span>}
             </button>
             {V.laneList ? (
@@ -507,26 +499,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           </div>
           ) : null}
           {V.laneList ? (
-          <div style={{flex: "1", overflow: "auto", padding: "10px"}}>
-            <button className="clozr-lane-ghost" onClick={V.laneNewChat} style={{width: "100%", textAlign: "left", padding: "10px 12px", border: "1px dashed var(--line, #d4d4d8)", borderRadius: "9px", background: "var(--surface, #fff)", fontSize: "12.5px", color: "var(--ink, #18181b)", fontWeight: 600, cursor: "pointer", marginBottom: "8px"}}>
-              + New chat
-            </button>
-            {!V.laneHasChats ? (
-              <div style={{fontSize: "12.5px", color: "var(--meta, #71717a)", lineHeight: "1.5", padding: "6px 4px"}}>
-                No chats yet. Start one and ask about any property — Lane finds the record and keeps a chat for each property.
-              </div>
-            ) : null}
-            {(V.laneChatRows || []).map((c) => (
-              <div key={c.id} role="button" tabIndex={0} onClick={c.go} onKeyDown={(e) => { if (e.key === 'Enter') c.go(); }} className="clozr-lane-ghost" style={{display: "flex", alignItems: "center", gap: "10px", padding: "9px 10px", borderRadius: "9px", border: `1px solid ${c.active ? 'var(--c-action-line, #a7dcc5)' : 'var(--divider-2, #f0f0f1)'}`, background: c.active ? 'var(--c-action-soft, #e7f5ef)' : 'var(--surface, #fff)', cursor: "pointer", marginBottom: "6px"}}>
-                <span aria-hidden="true" style={{width: "7px", height: "7px", borderRadius: "999px", flex: "none", background: c.filed ? 'var(--c-lane)' : 'var(--line, #d4d4d8)'}}></span>
-                <div style={{flex: "1", minWidth: "0"}}>
-                  <div style={{fontSize: "12.5px", fontWeight: 600, color: "var(--ink, #18181b)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{c.title}</div>
-                  <div style={{fontSize: "11px", color: "var(--meta, #71717a)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{c.sub} · {c.when}</div>
-                </div>
-                <button className="dc2" aria-label={`Delete ${c.title}`} title="Delete chat" onClick={c.remove} style={{width: "24px", height: "24px", borderRadius: "6px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", cursor: "pointer", color: "var(--meta, #71717a)", fontSize: "13px", lineHeight: "1", flex: "none", display: "grid", placeItems: "center"}}><CardIcon d={ICON_PATHS.x} size={13} /></button>
-              </div>
-            ))}
-          </div>
+          <LaneChats rows={V.laneChatRows} onNew={V.laneNewChat} />
           ) : (
           <div style={{flex: "1", overflow: "auto", padding: "14px"}}>
             {(V.laneEmpty) ? (
@@ -565,7 +538,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
                         <React.Fragment key={r__i}>
                         {r.canGo ? (
                           <button className="clozr-lane-chip" onClick={r.go} title={r.isDoc ? `Open ${r.r} in Resources` : `Open ${r.r} on the file`} style={{display: "inline-flex", alignItems: "center", gap: "4px", fontSize: "11px", fontWeight: "600", padding: "3px 7px", border: "1px solid var(--c-btn-line)", borderRadius: "var(--r-badge)", color: "var(--ink-3, #3f3f46)", background: "var(--c-btn-bg)", cursor: "pointer"}}>
-                            {r.isDoc ? <ResIcon d={RESOURCES_ICON} size={11} /> : null}
+                            {r.isDoc ? <RESOURCES_ICON size={11} aria-hidden /> : null}
                             {r.r}
                           </button>
                         ) : (
@@ -582,7 +555,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
                     <div style={{display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px"}}>
                       {(t.cards || []).map((c) => (
                         <button key={c.id} className="dc2" onClick={c.go} title={c.subtitle} style={{display: "inline-flex", alignItems: "center", gap: "6px", maxWidth: "100%", height: "26px", padding: "0 9px", borderRadius: "7px", border: "1px solid var(--divider, #e4e4e7)", background: "var(--surface, #fff)", color: "var(--ink-2, #27272a)", fontSize: "11.5px", fontWeight: 600, cursor: "pointer"}}>
-                          <CardIcon d={c.kind === 'buyer' ? ICON_PATHS.briefcase : ICON_PATHS.home} />
+                          {c.kind === 'buyer' ? <Briefcase size={14} aria-hidden /> : <House size={14} aria-hidden />}
                           <span style={{overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{c.title}</span>
                         </button>
                       ))}
@@ -592,7 +565,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
                     <div style={{display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "10px"}}>
                       {(t.actions || []).map((a) => (
                         <button key={a.id} className="dc2" onClick={a.go} title={a.title} style={{display: "inline-flex", alignItems: "center", gap: "6px", maxWidth: "100%", height: "28px", padding: "0 10px", borderRadius: "8px", border: "1px solid var(--c-btn-line)", background: "var(--c-btn-bg)", color: "var(--ink, #18181b)", fontSize: "12px", fontWeight: "600", cursor: "pointer"}}>
-                          <CardIcon d={a.kind === 'calendar' ? ICON_PATHS.calendar : ICON_PATHS.check} />
+                          {a.kind === 'calendar' ? <CalendarGlyph size={14} aria-hidden /> : <Check size={14} aria-hidden />}
                           <span style={{overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap"}}>{a.label}: {a.title} · {a.when}</span>
                         </button>
                       ))}
@@ -647,7 +620,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
             </div>
             {!V.isLiveData ? (
             <div style={{marginTop: "16px", paddingTop: "12px", borderTop: "1px solid var(--divider-2, #f0f0f1)", fontSize: "11px", color: "var(--meta, #71717a)", lineHeight: "1.5"}}>
-              Sample workspace — Lane answers from canned guidance here. Signed in, it reads your real file on Claude.
+              Sample workspace. Lane answers from canned guidance here. Signed in, it reads your real file on Claude.
             </div>
             ) : null}
           </div>
@@ -689,8 +662,8 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
               <div style={{padding: "14px 16px", overflow: "auto", flex: "1"}}><AddAsk V={V} /></div>
             ) : (
             <div style={{padding: "14px 16px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "10px", overflow: "auto", flex: "1"}}>
-              {(V.addFields || []).map((f, f__i) => (
-                <React.Fragment key={f__i}>
+              {(V.addFields || []).map((f) => (
+                <React.Fragment key={f.key}>
                 <label style={{gridColumn: f.wide ? "1 / -1" : "auto", minWidth: "0"}}>
                   <span style={{display: "block", fontSize: "11.5px", color: "var(--meta, #71717a)", fontWeight: "500", marginBottom: "5px"}}>
                     {f.label}
@@ -760,7 +733,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           {(V.mobileTabs || []).map((t, t__i) => (
             <React.Fragment key={t__i}>
             <button onClick={t.go} aria-current={t.active ? "page" : undefined} style={{flex: "1", minWidth: "0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "3px", border: "0", background: "none", cursor: "pointer", color: t.color, padding: "6px 0 8px"}}>
-              <NavIcon name={t.icon} size={21} stroke={1.9} />
+              <NavIcon name={t.icon} size={21} active={!!t.active} />
               <span style={{fontSize: "11px", fontWeight: t.weight, letterSpacing: "-0.01em"}}>
                 {t.label}
               </span>
@@ -768,11 +741,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
             </React.Fragment>
           ))}
           <button onClick={V.toggleMore} style={{flex: "1", minWidth: "0", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "3px", border: "0", background: "none", cursor: "pointer", color: V.moreOpen ? "var(--tx-mint, #0a8560)" : "var(--meta, #71717a)", padding: "6px 0 8px"}}>
-            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="5" cy="12" r="1.4" />
-              <circle cx="12" cy="12" r="1.4" />
-              <circle cx="19" cy="12" r="1.4" />
-            </svg>
+            <MoreHorizontal aria-hidden size={21} />
             <span style={{fontSize: "11px", fontWeight: V.moreOpen ? "600" : "500", letterSpacing: "-0.01em"}}>
               More
             </span>
@@ -787,7 +756,7 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
           <div className="cz-more-head">
             <span className="cz-more-grip" aria-hidden="true" />
             <button type="button" className="cz-more-close" onClick={V.closeMore} aria-label="Close">
-              <svg aria-hidden width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
+              <X aria-hidden size={16} />
             </button>
           </div>
           <div className="cz-more-scroll">
@@ -822,10 +791,11 @@ export function ClozrShell({ V, children }: { V: ClozrView; children?: React.Rea
       <MeetingInviteHost workspaceId={V.liveIds?.workspaceId ?? null} company={V.workspaceName} repName={who} isMobile={V.isMobile}
         canWrite={V.liveIds ? V.liveIds.canWrite : true} toast={V.showToast} />
       <FloorShow V={V} />
-      <SectionGapPops V={V} />
+      <CornerStack V={V} />
       <DialerReadinessHost V={V} />
       <VoicemailRecorderHost workspaceId={V.floorWorkspaceId} userId={V.floorMe} />
       <ContractRequestHost V={V} />
+      <OfferAlertHost V={V} />
       <ShellToast phone={V.isMobile} phoneUp={!!V.phoneUp} />
       {V.agentPick ? (
         <BulkAgentPanel kind="buyer" workspaceId={V.agentPick.workspaceId} canWrite={V.agentPick.canWrite}

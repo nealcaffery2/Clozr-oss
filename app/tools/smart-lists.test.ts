@@ -1,5 +1,5 @@
 // Saved smart lists and the remembered People state. Run: npx tsx tools/smart-lists.test.ts
-import { isSmartListConfig, smartListConfig, smartListFromRow, smartListShared, smartListVisible } from '../lib/smart-lists';
+import { SMART_LIST_COLORS, isSmartListConfig, smartListColorHex, smartListConfig, smartListFromRow, smartListShared, smartListVisible } from '../lib/smart-lists';
 import { peopleMemoryKey, readPeopleMemory } from '../lib/people-memory';
 
 let failed = 0;
@@ -35,6 +35,18 @@ eq('a Buyers list keeps its base list', buyerCfg.base, 'buyer-prospect');
 eq('a People list has no base key', 'base' in cfg, false);
 eq('the base reads back', smartListFromRow({ id: 3, name: 'Prospect wholesalers', config: buyerCfg, user_id: 'u1' }, 'u1')?.base, 'buyer-prospect');
 eq('junk in the arrays is dropped', smartListFromRow({ id: 1, name: 'X', config: { kind: 'smart-list', filters: {}, cols: ['a', 3], access: [null, 'u1'] } }, 'u1')?.cols, ['a']);
+
+// Colour on the rail: only the fixed swatches ride in a row, so no row carries arbitrary CSS.
+eq('a known colour maps to its hex', smartListColorHex('orange'), '#ea580c');
+eq('an unknown colour is none', smartListColorHex('url(evil)'), null);
+eq('no colour is none', smartListColorHex(undefined), null);
+eq('every swatch is a 6-digit hex', SMART_LIST_COLORS.every((c) => /^#[0-9a-fA-F]{6}$/.test(c.hex)), true);
+const colorCfg = smartListConfig({ filters: {}, cols: ['name'], color: 'blue' });
+eq('a colour is saved in the config', colorCfg.color, 'blue');
+eq('a bad colour is not saved', 'color' in smartListConfig({ filters: {}, cols: [], color: 'chartreuse' }), false);
+eq('a list with no colour has no color key', 'color' in cfg, false);
+eq('the colour reads back', smartListFromRow({ id: 4, name: 'Blue', config: colorCfg, user_id: 'u1' }, 'u1')?.color, 'blue');
+eq('a tampered colour is dropped on read', smartListFromRow({ id: 5, name: 'X', config: { kind: 'smart-list', filters: {}, cols: [], access: [], color: 'red;background:url(x)' } }, 'u1')?.color, undefined);
 
 // Remembered People state.
 const ok = (l: string) => ['My Leads', 'Hot Leads', 'Hot TX'].includes(l);

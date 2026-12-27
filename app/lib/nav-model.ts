@@ -11,9 +11,9 @@
 import type { Mark } from './command';
 import type { NavIconKey } from './nav-icons';
 
-export type NavGroup = 'Daily' | 'Pipeline' | 'Team' | 'Tools' | 'You';
+export type NavGroup = 'Daily' | 'Pipeline' | 'Find' | 'Team' | 'Tools' | 'You';
 /** Group order on the desk and in the More sheet. */
-export const NAV_GROUPS: readonly NavGroup[] = ['Daily', 'Pipeline', 'Team', 'Tools', 'You'];
+export const NAV_GROUPS: readonly NavGroup[] = ['Daily', 'Pipeline', 'Find', 'Team', 'Tools', 'You'];
 
 /**
  * Where a place sits on the desk: a row in its group, a row under Tools, the
@@ -22,7 +22,7 @@ export const NAV_GROUPS: readonly NavGroup[] = ['Daily', 'Pipeline', 'Team', 'To
 export type DeskSpot = 'row' | 'tool' | 'foot' | 'menu';
 
 export type Place = {
-  /** The shell's screen key ('genius', 'liveLists'), or a panel's ('compr', 'lane', 'askClozr'). */
+  /** The shell's screen key ('people', 'liveLists'), or a panel's ('compr', 'lane', 'askClozr'). */
   key: string;
   /** The one name: nav row, tab, More row, ⌘K, the screen's title and document.title. */
   label: string;
@@ -55,10 +55,15 @@ export const PLACES: readonly Place[] = [
   place({ key: 'calendar', label: 'Calendar', group: 'Daily', icon: 'calendar', kind: 'screen', desk: 'row', say: ['calendar', 'appointments', 'schedule'], hint: 'The week' }),
 
   place({ key: 'deals', label: 'Deals', group: 'Pipeline', icon: 'deals', kind: 'screen', desk: 'row', comprHidden: true, say: ['deals', 'pipeline'], hint: 'The pipeline' }),
-  place({ key: 'contracts', label: 'Contracts', group: 'Pipeline', icon: 'contracts', kind: 'screen', desk: 'row', comprHidden: true, say: ['contracts', 'contract', 'psa', 'agreements', 'documents'], hint: 'Purchase and assignment agreements' }),
+  place({ key: 'contracts', label: 'Signr', group: 'Pipeline', icon: 'contracts', kind: 'screen', desk: 'row', comprHidden: true, say: ['signr', 'signer', 'contracts', 'contract', 'psa', 'agreements', 'documents'], hint: 'Purchase and assignment agreements' }),
   place({ key: 'dispo', label: 'Dispo', group: 'Pipeline', icon: 'dispo', kind: 'screen', desk: 'row', comprHidden: true, say: ['dispo', 'dispositions', 'inventory'], hint: 'Inventory to market' }),
-  place({ key: 'buyers', label: 'Buyers', group: 'Pipeline', icon: 'buyers', kind: 'screen', desk: 'row', say: ['buyers', 'cash buyers'], hint: 'The buyer database', mark: 'genius' }),
-  place({ key: 'plans', label: 'Action plans', group: 'Pipeline', icon: 'plans', kind: 'screen', desk: 'row', say: ['action plans', 'plans', 'drips'], hint: 'Follow-up plans' }),
+  place({ key: 'buyers', label: 'Buyers', group: 'Pipeline', icon: 'buyers', kind: 'screen', desk: 'row', say: ['buyers', 'cash buyers'], hint: 'The buyer database', mark: 'neutral' }),
+  place({ key: 'plans', label: 'Action plans', group: 'Pipeline', icon: 'plans', kind: 'screen', desk: 'row', say: ['action plans', 'plans', 'drips', 'sequences', 'automations'], hint: 'Sequences, as a list or a flow' }),
+  place({ key: 'campaigns', label: 'Campaigns', group: 'Pipeline', icon: 'campaigns', kind: 'screen', desk: 'row', say: ['campaigns', 'bulk sms', 'bulk texts', 'blast'], hint: 'Bulk texts to a list, on a schedule' }),
+
+  // Find: the seller and property sourcing surfaces, one front door. Offer Bot
+  // stays a Tool, reachable as the on-market downstream of Map Search.
+  place({ key: 'propertySearch', label: 'Map Search', group: 'Find', icon: 'propertySearch', kind: 'screen', desk: 'row', comprHidden: true, say: ['map search', 'property search', 'off market', 'absentee', 'vacant', 'high equity', 'listing search', 'listings', 'on market', 'mls'], hint: 'Houses on a map, off-market or on-market (MLS), filtered and saved to a list' }),
 
   place({ key: 'reporting', label: 'Reporting', group: 'Team', icon: 'reporting', kind: 'screen', desk: 'row', say: ['reporting', 'reports', 'report', 'kpis', 'stats'], hint: 'Executive overview' }),
   place({ key: 'coaching', label: 'Coaching', group: 'Team', icon: 'coaching', kind: 'screen', desk: 'row', say: ['coaching', 'coach', 'scorecard', 'roleplay', 'graded calls'], hint: 'Graded calls, scorecard and roleplay' }),
@@ -66,11 +71,9 @@ export const PLACES: readonly Place[] = [
 
   place({ key: 'compr', label: 'COMPR', group: 'Tools', icon: 'compr', kind: 'panel', desk: 'tool' }),
   place({ key: 'lane', label: 'Lane', group: 'Tools', icon: 'lane', kind: 'panel', desk: 'tool', comprHidden: true }),
-  place({ key: 'campaigns', label: 'Campaigns', group: 'Tools', icon: 'campaigns', kind: 'screen', desk: 'tool', say: ['campaigns', 'bulk sms', 'bulk texts', 'blast'], hint: 'Bulk texts to a list, on a schedule' }),
-  place({ key: 'dealMachine', label: 'Deal Machine', group: 'Tools', icon: 'dealMachine', kind: 'screen', desk: 'tool', comprHidden: true, say: ['deal machine', 'scraper'], hint: 'The scraper: run, pause, its log and finds', mark: 'dealMachine' }),
+  place({ key: 'offerBot', label: 'Offer Bot', group: 'Tools', icon: 'offerBot', kind: 'screen', desk: 'tool', comprHidden: true, say: ['offer bot', 'offerbot', 'offers', 'listing agents', 'mls offers'], hint: 'Priced offers to listing agents from a saved list' }),
   place({ key: 'liveLists', label: 'Live database', group: 'Tools', icon: 'liveLists', kind: 'screen', desk: 'tool', say: ['live database', 'database', 'vendors', 'lists'], hint: 'Buyers, vendors and sellers' }),
   place({ key: 'import', label: 'Import', group: 'Tools', icon: 'import', kind: 'screen', desk: 'tool', say: ['import', 'upload', 'csv'], hint: 'Sellers, buyers or vendors from a file' }),
-  place({ key: 'automations', label: 'Automations', group: 'Tools', icon: 'automations', kind: 'screen', desk: 'tool', say: ['automations', 'sequences', 'triggers'], hint: 'One action plan drawn as a flow' }),
 
   place({ key: 'settings', label: 'Settings', group: 'You', icon: 'settings', kind: 'screen', desk: 'foot', say: ['settings', 'preferences'], hint: 'Workspace and your own' }),
   place({ key: 'account', label: 'Account', group: 'You', icon: 'account', kind: 'screen', desk: 'menu', say: ['account', 'profile'], hint: 'Your profile and sign-in', lights: ['settings'] }),
@@ -91,6 +94,11 @@ export const SUB_SCREENS: readonly SubScreen[] = [
   { key: 'dispoProperty', label: 'Dispo property', lights: ['dispo', 'deals'] },
   // The closing files; the command bar offers it as a place of its own.
   { key: 'tc', label: 'Transaction coordination', lights: ['deals'], say: ['tc', 'transaction', 'closing file', 'title file'], hint: 'The closing files, furthest along first' },
+  // Sequence unifier PR E: Action plans and the automation canvas are one
+  // destination (the same action_plan engine). Automations has no nav row of
+  // its own; the Action plans screen opens it ("Automation canvas"), and it
+  // lights that row. Its route and ⌘K entry stay, so deep links still work.
+  { key: 'automations', label: 'Automations', lights: ['plans'], say: ['automations', 'sequences', 'triggers', 'flow', 'canvas'], hint: 'One action plan drawn as a flow' },
 ];
 
 const BY_KEY: ReadonlyMap<string, Place | SubScreen> = new Map<string, Place | SubScreen>([

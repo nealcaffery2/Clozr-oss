@@ -30,6 +30,8 @@ export type SignedContract = {
   title: string;
   ownerId: string | null;
   ownerName: string;
+  /** Who sent it, when it hangs off no deal and so has no owner. */
+  sentBy?: string;
   source: 'esign' | 'email';
 };
 
@@ -50,7 +52,7 @@ export type FloorSnap = {
 export type FloorEvent =
   | { id: string; kind: 'badge'; tier: 'good' | 'shame'; personId: string; person: string; badgeId: string; badgeName: string; hint: string; image: string }
   | { id: string; kind: 'pass'; metric: PassMetric; passerId: string; passer: string; passedId: string; passed: string; value: string }
-  | { id: string; kind: 'contract'; contractId: string; title: string; ownerId: string | null; ownerName: string; source: 'esign' | 'email' }
+  | { id: string; kind: 'contract'; contractId: string; title: string; ownerId: string | null; ownerName: string; sentBy?: string; source: 'esign' | 'email' }
   | { id: string; kind: 'nudge'; text: string }
   /**
    * Badges or contracts from while this screen was closed, gathered into one
@@ -337,6 +339,7 @@ export function diffFloor(prev: FloorSnap, stats: DayStat[], hits: BadgeHit[], c
       title: c.title,
       ownerId: c.ownerId,
       ownerName: c.ownerName,
+      sentBy: c.sentBy,
       source: c.source,
     });
   }
@@ -358,6 +361,8 @@ export type ContractRow = {
   kind: string;
   status: string;
   completed_at: string | null;
+  name?: string | null;
+  created_by?: string | null;
 };
 
 export type MailRow = { id: string; subject: string; body: string; who: string; ownerId: string | null; ownerName: string };
@@ -368,6 +373,7 @@ const KEEP_KIND = /psa|purchase|assignment|seller|buyer|contract|wholesale/i;
 export function signedFromContracts(
   rows: ContractRow[],
   dealOwner: (dealId: number) => { id: string | null; name: string; label: string },
+  memberName: (id: string) => string | undefined = () => undefined,
 ): SignedContract[] {
   const out: SignedContract[] = [];
   for (const c of rows) {
@@ -375,12 +381,13 @@ export function signedFromContracts(
     if (!/complete|signed|executed/.test(status)) continue;
     if (c.kind && SKIP_KIND.test(c.kind)) continue;
     if (c.kind && !KEEP_KIND.test(c.kind)) continue;
-    const who = c.deal_id != null ? dealOwner(c.deal_id) : { id: null, name: 'the team', label: c.kind || 'Contract' };
+    const who = c.deal_id != null ? dealOwner(c.deal_id) : { id: null, name: 'the team', label: c.name || 'Contract' };
     out.push({
       id: `contract:${c.id}`,
-      title: who.label || c.kind || 'Contract',
+      title: who.label || 'Contract',
       ownerId: who.id,
       ownerName: who.name,
+      sentBy: c.deal_id == null && c.created_by ? memberName(c.created_by) : undefined,
       source: 'esign',
     });
   }

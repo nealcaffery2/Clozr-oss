@@ -7,6 +7,8 @@ import React, { useEffect, useState } from 'react';
 import type { ClozrView } from '@/app/clozr/view';
 import { type OfferLine, listRecordOffers, logCounter, offerMoney } from '@/lib/offers';
 import { PODIO_SUBMISSION_STAGES } from '@/lib/stages';
+import { UNDERWRITE_DECLINED_STAGE } from '@/lib/underwrite-decline';
+import { loadDealDecline } from '@/lib/underwrite-decline-write';
 import { parseDollars } from '@/lib/money';
 import { ghostBtn, label } from './ui';
 import { InlineField } from '@/components/ds/InlineField';
@@ -62,6 +64,34 @@ export function OfferHistory({ h, refreshKey }: { h: HistoryKey; refreshKey: str
         </div>
       ) : null}
       {err ? <div style={{ fontSize: '11px', color: 'var(--tx-red, #b91c1c)', marginTop: '4px' }}>{err}</div> : null}
+    </div>
+  );
+}
+
+/**
+ * Why underwriting passed, one line at the top of the offer box while the deal
+ * sits at Underwrite Declined. The same reason UnderwriteDeclineCard shows and
+ * edits further down (deals.underwrite_decline_reason).
+ */
+export function DeclineLine({ V }: { V: ClozrView }) {
+  const ws = V.liveIds?.workspaceId ?? null;
+  const dealId = V.liveIds?.dealId ?? null;
+  const declined = V.P.stage === UNDERWRITE_DECLINED_STAGE;
+  const [got, setGot] = useState<{ dealId: number; reason: string } | null>(null);
+  useEffect(() => {
+    if (ws == null || dealId == null || !declined) return;
+    let on = true;
+    const load = () => void loadDealDecline(ws, dealId).then((r) => { if (on && r) setGot({ dealId, reason: r.reason }); });
+    load();
+    // The decline dialog writes the deal a beat after the stage flips; read again then.
+    const t = setTimeout(load, 2500);
+    return () => { on = false; clearTimeout(t); };
+  }, [ws, dealId, declined]);
+  if (!declined || !got || got.dealId !== dealId || !got.reason) return null;
+  return (
+    <div data-testid="offer-decline-reason" title={got.reason}
+      style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--tx-red, #b91c1c)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>
+      Declined: {got.reason}
     </div>
   );
 }

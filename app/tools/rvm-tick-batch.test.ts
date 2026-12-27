@@ -132,7 +132,7 @@ const consent = (asked: number[] = []) => async (ws: number) => { asked.push(ws)
   eq('earlier drops: dropped and answered, this workspace only', g1.prior.map((p) => p.sent_at), ['2026-10-02T15:00:00+00:00', '2026-10-05T15:00:00+00:00']);
   eq('a second drop for the same person gets the same reads', gates.get(4), g1);
   const g2 = gates.get(2)!;
-  eq('DNC seller is do not call, nothing else on file', [g2.person.blocked, g2.person.dnc, g2.lastTalk, g2.prior], ['do_not_call', true, null, []]);
+  eq('an imported do-not-call tag does not block the drop', [g2.person.blocked, g2.person.dnc, g2.lastTalk, g2.prior], [null, false, null, []]);
   const g3 = gates.get(3)!;
   eq('buyer: consent needed in a Compr workspace, opt-in read with the row', [g3.consentNeeded, (g3.person.row as { opted_in_at?: string }).opted_in_at], [true, '2026-10-01T00:00:00+00:00']);
   eq('buyer: a call naming them and a seller counts for them', g3.lastTalk, '2026-10-09T15:00:00+00:00');
@@ -218,7 +218,7 @@ eq('a failed consent flag holds', await rejects(readGates(fakeDb(seed()).db, dro
   tables.rvm_drops!.push({ id: 105, workspace_id: 1, seller_id: 10, buyer_id: null, library_id: 7, status: 'dropped', sent_at: '2026-10-17T15:00:00+00:00' });
   const fresh = (await readGates(db, [drops[0]!], consent())).get(1)!;
   eq('batch read still says clean', batch.get(1)!.person.blocked, null);
-  eq('per-drop read sees the new DNC and the new drop', [fresh.person.blocked, historyFacts(fresh.prior).lastDrop], ['do_not_call', '2026-10-17T15:00:00+00:00']);
+  eq('per-drop read ignores an imported do-not-call tag and sees the new drop', [fresh.person.blocked, historyFacts(fresh.prior).lastDrop], [null, '2026-10-17T15:00:00+00:00']);
 }
 
 // ---- two overlapping runs: both batch reads say send, the claim picks one

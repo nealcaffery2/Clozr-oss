@@ -12,6 +12,7 @@ import { cleanEmail, stripQuotedHtml } from '@/lib/email-text';
 import { EmailHtml } from '@/app/components/email/EmailHtml';
 import { useEmailDocument } from '@/app/components/email/useEmailDocument';
 import { EmailReceipt } from '@/app/components/inbox/ReceiptLine';
+import { Reply as ReplyIcon } from '@/lib/icons';
 
 type Email = NonNullable<TimelineEntry['email']>;
 
@@ -140,9 +141,7 @@ export function EmailEntry({ email, workspaceId, communicationId, onOpenInbox, o
         <div style={{ marginTop: onReply ? '10px' : '8px', display: 'flex', gap: '14px', alignItems: 'center', flexWrap: 'wrap' }}>
           {onReply ? (
             <button type="button" className="clozr-reply" onClick={onReply} title={email.sourceId ? 'Reply in this Gmail thread' : 'Reply by email'} style={replyBtn}>
-              <svg aria-hidden width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m9 17-5-5 5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" />
-              </svg>
+              <ReplyIcon aria-hidden size={14} />
               Reply
             </button>
           ) : null}

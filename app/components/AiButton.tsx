@@ -1,5 +1,5 @@
 // The two AI entry points that live on screen headers: Lane (the TC assistant)
-// and Genius Mode (nearby cash buyers). One look everywhere so they read as
+// and the buyer screens. One look everywhere so they read as
 // the same kind of thing.
 'use client';
 

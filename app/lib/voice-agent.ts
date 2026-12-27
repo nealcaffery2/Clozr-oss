@@ -5,6 +5,7 @@
 // can be tested without either. Console-only helpers (diff text, hours, lists,
 // stats) live in voice-agent-console.ts.
 
+import { defaultAnalysisFields } from '../supabase/functions/_shared/voice-agent-analysis';
 import { COMPR_PROSPECT_NAME, comprProspectMemory } from './compr-prospect-sample';
 
 // ---- Vocabulary ---------------------------------------------------------------------
@@ -100,6 +101,24 @@ export type TurnEagerness = 'patient' | 'normal' | 'eager';
 export type OfferMode = 'none' | 'range_only' | 'range_with_approval';
 export type TransferFallback = 'book_callback' | 'voicemail' | 'apologize_end';
 
+/** A post-call field: what ElevenLabs extracts from every call (server: _shared/voice-agent-analysis.ts). */
+export type AnalysisType = 'selector' | 'text' | 'yes_no';
+export type AnalysisField = { key: string; label: string; type: AnalysisType; description: string; options: string[]; enabled: boolean };
+export const MAX_ANALYSIS_FIELDS = 25;
+/** Where an agent's own variable gets its value on a real call (server: VARIABLE_SOURCES). */
+export const VARIABLE_SOURCES: { id: string; label: string }[] = [
+  { id: 'fixed', label: 'A fixed value' }, { id: 'seller.name', label: 'Seller: name' }, { id: 'seller.email', label: 'Seller: email' }, { id: 'seller.phone', label: 'Seller: phone' },
+  { id: 'seller.property_address', label: 'Seller: property address' }, { id: 'seller.asking_price', label: 'Seller: asking price' }, { id: 'seller.motivation', label: 'Seller: motivation' },
+  { id: 'seller.timeline', label: 'Seller: timeline' }, { id: 'seller.condition', label: 'Seller: condition' }, { id: 'seller.occupancy', label: 'Seller: occupancy' },
+  { id: 'seller.mortgage', label: 'Seller: mortgage' }, { id: 'seller.decision_makers', label: 'Seller: decision makers' }, { id: 'seller.lead_stage', label: 'Seller: stage' },
+  { id: 'seller.lead_source', label: 'Seller: lead source' },
+];
+export type CustomVariable = { name: string; source: string; test: string };
+export const MAX_CUSTOM_VARIABLES = 20;
+
+/** leave_message says the saved message word for word; ai_message has the agent leave one in its own words. */
+export type VoicemailAction = 'leave_message' | 'hang_up' | 'ai_message';
+
 export type AgentSettings = {
   identity: { name: string; company: string; role: string; introduce_as: 'none' | 'virtual_assistant'; languages: string[] };
   voice: { voice_id: string; tts_model: TtsModel; llm: Llm; thinking: Thinking } & Tuning;
@@ -117,7 +136,9 @@ export type AgentSettings = {
   offer_authority: { mode: OfferMode; allow_step_ups: boolean; step_size_pct: number; floor_pct_of_mao: number; agreement_requires_rep_approval: boolean; quote_as: 'number' | 'range' };
   call_handling: {
     max_call_seconds: number; silence_timeout_s: number; first_response_delay_ms: number; interruption_sensitivity: number; turn_eagerness: TurnEagerness;
-    voicemail: { detect: boolean; action: 'leave_message' | 'hang_up'; message_template: string };
+    voicemail: { detect: boolean; action: VoicemailAction; message_template: string };
+    /** A phone's call screening: say who is calling and wait, or hang up. */
+    call_screening: 'announce' | 'hang_up';
     call_hours: Hours; retry: { max_attempts: number; gap_hours: number };
     /** Pick up for reps on no answer: Talkr sends a covered rep's unanswered calls to this agent after `ring_seconds`. */
     overflow: { enabled: boolean; ring_seconds: number };
@@ -130,6 +151,10 @@ export type AgentSettings = {
   tools: Record<ToolKey, ToolSetting>;
   knowledge: { faqs: { id: string; q: string; a: string }[]; company_facts: string[] };
   channels: { phone_number_id: string | null; inbound: boolean; outbound: boolean };
+  analysis: { fields: AnalysisField[] };
+  variables: CustomVariable[];
+  /** Prompt packs switched on (ids from _shared/voice-agent-packs.ts). */
+  packs: string[];
 };
 
 /** Field limits the server enforces (it clamps or refuses past them); the form shows them as counters and errors. */
@@ -164,9 +189,10 @@ export function defaultSettings(): AgentSettings {
     call_handling: {
       max_call_seconds: 600, silence_timeout_s: 30, first_response_delay_ms: 0, interruption_sensitivity: 3, turn_eagerness: 'normal',
       voicemail: { detect: true, action: 'leave_message', message_template: 'Hi, this is {{agent_name}} with {{company}}. Please call us back when you can. Thank you.' },
+      call_screening: 'announce',
       call_hours: { days: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'], start: '08:00', end: '21:00', tz: 'America/Chicago' },
       retry: { max_attempts: 0, gap_hours: 24 },
-      overflow: { enabled: false, ring_seconds: 20 },
+      overflow: { enabled: false, ring_seconds: 30 },
     },
     live_transfer: {
       enabled: true, mode: 'warm', destinations: [{ id: 'rep', label: 'The rep working the lead', number: '', type: 'rep_assigned', ring_timeout_s: 25 }],
@@ -179,6 +205,9 @@ export function defaultSettings(): AgentSettings {
     },
     knowledge: { faqs: [], company_facts: [] },
     channels: { phone_number_id: null, inbound: true, outbound: false },
+    analysis: { fields: defaultAnalysisFields() },
+    variables: [],
+    packs: [],
   };
 }
 
@@ -341,11 +370,12 @@ export function normalizeSettings(raw: unknown): AgentSettings {
       first_response_delay_ms: num(ch.first_response_delay_ms, 0, 0, 3000), interruption_sensitivity: num(ch.interruption_sensitivity, 3, 1, 5),
       turn_eagerness: oneOf(ch.turn_eagerness, ['patient', 'normal', 'eager'] as const, 'normal'),
       voicemail: {
-        detect: bool(vm.detect, true), action: oneOf(vm.action, ['leave_message', 'hang_up'] as const, 'leave_message'), message_template: txt(vm.message_template, d.call_handling.voicemail.message_template),
+        detect: bool(vm.detect, true), action: oneOf(vm.action, ['leave_message', 'hang_up', 'ai_message'] as const, 'leave_message'), message_template: txt(vm.message_template, d.call_handling.voicemail.message_template),
       },
+      call_screening: oneOf(ch.call_screening, ['announce', 'hang_up'] as const, 'announce'),
       call_hours: hours(ch.call_hours, d.call_handling.call_hours),
       retry: { max_attempts: num(rt.max_attempts, 0, 0, 10), gap_hours: num(rt.gap_hours, 24, 1, 168) },
-      overflow: { enabled: bool(ov.enabled, false), ring_seconds: num(ov.ring_seconds, 20, 5, 60) },
+      overflow: { enabled: bool(ov.enabled, false), ring_seconds: num(ov.ring_seconds, 30, 5, 60) },
     },
     live_transfer: {
       enabled: bool(lt.enabled, d.live_transfer.enabled), mode: oneOf(lt.mode, ['warm', 'cold'] as const, 'warm'), destinations,
@@ -364,6 +394,14 @@ export function normalizeSettings(raw: unknown): AgentSettings {
       company_facts: list(kn.company_facts).map((x) => txt(x)).filter(Boolean).slice(0, LIMITS.facts),
     },
     channels: { phone_number_id: txt(cn.phone_number_id) || null, inbound: bool(cn.inbound, true), outbound: bool(cn.outbound, false) },
+    // The server validates these three; here they are only given their shape.
+    analysis: {
+      fields: Array.isArray(obj(r.analysis).fields)
+        ? (obj(r.analysis).fields as unknown[]).map((x) => { const f = obj(x); return { key: txt(f.key), label: txt(f.label), type: oneOf(f.type, ['selector', 'text', 'yes_no'] as const, 'text'), description: txt(f.description), options: Array.isArray(f.options) ? f.options.filter((v): v is string => typeof v === 'string') : [], enabled: f.enabled !== false }; })
+        : d.analysis.fields,
+    },
+    variables: (Array.isArray(r.variables) ? (r.variables as unknown[]) : []).map((x) => { const v = obj(x); return { name: txt(v.name), source: txt(v.source) || 'fixed', test: txt(v.test) }; }),
+    packs: (Array.isArray(r.packs) ? (r.packs as unknown[]) : []).filter((x): x is string => typeof x === 'string'),
   };
 }
 
@@ -402,6 +440,8 @@ export type AgentStatus = 'draft' | 'live' | 'unpublished';
 export type AgentSummary = {
   agent_key: string; role: string; name: string; status: 'draft' | 'live'; enabled: boolean; agent_id: string | null; connected: boolean;
   connected_at: string | null; live_version: number; latest_version: number; has_unpublished_changes: boolean; updated_at: string | null;
+  /** From the draft settings, for the list: the voice id and which way calls flow. */
+  voice_id?: string; inbound?: boolean; outbound?: boolean;
   /** The agent's picture (migration 123): a public URL or a data: SVG. */
   avatar_url?: string | null;
   /** Which records it may be switched on for (migration 123). */
@@ -450,6 +490,7 @@ export function normalizeSummary(raw: unknown): AgentSummary {
     agent_id: str(r.agent_id) || null, connected: r.connected === true, connected_at: str(r.connected_at) || null,
     live_version: Math.max(0, Math.round(Number(r.live_version) || 0)), latest_version: Math.max(0, Math.round(Number(r.latest_version) || 0)),
     has_unpublished_changes: r.has_unpublished_changes === true, updated_at: str(r.updated_at) || null,
+    voice_id: str(r.voice_id), inbound: r.inbound !== false, outbound: r.outbound === true,
     avatar_url: /^(https:\/\/|data:image\/)/.test(str(r.avatar_url)) ? str(r.avatar_url) : null,
     audience: r.audience === 'buyers' || r.audience === 'both' || r.audience === 'sellers' ? r.audience : /^(buyer_assistant|jr_dispo)$/.test(str(r.role)) ? 'buyers' : 'sellers',
   };
